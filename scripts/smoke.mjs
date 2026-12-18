@@ -1293,8 +1293,9 @@ async function scenario() {
   }
   check(
     'в файле копии — схема и обе записи, токена нет',
-    snapshot?.schemaVersion === 3 &&
+    snapshot?.schemaVersion === 4 &&
       Array.isArray(snapshot?.data?.sleep) &&
+      Array.isArray(snapshot?.data?.work) &&
       snapshot?.data?.notes?.length === 2 &&
       !JSON.stringify(snapshot).includes('syncToken'),
     saved ?? `файла нет: ${readdirSync(profile).filter((name) => name.endsWith('.json')).join(', ')}`,
@@ -1406,6 +1407,8 @@ async function scenario() {
   await markScenario()
 
   await routineSinceScenario()
+
+  await productivityScenario()
 
   await demoScenario()
 
@@ -1583,7 +1586,7 @@ async function stageSixScenario() {
       has(report, ' · #/inbox · ') &&
       // Текст в адресе закодирован: ищется не он, а сам параметр.
       !has(report, 'shared') &&
-      has(report, 'Схема данных: 3') &&
+      has(report, 'Схема данных: 4') &&
       has(cleared, 'Ошибок приложение не записало'),
     line(report, 'проверка журнала') || report.slice(0, 120),
   )
@@ -3162,7 +3165,7 @@ async function syncScenario() {
     `коммитов ${commitCount()}; ${line(first, 'отправлено файлов')}`,
   )
   const expected = ['meta.json', 'categories.json', 'presets.json', 'templates.json', 'reviews.json',
-    'specials.json', 'sleep.json', 'time/2026-02.json', `time/${month}.json`, `notes/${month}.json`, 'notes/undated.json']
+    'specials.json', 'sleep.json', 'work-kinds.json', 'partners.json', 'time/2026-02.json', `time/${month}.json`, `notes/${month}.json`, 'notes/undated.json']
   check(
     'раскладка по месяцам, годовых файлов нет — Р-28',
     expected.every((path) => paths.includes(path)) && !paths.some((path) => /^(time|notes)\/\d{4}\.json$/.test(path)),
@@ -3356,14 +3359,15 @@ async function polishScenario() {
   )
   await run('window.scrollTo(0, 0)')
 
-  // ─ Итоги и история (Р-71): четыре карточки, каждая на свой экран; итоги года — тоже.
+  // ─ Итоги и история (Р-71): карточки, каждая на свой экран; итоги года — тоже;
+  //   продуктивность (Р-112) — последней.
   await go('/')
   const cards = await run(
     `JSON.stringify([...document.querySelectorAll('a.link-card')].map((a) => a.getAttribute('href')))`,
   )
   check(
-    'внизу «Сегодня» — карточки обзора, месяца, года и ленты — Р-71',
-    cards === JSON.stringify(['#/review', '#/month', '#/year', '#/feed']),
+    'внизу «Сегодня» — карточки обзора, месяца, года, ленты и продуктивности — Р-71, Р-112',
+    cards === JSON.stringify(['#/review', '#/month', '#/year', '#/feed', '#/productivity']),
     cards,
   )
   await act(`document.querySelector('a.link-card[href="#/year"]')?.click()`)
@@ -3611,7 +3615,7 @@ async function polishScenario() {
   const chosen = chosenName ? readFileSync(join(profile, chosenName), 'utf8') : ''
   check(
     'markdown на выбор: без обзоров, за февраль — шапка называет разделы и период — Р-79',
-    chosen.includes('Разделы: Заметки и план, Учёт времени, Особые дни.') &&
+    chosen.includes('Разделы: Заметки и план, Учёт времени, Особые дни, Продуктивность.') &&
       chosen.includes('Период: февраль 2026.') &&
       chosen.includes('## Учёт времени') &&
       !chosen.includes('## Обзоры недели'),
@@ -3710,6 +3714,132 @@ async function demoScenario() {
   )
   await go('/inbox')
   check('запись, сделанная в демо, в свои не попала', !has(await screen(), 'Запись в демо'))
+}
+
+/**
+ * Продуктивность (Р-112): вид работы с «Прогнозом и фактом», напарник,
+ * записи — моя с прогнозом до начала и законченные; темп последних против
+ * предыдущих; выключенная методика прячет поле и итоги, включённая снова —
+ * всё на месте; прокрутки вбок нет.
+ */
+async function productivityScenario() {
+  const wide = () => run('document.documentElement.scrollWidth - document.documentElement.clientWidth')
+
+  await go('/productivity')
+  const empty = await screen()
+  check(
+    'продуктивность без видов работ зовёт завести вид — Р-112',
+    has(empty, 'Сначала заведите вид работы') && !(await run(`document.querySelector('input[name=work-amount]') !== null`)),
+    line(empty, 'Сначала'),
+  )
+
+  await go('/productivity/kinds')
+  await act(`byText('button', 'Добавить вид')?.click()`)
+  await sleep(400)
+  await act(`
+    set(document.querySelector('input[name=kind-name]'), 'Статья');
+    set(document.querySelector('input[name=kind-unit]'), 'знаков');
+    document.querySelector('input[name=kind-method-forecast]')?.click();
+  `)
+  await sleep(200)
+  await act(`document.querySelector('form.form button[type=submit]')?.click()`)
+  await sleep(700)
+  await act(`set(document.querySelector('input[name=partner-new]'), 'Аня')`)
+  await sleep(200)
+  await act(`document.querySelector('.work-add button[type=submit]')?.click()`)
+  await sleep(700)
+  const kindsScreen = await screen()
+  check(
+    'вид работы и напарник заведены: у вида — единица и методика, напарник — только имя — Р-112',
+    has(kindsScreen, 'Добавлено: «Статья»') && has(kindsScreen, 'Прогноз и факт') && has(kindsScreen, 'Добавлен напарник: Аня'),
+    `${line(kindsScreen, 'Добавлено')} | ${line(kindsScreen, 'напарник')}`,
+  )
+  const kindsWide = await wide()
+
+  await go('/productivity')
+  const unit = await run(`document.querySelector('input[name=work-amount]')?.closest('label')?.innerText ?? ''`)
+  const who = await run(`document.querySelector('select[name=work-who]')?.selectedOptions[0]?.textContent ?? ''`)
+  // Прогноз до начала: объём и минуты пустые — запись «не закончена».
+  await act(`set(document.querySelector('input[name=work-forecast]'), '50')`)
+  await sleep(200)
+  await act(`byText('button', 'Записать')?.click()`)
+  await sleep(700)
+  const planned = await screen()
+  check(
+    'запись: единица от вида, «кто» по умолчанию — я; прогноз до начала — запись не закончена — Р-112',
+    has(unit, 'Объём, знаков') && who === 'я' && has(planned, 'Записано: Статья: не закончено'),
+    `«${unit}»; кто «${who}»; ${line(planned, 'Записано')}`,
+  )
+
+  // Шесть законченных: пять последних по 2 мин на знак против одной прежней по 4.
+  const entries = [
+    [10, 40, 40],
+    [10, 20, 20],
+    [10, 20, 20],
+    [10, 20, 20],
+    [10, 20, 20],
+    [10, 20, 20],
+  ]
+  for (const [amount, minutes, forecast] of entries) {
+    await act(`
+      set(document.querySelector('input[name=work-forecast]'), '${forecast}');
+      set(document.querySelector('input[name=work-amount]'), '${amount}');
+      set(document.querySelector('input[name=work-minutes]'), '${minutes}');
+    `)
+    await sleep(200)
+    await act(`byText('button', 'Записать')?.click()`)
+    await sleep(600)
+  }
+  // Запись напарника.
+  await act(`
+    const field = document.querySelector('select[name=work-who]');
+    const option = [...field.options].find((each) => each.textContent === 'Аня');
+    set(field, option?.value ?? '');
+    field.dispatchEvent(new Event('change', { bubbles: true }));
+  `)
+  await sleep(200)
+  await act(`
+    set(document.querySelector('input[name=work-amount]'), '10');
+    set(document.querySelector('input[name=work-minutes]'), '30');
+  `)
+  await sleep(200)
+  await act(`byText('button', 'Записать')?.click()`)
+  await sleep(700)
+  await unfold('Темп')
+  const pace = await screen()
+  check(
+    'темп по виду и человеку: последние против предыдущих, прогноз и факт, незаконченное — числом — Р-112',
+    has(pace, '2 мин / знаков по 5 последним против 4 мин / знаков по 1 предыдущей — быстрее на 50 %') &&
+      has(pace, 'Прогноз и факт: факт совпал с прогнозом') &&
+      has(pace, 'не закончено 1') &&
+      has(pace, 'Аня') &&
+      has(pace, '3 мин / знаков по 1 записи'),
+    `${line(pace, 'против')} | ${line(pace, 'Прогноз и факт:')}`,
+  )
+  const paceWide = await wide()
+
+  // Выключить методику: поле и итоги прячутся; включить — всё на месте.
+  const toggleForecast = async () => {
+    await go('/productivity/kinds')
+    await act(`document.querySelector('button.work-entry')?.click()`)
+    await sleep(400)
+    await act(`document.querySelector('input[name=kind-method-forecast]')?.click()`)
+    await sleep(200)
+    await act(`document.querySelector('form.form button[type=submit]')?.click()`)
+    await sleep(700)
+    await go('/productivity')
+  }
+  await toggleForecast()
+  const off = await screen()
+  const offField = await run(`document.querySelector('input[name=work-forecast]') !== null`)
+  await toggleForecast()
+  const on = await screen()
+  check(
+    'выключенная методика прячет поле и итоги, данные не стираются: включили — расхождение снова — Р-112',
+    !offField && !has(off, 'Прогноз и факт:') && has(on, 'Прогноз и факт: факт совпал с прогнозом'),
+    `поле ${offField}; ${line(on, 'Прогноз и факт:')}`,
+  )
+  check('продуктивность: прокрутки вбок нет', kindsWide === 0 && paceWide === 0, `виды ${kindsWide}, темп ${paceWide}`)
 }
 
 /**

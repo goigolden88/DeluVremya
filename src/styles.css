@@ -972,3 +972,107 @@ button.share {
   min-width: 0;
   margin: 0;
 }
+
+/* ─── Продуктивность (Р-112) ─────────────────────────────────────────────── */
+
+/* Поля формы — колонками по содержимому: на телефоне одна под другой,
+   шире — рядом. Без ступеней ширины. */
+.work-form__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: 12px;
+}
+
+.work-form__grid > .field {
+  min-width: 0;
+}
+
+/* Запись, вид, напарник — строкой-кнопкой: тап раскрывает правку. */
+.work-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.work-entry__title {
+  overflow-wrap: break-word;
+}
+
+.work-entry .muted {
+  font-size: 14px;
+}
+
+/* Методики вида — переключателями во всю строку, под палец. */
+.work-methods {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.work-methods legend {
+  padding: 0;
+  margin-bottom: 4px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.work-toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-height: 44px;
+  padding: 10px 0;
+  cursor: pointer;
+}
+
+.work-toggle input {
+  flex: none;
+  width: 1.25rem;
+  height: 1.25rem;
+  margin: 0;
+}
+
+.work-toggle > span {
+  min-width: 0;
+}
+
+.work-add {
+  margin-top: 12px;
+}
+
+.work-pace {
+  padding: 4px 0 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.work-pace h3 {
+  margin: 8px 0 4px;
+  font-size: 16px;
+}
+
+.work-pace__who {
+  margin: 6px 0 2px;
+}
+
+.work-pace__lines {
+  margin: 0;
+  padding-left: 1.2rem;
+}
+
+.work-pace__lines li {
+  padding: 2px 0;
+}
