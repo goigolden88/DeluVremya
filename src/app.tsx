@@ -18,6 +18,8 @@ import { Templates } from './modules/notes/Templates.tsx'
 import { Categories } from './modules/time/Categories.tsx'
 import { TimeScreen } from './modules/time/TimeScreen.tsx'
 import { watchCategoryMerges } from './modules/time/useCatalog.ts'
+import { Productivity } from './modules/productivity/Productivity.tsx'
+import { WorkKinds } from './modules/productivity/WorkKinds.tsx'
 
 /**
  * Роутинг через хеш: на GitHub Pages обычные пути дают 404 при обновлении
@@ -59,6 +61,9 @@ export function App() {
             <Route path="year" element={<Year />} />
             {/* Лента (Р-62): не вкладка — её открывают не каждый день. */}
             <Route path="feed" element={<Feed />} />
+            {/* Продуктивность (Р-112): не вкладка — карточкой в «Итогах и истории». */}
+            <Route path="productivity" element={<Productivity />} />
+            <Route path="productivity/kinds" element={<WorkKinds />} />
             {/* Справка (Р-64): вход — «?» рядом с шестерёнкой на главном. */}
             <Route path="help" element={<Help />} />
             {/* Незнакомый адрес — на главный. Так и ярлык на экран, которого

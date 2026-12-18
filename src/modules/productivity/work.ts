@@ -22,6 +22,9 @@ export const ME = 'я'
 /** Единица вида, если её не вписали. */
 export const DEFAULT_UNIT = 'ед.'
 
+/** Сколько последних записей в списке экрана; остальные — в ленте и выгрузке. */
+export const ENTRIES_SHOWN = 20
+
 /** Вид работы, которого нет в справочнике: запись приехала раньше вида. */
 export const UNKNOWN_KIND = 'вид не найден'
 
@@ -214,9 +217,14 @@ export function amountText(entry: WorkEntry, unit: string): string {
   return parts.join(' ')
 }
 
-/** Значения методик записи словами — только тех, что в записи есть: «Сложность: новое». */
-export function methodsText(entry: WorkEntry): string[] {
-  return METHODS.flatMap((method) => {
+/**
+ * Значения методик записи словами — «Сложность: новое»: только включённых
+ * у вида (выключенная прячется, но не стирается) и только тех, что в записи
+ * есть. Вида нет в справочнике — все, что есть.
+ */
+export function methodsText(entry: WorkEntry, kinds: readonly WorkKind[]): string[] {
+  const kind = kindOf(kinds, entry.kindId)
+  return (kind ? methodsOf(kind) : METHODS).flatMap((method) => {
     const value = readMethod(method, entry)
     return value === null ? [] : [`${method.label}: ${methodValueText(method, value)}`]
   })
@@ -340,7 +348,7 @@ export function workFeed(entries: readonly WorkEntry[], kinds: readonly WorkKind
       id: entry.id,
       date: entry.date,
       title: entryTitle(entry, kinds, partners),
-      detail: [WORK_LABEL, ...(pace ? [pace] : []), ...methodsText(entry)].join(' · '),
+      detail: [WORK_LABEL, ...(pace ? [pace] : []), ...methodsText(entry, kinds)].join(' · '),
       link: '/productivity',
     }
   })
@@ -366,7 +374,7 @@ export function workMarkdown(
   const line = (day: string, entry: WorkEntry) => {
     const unit = kindOf(kinds, entry.kindId)?.unit ?? DEFAULT_UNIT
     const pace = entryTempo(entry, unit)
-    const more = [...(pace ? [pace] : []), ...methodsText(entry)].map(md)
+    const more = [...(pace ? [pace] : []), ...methodsText(entry, kinds)].map(md)
     return `- ${day} — ${md(entryTitle(entry, kinds, partners))}${more.length > 0 ? `; ${more.join('; ')}` : ''}`
   }
   return [

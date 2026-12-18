@@ -96,7 +96,7 @@ export function Today() {
         </p>
       </Fold>
 
-      {/* Обзор, итоги и лента — не вкладки: их открывают не каждый день (Р-41, Р-54, Р-62).
+      {/* Обзор, итоги, лента и продуктивность — не вкладки: их открывают не каждый день (Р-41, Р-54, Р-62, Р-112).
           Каждый — своей карточкой, чтобы было видно, что это разные экраны (Р-71). */}
       <section className="block">
         <h2>Итоги и история</h2>
@@ -119,14 +119,15 @@ export function Today() {
   )
 }
 
-type IconKind = 'week' | 'month' | 'year' | 'feed'
+type IconKind = 'week' | 'month' | 'year' | 'feed' | 'pace'
 
-/** Экраны, которые открывают не каждый день: обзор, итоги, лента. */
+/** Экраны, которые открывают не каждый день: обзор, итоги, лента, продуктивность (Р-112). */
 const HISTORY_LINKS: readonly { to: string; icon: IconKind; title: string; sub: string }[] = [
   { to: '/review', icon: 'week', title: 'Обзор недели', sub: 'план против факта, нормы, висяки' },
   { to: '/month', icon: 'month', title: 'Итоги месяца', sub: 'время против прошлого месяца' },
   { to: '/year', icon: 'year', title: 'Итоги года', sub: 'месяцы столбцами, категории за год' },
   { to: '/feed', icon: 'feed', title: 'Лента', sub: 'все записи хроникой, с поиском' },
+  { to: '/productivity', icon: 'pace', title: 'Продуктивность', sub: 'темп однотипной работы — по видам и людям' },
 ]
 
 /**
@@ -139,6 +140,7 @@ function LinkIcon({ kind }: { kind: IconKind }) {
     month: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4',
     year: 'M6 20v-8M12 20V5M18 20v-11',
     feed: 'M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01',
+    pace: 'M4 18a8 8 0 1 1 16 0M12 18l4-6',
   }
   return (
     <span className="link-card__icon" aria-hidden="true">

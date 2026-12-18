@@ -279,8 +279,13 @@ describe('лента и выгрузка', () => {
     entry({ id: 'w3', date: '2026-10-03', kindId: 'k2', amount: 1, minutes: 1, deleted: true }),
   ]
 
+  const ON = [
+    { ...ARTICLE, methods: ['difficulty'] },
+    { ...READING, methods: ['forecast'] },
+  ]
+
   it('строка ленты на запись: вид, кто, объём и минуты; темп и методики — ниже', () => {
-    const feed = workFeed(entries, [ARTICLE, READING], [ANYA])
+    const feed = workFeed(entries, ON, [ANYA])
     expect(feed.map((item) => item.id)).toEqual(['w2', 'w1'])
     expect(feed[1]).toMatchObject({
       kind: 'work',
@@ -293,11 +298,17 @@ describe('лента и выгрузка', () => {
     expect(feed[0]?.title).toBe('Чтение: не закончено')
   })
 
+  it('выключенная у вида методика в строках не показывается, а в записи остаётся', () => {
+    const feed = workFeed(entries, [ARTICLE, READING], [ANYA])
+    expect(feed[1]?.detail).toBe('Продуктивность · 33 знаков / мин')
+    expect(entries[0]?.methods).toEqual({ difficulty: 3 })
+  })
+
   it('выгрузка — за период по дню работы; пусто — «Записей нет.»', () => {
-    const text = workMarkdown(entries, [ARTICLE, READING], [ANYA])
+    const text = workMarkdown(entries, ON, [ANYA])
     expect(text.split('\n')).toHaveLength(2)
     expect(text).toContain('Прогноз и факт: 40 мин')
-    expect(workMarkdown(entries, [ARTICLE, READING], [ANYA], { from: '2026-10-02', to: '2026-10-31' })).not.toContain(
+    expect(workMarkdown(entries, ON, [ANYA], { from: '2026-10-02', to: '2026-10-31' })).not.toContain(
       'Чтение',
     )
     expect(workMarkdown([], [], [])).toBe('Записей нет.')

@@ -37,6 +37,9 @@ const LABELS: Record<SyncedStore, string> = {
   reviews: 'Обзоры недели',
   specials: 'Особые дни',
   sleep: 'Распорядок и сон',
+  workKinds: 'Виды работ',
+  partners: 'Напарники',
+  work: 'Записи продуктивности',
 }
 
 type Row = { store: SyncedStore; live: number; total: number }
