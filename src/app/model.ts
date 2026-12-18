@@ -16,7 +16,7 @@ import type { Base, Migration } from '../shared/core/model.ts'
  * Версия схемы. Растёт с каждым шагом в `migrations` — и с добавлением
  * хранилища тоже: IndexedDB заводит хранилище только при смене версии.
  */
-export const SCHEMA_VERSION = 3
+export const SCHEMA_VERSION = 4
 
 // ─── Справочники ───────────────────────────────────────────────────────────
 
@@ -168,11 +168,52 @@ export type Sleep = Base & {
   bed: string
 }
 
+// ─── Продуктивность (Р-112) ────────────────────────────────────────────────
+
+/** Вид работы: «Статья» в знаках, «Чтение» в страницах. */
+export type WorkKind = Base & {
+  name: string
+  /** единица объёма: «стр.», «знаков», «шт.» — подставляется в запись */
+  unit: string
+  /** порядок на экране «Продуктивность» */
+  order: number
+  /**
+   * Включённые методики — id строк таблицы `modules/productivity/methods.ts`.
+   * Выключение убирает id отсюда; значения в записях остаются.
+   */
+  methods?: string[]
+}
+
+/** Напарник — только имя в справочнике: доступа к приложению нет, учёт ведёт владелец. */
+export type Partner = Base & {
+  name: string
+}
+
+/** Запись продуктивности: что сделано, кем, сколько и за сколько минут. */
+export type WorkEntry = Base & {
+  /** YYYY-MM-DD, день работы */
+  date: string
+  /** id вида работы */
+  kindId: string
+  /** id напарника; нет — я */
+  partnerId?: string
+  /** объём в единицах вида; нет — работа не закончена */
+  amount?: number
+  /** сколько минут ушло; нет — работа не закончена */
+  minutes?: number
+  /**
+   * Значения методик по id методики: `{ difficulty: 2, forecast: 90 }`.
+   * Схемой не проверяются — читает сама методика; нет ключа — «нет данных».
+   */
+  methods?: { [id: string]: unknown }
+}
+
 /**
- * Вид записи. Четыре значения — ровно то, что описано выше; распорядок
- * и сон (Р-94) — не вид: в ленте и выгрузке markdown их нет.
+ * Вид записи. Пять значений — ровно то, что описано выше; распорядок
+ * и сон (Р-94) — не вид: в ленте и выгрузке markdown их нет. Виды работ
+ * и напарники — справочники, не виды записи.
  */
-export type RecordKind = 'note' | 'time' | 'review' | 'special'
+export type RecordKind = 'note' | 'time' | 'review' | 'special' | 'work'
 
 // ─── Хранилища ─────────────────────────────────────────────────────────────
 
@@ -183,7 +224,19 @@ export type RecordKind = 'note' | 'time' | 'review' | 'special'
  * пишут импорт и слепок: справочники раньше записей, что на них ссылаются.
  * Локальные `meta`, `settings`, `dirty` — ядра, одинаковы у всей семьи.
  */
-export const SYNCED_STORES = ['categories', 'presets', 'templates', 'notes', 'time', 'reviews', 'specials', 'sleep'] as const
+export const SYNCED_STORES = [
+  'categories',
+  'presets',
+  'templates',
+  'notes',
+  'time',
+  'reviews',
+  'specials',
+  'sleep',
+  'workKinds',
+  'partners',
+  'work',
+] as const
 
 export type SyncedStore = (typeof SYNCED_STORES)[number]
 
@@ -200,6 +253,9 @@ export type StoreRecord = {
   reviews: Review
   specials: SpecialDays
   sleep: Sleep
+  workKinds: WorkKind
+  partners: Partner
+  work: WorkEntry
 }
 
 /** Любая синхронизируемая запись. */
@@ -210,7 +266,7 @@ export type AnyRecord = StoreRecord[SyncedStore]
  * копии. Справочники не в счёт: категории заводятся сами при первом запуске
  * (Этап 1), пресеты и шаблоны дня — только вслед за записями.
  */
-export const OWN_STORES = ['notes', 'time', 'reviews'] as const satisfies readonly SyncedStore[]
+export const OWN_STORES = ['notes', 'time', 'reviews', 'work'] as const satisfies readonly SyncedStore[]
 
 // ─── Миграции ──────────────────────────────────────────────────────────────
 
@@ -240,6 +296,19 @@ export const migrations: Migration[] = [
     run: (database) => {
       const sleep = database.createObjectStore('sleep', { keyPath: 'id' })
       sleep.createIndex('updatedAt', 'updatedAt') // нужен слиянию
+    },
+  },
+  {
+    to: 4,
+    note: 'хранилища workKinds, partners, work — продуктивность (Р-112)',
+    // Только новые хранилища: прежние записи не трогаются, слепки версий 1–3
+    // принимаются как есть.
+    additive: true,
+    run: (database) => {
+      for (const name of ['workKinds', 'partners', 'work']) {
+        const store = database.createObjectStore(name, { keyPath: 'id' })
+        store.createIndex('updatedAt', 'updatedAt') // нужен слиянию
+      }
     },
   },
 ]

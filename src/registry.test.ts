@@ -104,8 +104,13 @@ describe('импорт записей', () => {
 })
 
 describe('реестр видов записей', () => {
-  it('все четыре вида записи на месте, в порядке модели', () => {
-    expect(KIND_ORDER).toEqual(['note', 'time', 'review', 'special'])
+  it('все пять видов записи на месте, в порядке модели', () => {
+    expect(KIND_ORDER).toEqual(['note', 'time', 'review', 'special', 'work'])
+  })
+
+  it('продуктивность не импортируется — записывают на своём экране (Р-112)', () => {
+    expect(KINDS.work.label).toBe('Продуктивность')
+    expect(KINDS.work.import).toBeUndefined()
   })
 
   it('особые дни не импортируются — отмечают на «Учёте» (Р-91)', () => {
@@ -137,6 +142,8 @@ describe('лента и выгрузка — Р-58…Р-60, Р-63', () => {
       time: [{ id: 't1', updatedAt: at, date: '2026-09-10', categoryId: 'cat:чтение', minutes: 30 }],
       reviews: [{ id: 'review:2026-09-07', updatedAt: at, weekStart: '2026-09-07', doneAt: at }],
       specials: [{ id: 's1', updatedAt: at, from: '2026-09-11', to: '2026-09-13', title: 'Поездка в Казань' }],
+      workKinds: [{ id: 'k1', updatedAt: at, name: 'Статья', unit: 'знаков', order: 0 }],
+      work: [{ id: 'w1', updatedAt: at, date: '2026-09-12', kindId: 'k1', amount: 3000, minutes: 90 }],
     }
   }
 
@@ -154,6 +161,9 @@ describe('лента и выгрузка — Р-58…Р-60, Р-63', () => {
     expect(places).toEqual([...places].sort((a, b) => a - b))
     expect(text).toContain('Купить фильтр')
     expect(text).toContain('## Особые дни\n\n- 11–13 сентября 2026, 3 дня — Поездка в Казань')
+    const work = text.slice(text.indexOf('## Продуктивность'))
+    expect(work).toContain('12.09.2026 — Статья: 3')
+    expect(work).toContain('знаков за 1 ч 30 мин; 33 знаков / мин')
     expect(text.endsWith('\n')).toBe(true)
   })
 

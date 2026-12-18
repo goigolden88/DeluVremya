@@ -21,7 +21,19 @@ function item(id: string, text: string, plannedFor: string, extra: Partial<Note>
 }
 
 function empty(): SummaryData {
-  return { categories: [], presets: [], templates: [], notes: [], time: [], reviews: [], specials: [], sleep: [] }
+  return {
+    categories: [],
+    presets: [],
+    templates: [],
+    notes: [],
+    time: [],
+    reviews: [],
+    specials: [],
+    sleep: [],
+    workKinds: [],
+    partners: [],
+    work: [],
+  }
 }
 
 function data(extra: Partial<SummaryData> = {}): SummaryData {
@@ -331,6 +343,18 @@ describe('сон за ночь в среднем — Р-97', () => {
         sliced(input, MONDAY).periods.map((period) => metrics(period).filter((metric) => metric.key !== 'sleep.night')),
       )
     expect(without(data({ sleep: [ROUTINE] }))).toBe(without(data()))
+  })
+})
+
+describe('продуктивность в срез не идёт (Р-112)', () => {
+  it('записи, виды и напарники срез не меняют', () => {
+    const plain = JSON.stringify(sliced(data(), MONDAY))
+    const withWork = data({
+      workKinds: [{ id: 'k1', updatedAt: AT, name: 'Статья', unit: 'знаков', order: 0, methods: ['forecast'] }],
+      partners: [{ id: 'p1', updatedAt: AT, name: 'Аня' }],
+      work: [{ id: 'w1', updatedAt: AT, date: '2026-09-15', kindId: 'k1', partnerId: 'p1', amount: 3000, minutes: 90 }],
+    })
+    expect(JSON.stringify(sliced(withWork, MONDAY))).toBe(plain)
   })
 })
 

@@ -2,7 +2,7 @@
  * Демо-данные «Делу Время» (Я-44, Я-45 «FamilyCore»): выдуманные записи
  * каждого хранилища от дня входа в демо — план вчера и сегодня, входящие,
  * замысел с делами, две недели учёта времени, обзор прошлой недели,
- * особые дни и распорядок. Даты — от `day`, так демо всегда живое.
+ * особые дни, распорядок и продуктивность. Даты — от `day`, так демо всегда живое.
  *
  * Ядро кладёт эти записи в свою базу `deluvremya-demo` при её создании;
  * синхронизации у неё нет. Репозиторий публичный — ничего настоящего.
@@ -14,7 +14,19 @@
 
 import { addDays, daysBetween, weekPeriod, weekStart, type DateStr } from '../shared/core/dates.ts'
 import { ulid } from '../shared/core/id.ts'
-import type { Category, DayTemplate, Note, Review, Sleep, SpecialDays, StoreRecord, TimeBlock } from '../app/model.ts'
+import type {
+  Category,
+  DayTemplate,
+  Note,
+  Partner,
+  Review,
+  Sleep,
+  SpecialDays,
+  StoreRecord,
+  TimeBlock,
+  WorkEntry,
+  WorkKind,
+} from '../app/model.ts'
 import { initialCategories, initialPresets, type SeedCategory } from '../modules/time/categories.ts'
 import { STARTER } from '../modules/time/starter.ts'
 
@@ -144,6 +156,30 @@ export function demo(day: DateStr): DemoData {
     { id: `sleep:${yesterday}`, updatedAt: at, day: yesterday, wake: '07:40', bed: '00:30' },
   ]
 
+  // Продуктивность (Р-112): статьи со сложностью, чтение с прогнозом, одна
+  // статья напарника и одна в работе — прогноз есть, факта ещё нет.
+  const article: WorkKind = { ...base(), name: 'Статья', unit: 'знаков', order: 0, methods: ['difficulty'] }
+  const reading: WorkKind = { ...base(), name: 'Чтение по работе', unit: 'стр.', order: 1, methods: ['forecast'] }
+  const partner: Partner = { ...base(), name: 'Аня' }
+  const piece = (back: number, more: Partial<WorkEntry>): WorkEntry => ({
+    ...base(),
+    date: addDays(day, -back),
+    kindId: article.id,
+    ...more,
+  })
+  const work: WorkEntry[] = [
+    piece(12, { amount: 3000, minutes: 100, methods: { difficulty: 1 } }),
+    piece(10, { amount: 4000, minutes: 150, methods: { difficulty: 3 } }),
+    piece(9, { amount: 2500, minutes: 70, methods: { difficulty: 1 } }),
+    piece(7, { amount: 3500, minutes: 90, methods: { difficulty: 1 }, partnerId: partner.id }),
+    piece(5, { amount: 3000, minutes: 80, methods: { difficulty: 1 } }),
+    piece(3, { amount: 5000, minutes: 160, methods: { difficulty: 3 } }),
+    piece(11, { kindId: reading.id, amount: 30, minutes: 60, methods: { forecast: 45 } }),
+    piece(6, { kindId: reading.id, amount: 25, minutes: 50, methods: { forecast: 45 } }),
+    piece(2, { kindId: reading.id, amount: 40, minutes: 70, methods: { forecast: 60 } }),
+    piece(0, { kindId: reading.id, methods: { forecast: 50 } }),
+  ]
+
   return {
     categories,
     presets: initialPresets(SEED),
@@ -153,5 +189,8 @@ export function demo(day: DateStr): DemoData {
     reviews,
     specials,
     sleep,
+    workKinds: [article, reading],
+    partners: [partner],
+    work,
   }
 }

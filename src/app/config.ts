@@ -44,6 +44,10 @@ export const config: AppConfig<StoreRecord> = {
     specials: [],
     // То же: `sleep` и его `updatedAt` заводит шаг на версию 3.
     sleep: [],
+    // То же: три хранилища продуктивности заводит шаг на версию 4 (Р-112).
+    workKinds: [],
+    partners: [],
+    work: [],
   },
 
   // 02-Архитектура, «Раскладка данных в репозитории».
@@ -61,6 +65,11 @@ export const config: AppConfig<StoreRecord> = {
     // Одним файлом, как особые дни (Р-94): распорядков — единицы, отметок —
     // не больше дня в день.
     sleep: { split: 'none', path: 'sleep.json' },
+    // Продуктивность (Р-112): справочники — одним файлом, записи — по месяцу
+    // дня работы, как учёт времени.
+    workKinds: { split: 'none', path: 'work-kinds.json' },
+    partners: { split: 'none', path: 'partners.json' },
+    work: { split: 'month', dir: 'work', dateOf: (entry) => entry.date },
   },
 
   storeNotes: {
@@ -72,6 +81,9 @@ export const config: AppConfig<StoreRecord> = {
     reviews: 'проведённые обзоры недели',
     specials: 'особые дни — поездки, походы: периоды вне обычного учёта',
     sleep: 'распорядок — подъём и отбой с какого дня — и отметки сна по дням: окно дня учёта',
+    workKinds: 'виды работ продуктивности: название, единица объёма, включённые методики',
+    partners: 'напарники — только имена: учёт за них ведёт владелец',
+    work: 'записи продуктивности: вид работы, кто, объём, минуты, методики — по месяцу дня работы',
   },
 
   importFormat: 'deluvremya-import',

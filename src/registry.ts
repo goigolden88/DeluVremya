@@ -8,8 +8,8 @@
  * пока здесь нет его строки.
  *
  * Рос по этапам (Р-23): с Этапа 1 — подпись и импорт, с Этапа 6 — лента
- * и markdown (Р-63). Импортируются заметки и учёт времени; обзор недели
- * и особые дни (Р-91) — нет. Строки обзора — из `screens/reviewFeed.ts`:
+ * и markdown (Р-63). Импортируются заметки и учёт времени; обзор недели,
+ * особые дни (Р-91) и продуктивность (Р-112) — нет. Строки обзора — из `screens/reviewFeed.ts`:
  * обзор не модуль (Р-60).
  *
  * Чего здесь нет намеренно: маршрутов, вкладок и блоков «Сегодня» —
@@ -30,6 +30,7 @@ import { importNotes, notesImportSpec } from './modules/notes/import.ts'
 import { timeFeed, timeMarkdown } from './modules/time/feed.ts'
 import { importTime, timeImportSpec } from './modules/time/import.ts'
 import { SPECIAL_LABEL, specialFeed, specialMarkdown } from './modules/time/specials.ts'
+import { WORK_LABEL, workFeed, workMarkdown } from './modules/productivity/work.ts'
 import { observedIds } from './screens/review.ts'
 import { reviewFeed, reviewMarkdown } from './screens/reviewFeed.ts'
 
@@ -83,6 +84,12 @@ export const KINDS: { readonly [K in RecordKind]: KindEntry } = {
     label: SPECIAL_LABEL,
     feed: (data) => specialFeed(data.specials),
     markdown: (data, _day, period) => specialMarkdown(data.specials, period),
+  },
+  // Продуктивность (Р-112): импорта нет — записывают на своём экране.
+  work: {
+    label: WORK_LABEL,
+    feed: (data) => workFeed(data.work, data.workKinds, data.partners),
+    markdown: (data, _day, period) => workMarkdown(data.work, data.workKinds, data.partners, period),
   },
 }
 
