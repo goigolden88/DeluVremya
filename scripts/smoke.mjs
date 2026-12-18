@@ -1586,7 +1586,7 @@ async function stageSixScenario() {
       has(report, ' · #/inbox · ') &&
       // Текст в адресе закодирован: ищется не он, а сам параметр.
       !has(report, 'shared') &&
-      has(report, 'Схема данных: 3') &&
+      has(report, 'Схема данных: 4') &&
       has(cleared, 'Ошибок приложение не записало'),
     line(report, 'проверка журнала') || report.slice(0, 120),
   )
