@@ -14,6 +14,7 @@ import { useSleep } from '../modules/time/useSleep.ts'
 import { SpecialToday } from '../modules/time/Special.tsx'
 import { TimeDay } from '../modules/time/TimeDay.tsx'
 import { ReviewCall } from './Review.tsx'
+import { AskAiLink } from '../shared/screens/AskAi.tsx'
 import { useFirstRun } from '../shared/screens/useFirstRun.ts'
 import { DemoOffer } from '../shared/ui/Demo.tsx'
 import { useWhatsNew } from '../shared/screens/useWhatsNew.ts'
@@ -49,6 +50,8 @@ export function Today() {
         <div className="screen-head__row">
           <h1>{names.today}</h1>
           <div className="screen-head__tools">
+            {/* «Спросить ИИ» (Р-113, Я-50 «FamilyCore»): вопрос и записи за период одним касанием. */}
+            <AskAiLink />
             {/* Справка (Р-64): непонятное случается здесь, на главном. */}
             <Link className="gear" to="/help" aria-label="Справка">
               <span aria-hidden="true">?</span>

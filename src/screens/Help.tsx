@@ -1,5 +1,6 @@
 import { days, plural, timeSpan } from '../shared/core/dates.ts'
 import { QUIET_MS, RETRY_MS } from '../shared/core/sync.ts'
+import { ASK_SPANS } from '../shared/core/ask.ts'
 import { RECALL_WEEKS, STALE_BATCH } from '../modules/notes/review.ts'
 import { EVERY_NAMES, REPEAT_EVERY } from '../modules/notes/repeat.ts'
 import { REPEAT_LABEL, REPEATS_TITLE } from '../modules/notes/Repeat.tsx'
@@ -320,6 +321,22 @@ export function Help() {
           распорядка в «Настройках» сон неизвестен, и этот режим не считается. Выбор
           помнит устройство.
         </p>
+      </Fold>
+
+      {/* «Спросить ИИ» (Р-113, Я-50 «FamilyCore»): подписи периода — ядра, не цифрами. */}
+      <Fold id="help:ai" title="Спросить ИИ" folded>
+        <p>
+          Вход — значок с искрами в шапке экрана {quoted(names.today)}, рядом с шестерёнкой. Вопрос — готовый
+          или свой; период — {ASK_SPANS.map((each) => `«${each.label}»`).join(', ')}, последние дни до
+          сегодня включительно; разделы записей — чипами, по умолчанию все. Записи — та же выгрузка markdown,
+          что в «Настройках», за выбранный период; итог месяца в учёте — только по дням периода.
+        </p>
+        <p>
+          «Скопировать» кладёт вопрос с записями в буфер — вставьте в беседу с ИИ. «Поделиться файлом» отдаёт
+          то же файлом .txt — в Claude, Telegram, бот. Сверху текста — вопрос, ниже — период и оговорка, чего
+          приложение не знает: незаписанное время, сон, ручные минуты продуктивности.
+        </p>
+        <p>Само приложение никуда ничего не отправляет и ИИ не зовёт: текст уходит только тем путём, что вы выбрали.</p>
       </Fold>
 
       <Fold id="help:productivity" title="Продуктивность" folded>
