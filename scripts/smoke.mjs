@@ -3675,6 +3675,9 @@ async function demoScenario() {
     line(inDemo, 'Демо'),
   )
 
+  // «Спросить ИИ» — на выдуманных данных: и в сеть не ходит, это ловит проверка ниже.
+  await askScenario()
+
   // Запись в демо — и пауза дольше тихого окна синхронизации.
   await go('/inbox')
   await act(`
@@ -3714,6 +3717,88 @@ async function demoScenario() {
   )
   await go('/inbox')
   check('запись, сделанная в демо, в свои не попала', !has(await screen(), 'Запись в демо'))
+}
+
+/** Узкий телефон: на нём шапка главного должна уместиться в строку (Р-113). */
+const NARROW_WIDTH = 320
+
+/**
+ * «Спросить ИИ» (Р-113, Я-50 «FamilyCore»): значок в шапке главного —
+ * первым, перед «?» и ⚙; на узком телефоне значки и заголовок в одну
+ * строку, вбок не прокручивается. Тап — `#/ai`: оба вопроса, чипы периода
+ * и пять чипов разделов; «Собираю записи…» сменяется размером текста,
+ * «Скопировать» активна. Идёт в демо: данные выдуманные, но есть.
+ */
+async function askScenario() {
+  await send('Emulation.setDeviceMetricsOverride', { width: NARROW_WIDTH, height: 700, deviceScaleFactor: 1, mobile: false })
+  await send('Emulation.setScrollbarsHidden', { hidden: true })
+  await sleep(400)
+  await go('/')
+  const head = JSON.parse(
+    (await run(`JSON.stringify((() => {
+      const title = document.querySelector('.screen-head__row h1')
+      const icons = [...document.querySelectorAll('.screen-head__tools .gear')]
+      const box = (el) => el.getBoundingClientRect()
+      const top = title ? box(title) : null
+      // Строк у заголовка — по разным верхам прямоугольников его текста.
+      const range = document.createRange()
+      if (title) range.selectNodeContents(title)
+      const lines = new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size
+      return {
+        lines,
+        labels: icons.map((el) => el.getAttribute('aria-label')),
+        // Одна строка: каждый значок по высоте пересекается с заголовком, а заголовок не длиннее своей строки.
+        row: Boolean(top) && icons.every((el) => box(el).top < top.bottom && box(el).bottom > top.top),
+        titleFits: Boolean(title) && title.scrollWidth <= title.clientWidth && lines === 1,
+        inside: icons.every((el) => box(el).left >= 0 && box(el).right <= innerWidth),
+        tall: icons.every((el) => box(el).height >= 44),
+        wide: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      }
+    })())`)) ?? '{}',
+  )
+  check(
+    `«Спросить ИИ» в шапке главного — перед «?» и ⚙, на ${NARROW_WIDTH} px в одну строку с заголовком — Р-113`,
+    JSON.stringify(head.labels) === JSON.stringify(['Спросить ИИ', 'Справка', 'Настройки']) &&
+      head.row && head.titleFits && head.inside && head.tall && head.wide === 0,
+    JSON.stringify(head),
+  )
+
+  await act(`document.querySelector('.screen-head__tools a[aria-label="Спросить ИИ"]')?.click()`)
+  await waitFor(`!(document.querySelector('#root')?.innerText ?? '').includes('Собираю записи')`)
+  await sleep(300)
+  const ask = await screen()
+  const where = await run('location.hash')
+  const chips = await run(`JSON.stringify(Object.fromEntries(['Вопрос', 'Период', 'Разделы'].map((label) => [
+    label,
+    [...(document.querySelector('[aria-label="' + label + '"]')?.querySelectorAll('.chip') ?? [])].map((el) => el.textContent.trim()),
+  ])))`)
+  const groups = JSON.parse(chips ?? '{}')
+  const copy = await run(`(() => {
+    const button = [...document.querySelectorAll('button')].find((el) => el.textContent.trim() === 'Скопировать')
+    return button ? !button.disabled : null
+  })()`)
+  const askWide = await run('document.documentElement.scrollWidth - document.documentElement.clientWidth')
+  check(
+    '«Спросить ИИ»: #/ai, два вопроса и свой, период и пять разделов чипами — Р-113',
+    where === '#/ai' &&
+      has(ask, 'Спросить ИИ') &&
+      JSON.stringify(groups.Вопрос) ===
+        JSON.stringify(['Итог периода: куда ушло время', 'Задуманное и сделанное', 'Свой вопрос']) &&
+      JSON.stringify(groups.Период) === JSON.stringify(['7 дней', 'Месяц', 'Квартал']) &&
+      JSON.stringify(groups.Разделы) ===
+        JSON.stringify(['Заметки и план', 'Учёт времени', 'Обзоры недели', 'Особые дни', 'Продуктивность']),
+    `${where}; ${chips}`,
+  )
+  check(
+    '«Спросить ИИ»: записи собраны — размер текста вместо «Собираю записи…», «Скопировать» активна — Р-113',
+    !has(ask, 'Собираю записи') && /\d[^\n]*знак/.test(ask) && copy === true,
+    `${line(ask, 'знак')}; кнопка ${copy}`,
+  )
+  check('«Спросить ИИ»: прокрутки вбок нет', askWide === 0, `${askWide} px`)
+
+  await send('Emulation.setScrollbarsHidden', { hidden: false })
+  await send('Emulation.clearDeviceMetricsOverride')
+  await sleep(400)
 }
 
 /**

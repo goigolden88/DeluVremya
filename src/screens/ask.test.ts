@@ -15,7 +15,7 @@ function data(): Data {
     ...empty,
     categories: [{ id: 'cat:чтение', updatedAt: at, name: 'Чтение', order: 1, kind: 'useful' }],
     notes: [
-      { id: 'n1', updatedAt: at, text: 'Старая мысль', kind: 'idea', capturedOn: '2026-11-10', plannedFor: null, status: 'open' },
+      { id: 'n1', updatedAt: at, text: 'Старая мысль', kind: 'thought', capturedOn: '2026-11-10', plannedFor: null, status: 'open' },
       { id: 'n2', updatedAt: at, text: 'Купить фильтр', kind: 'task', capturedOn: '2026-11-30', plannedFor: null, status: 'open' },
     ],
     time: [
