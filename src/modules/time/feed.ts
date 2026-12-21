@@ -124,7 +124,7 @@ export function timeMarkdown(
     if (current !== month) {
       if (month !== null) lines.push('')
       month = current
-      const summary = periodSummary(blocks, categories, monthPeriod(current), today)
+      const summary = periodSummary(blocks, categories, monthSpan(current, period), today)
       lines.push(`### ${feedHeading(current)}`, '', periodLine(summary), '')
     }
     lines.push(...dayLines(formatDate(date).slice(0, 5), days.get(date) ?? [], categories))
@@ -137,6 +137,20 @@ export function timeMarkdown(
   }
 
   return lines.join('\n').trimEnd()
+}
+
+/**
+ * Промежуток итога месяца. За период — пересечение месяца и периода: итог
+ * целого месяца под днями недели ИИ прочтёт как итог недели (Р-113).
+ * Без периода — весь месяц.
+ */
+function monthSpan(month: string, period: Period | null): Period {
+  const whole = monthPeriod(month)
+  if (period === null) return whole
+  return {
+    from: whole.from > period.from ? whole.from : period.from,
+    to: whole.to < period.to ? whole.to : period.to,
+  }
 }
 
 function dayLines(day: string, list: readonly TimeBlock[], categories: readonly Category[]): string[] {

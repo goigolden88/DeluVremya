@@ -296,25 +296,6 @@
   -webkit-tap-highlight-color: transparent;
 }
 
-.chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 4px;
-}
-
-.chip {
-  padding: 7px 12px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--bg);
-  color: var(--text);
-  font: inherit;
-  font-size: 14px;
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-}
-
 /* Стрелки порядка: квадрат 44 пикселя — палец не промахивается. */
 .icon-btn {
   flex: none;
@@ -519,12 +500,7 @@
   overflow-wrap: anywhere;
 }
 
-/* Выбранное — заливкой, а не галочкой: галочка требует прицеливания. */
-.chip--on {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--on-accent);
-}
+/* Чипы — .chips, .chip, .chip--on — из каркаса ядра (Я-50 «FamilyCore»). */
 
 /* «Сегодня» и «вчера» у поля даты: в строке с полем высотой 44 пикселя
    и не мельче его — палец попадает в строку целиком. */

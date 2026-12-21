@@ -6,6 +6,7 @@ import { CoreProvider } from './shared/ui/core.tsx'
 import { Layout, type Tab } from './shared/ui/Layout.tsx'
 import { useScreenNames } from './ui/useScreenNames.ts'
 import { Today } from './screens/Today.tsx'
+import { Ask } from './screens/Ask.tsx'
 import { Feed } from './screens/Feed.tsx'
 import { Goal } from './screens/Goal.tsx'
 import { Help } from './screens/Help.tsx'
@@ -66,6 +67,8 @@ export function App() {
             <Route path="productivity/kinds" element={<WorkKinds />} />
             {/* Справка (Р-64): вход — «?» рядом с шестерёнкой на главном. */}
             <Route path="help" element={<Help />} />
+            {/* «Спросить ИИ» (Р-113): не вкладка — вход значком в шапке главного (Я-50 «FamilyCore»). */}
+            <Route path="ai" element={<Ask />} />
             {/* Незнакомый адрес — на главный. Так и ярлык на экран, которого
                 ещё нет, открывает приложение, а не пустоту. */}
             <Route path="*" element={<Navigate to="/" replace />} />
