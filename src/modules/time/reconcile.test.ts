@@ -47,6 +47,58 @@ describe('группа при слиянии одноимённых — Р-81', 
   })
 })
 
+describe('норма при слиянии одноимённых — Р-115', () => {
+  const NORM = { minDays: 4, minMinutes: 120, maxMinutes: 600, since: '2026-08-10' }
+  const yoga = (extra: Partial<Category> = {}) => cat('cat:йога', 'Йога', extra)
+  const survivor = (plan: ReconcilePlan) => plan.categories.find((each) => each.id === 'cat:йога')
+
+  it('у оставшейся нормы нет, у поздней переименованной есть — переходит целиком, с since', () => {
+    const plan = reconcilePlan([yoga(), cat('cat:зарядка', 'Йога', { updatedAt: NEW, norm: NORM })], [], [])
+    expect(survivor(plan)?.norm).toEqual(NORM)
+  })
+
+  it('нормы у обеих разные — от поздней правки, правила не смешиваются', () => {
+    const late = { maxMinutes: 60, since: '2026-09-01' }
+    const plan = reconcilePlan([yoga({ norm: NORM }), cat('cat:зарядка', 'Йога', { updatedAt: NEW, norm: late })], [], [])
+    expect(survivor(plan)?.norm).toEqual(late)
+  })
+
+  it('норма только у оставшейся, правленой раньше, — не потерялась', () => {
+    const plan = reconcilePlan([yoga({ norm: NORM }), cat('cat:зарядка', 'Йога', { updatedAt: NEW, order: 5 })], [], [])
+    expect(survivor(plan)).toEqual(yoga({ norm: NORM, order: 5 }))
+  })
+
+  it('норма уже та и остальное то же — оставшуюся не переписываем', () => {
+    const plan = reconcilePlan([yoga({ norm: NORM }), cat('cat:зарядка', 'Йога', { updatedAt: NEW })], [], [])
+    expect(plan.categories.map((each) => each.id)).toEqual(['cat:зарядка'])
+    const equal = reconcilePlan([yoga({ norm: NORM }), cat('cat:зарядка', 'Йога', { updatedAt: NEW, norm: { ...NORM } })], [], [])
+    expect(equal.categories.map((each) => each.id)).toEqual(['cat:зарядка'])
+  })
+
+  it('три одноимённых, норма у одной; порядок входа перевёрнут — план тот же', () => {
+    const categories = [yoga(), cat('a', 'Йога', { norm: NORM }), cat('b', 'йога', { updatedAt: NEW })]
+    const plan = stable(reconcilePlan(categories, [], []))
+    expect(plan.categories.find((each) => each.id === 'cat:йога')?.norm).toEqual(NORM)
+    expect(stable(reconcilePlan([...categories].reverse(), [], []))).toEqual(plan)
+  })
+
+  it('у последней нормы нет, есть у двух — у позже правленой, при равном времени — по id', () => {
+    const other = { minDays: 2, since: '2026-09-01' }
+    const last = yoga({ updatedAt: '2026-09-20T10:00:00.000Z' })
+    const byTime = [last, cat('a', 'Йога', { norm: NORM }), cat('b', 'Йога', { updatedAt: NEW, norm: other })]
+    expect(survivor(reconcilePlan(byTime, [], []))?.norm).toEqual(other)
+    const byId = [last, cat('b', 'Йога', { norm: other }), cat('a', 'Йога', { norm: NORM })]
+    expect(survivor(reconcilePlan(byId, [], []))?.norm).toEqual(NORM)
+  })
+
+  it('старая норма без since — день прежней правки вписан: новая правка истории не сдвинет', () => {
+    const moved = reconcilePlan([yoga(), cat('cat:зарядка', 'Йога', { updatedAt: NEW, norm: { minDays: 4 } })], [], [])
+    expect(survivor(moved)?.norm).toEqual({ minDays: 4, since: '2026-09-13' })
+    const own = reconcilePlan([yoga({ norm: { minDays: 4 } }), cat('cat:зарядка', 'Йога', { updatedAt: NEW, order: 5 })], [], [])
+    expect(survivor(own)?.norm).toEqual({ minDays: 4, since: '2026-09-01' })
+  })
+})
+
 describe('одноимённые категории — Р-29', () => {
   // Телефон переименовал «Шахматы» в «Игры» — id остался прежним; компьютер
   // в это время завёл «Игры» заново. После обмена — две «Игры».
