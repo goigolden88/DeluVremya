@@ -6,7 +6,7 @@
  * из «Дневников» — там так заведены категории циклов.
  */
 
-import { nowIso } from '../../shared/core/dates.ts'
+import { isDateStr, nowIso } from '../../shared/core/dates.ts'
 import type { Category, Preset, TimeBlock } from '../../app/model.ts'
 
 export type CategoryKind = Category['kind']
@@ -225,14 +225,42 @@ function survivorOf(group: readonly Category[], key: string): Category {
 }
 
 /** Самая поздняя правка группы. Равные по времени — по id: ответ один. */
-function latestOf(group: readonly Category[]): Category {
+function latestOf<T extends Category>(group: readonly T[]): T {
   return group.reduce((best, each) =>
     each.updatedAt > best.updatedAt || (each.updatedAt === best.updatedAt && each.id < best.id) ? each : best,
   )
 }
 
-/** Оставшаяся с содержимым поздней правки. Ничего не поменялось — null. */
-function withContent(survivor: Category, latest: Category): Category | null {
+type Norm = NonNullable<Category['norm']>
+
+function sameNorm(a: Norm | undefined, b: Norm | undefined): boolean {
+  return (
+    a?.minDays === b?.minDays &&
+    a?.minMinutes === b?.minMinutes &&
+    a?.maxMinutes === b?.maxMinutes &&
+    a?.since === b?.since
+  )
+}
+
+/**
+ * Норма категории для записи в оставшуюся. Нет `since` — история считалась
+ * с последней правки категории (Р-53), а запись слияния её сдвинет: день
+ * прежней правки вписывается явно. День — из самой строки времени, без
+ * часового пояса: на двух устройствах он выйдет один.
+ */
+function normToKeep(category: Category & { norm: Norm }): Norm {
+  if (category.norm.since !== undefined) return category.norm
+  const since = category.updatedAt.slice(0, 10)
+  return isDateStr(since) ? { ...category.norm, since } : category.norm
+}
+
+/**
+ * Оставшаяся с содержимым поздней правки. Норма — от поздней правки из тех,
+ * у кого она есть (Р-115): отсутствие нормы не отличить от «ещё не ставили».
+ * Ничего не поменялось — null.
+ */
+function withContent(survivor: Category, group: readonly Category[]): Category | null {
+  const latest = latestOf(group)
   const next: Category = { ...survivor, name: latest.name, kind: latest.kind, order: latest.order }
   if (latest.archived) next.archived = true
   else delete next.archived
@@ -241,12 +269,18 @@ function withContent(survivor: Category, latest: Category): Category | null {
   else delete next.group
   delete next.movedTo
 
+  const withNorms = group.filter((each): each is Category & { norm: Norm } => each.norm !== undefined)
+  const normOwner = withNorms.length > 0 ? latestOf(withNorms) : undefined
+  if (normOwner) next.norm = normToKeep(normOwner)
+
   const same =
     next.name === survivor.name &&
     next.kind === survivor.kind &&
     next.order === survivor.order &&
     Boolean(next.archived) === Boolean(survivor.archived) &&
     next.group === survivor.group &&
+    // С прежней нормой, а не с `next.norm`: ради одного `since` не переписываем.
+    sameNorm(normOwner?.norm, survivor.norm) &&
     survivor.movedTo === undefined
   return same ? null : next
 }
@@ -256,8 +290,8 @@ function withContent(survivor: Category, latest: Category): Category | null {
  *
  * Живые категории с одним названием — регистр и пробелы по краям не
  * различаются — сливаются в одну: остаётся `survivorOf`, название, признак,
- * порядок, архив и группа берутся у поздней правки, остальные уходят надгробием
- * с `movedTo`. Одноимённые заводятся только встречными правками на двух
+ * порядок, архив и группа берутся у поздней правки, норма — у поздней из тех,
+ * у кого она есть (Р-115), остальные уходят надгробием с `movedTo`. Одноимённые заводятся только встречными правками на двух
  * устройствах: форма занятое название не пропускает.
  *
  * Блоки и кнопки, чья категория — надгробие с `movedTo`, переходят по
@@ -292,7 +326,7 @@ export function reconcilePlan(
   for (const [key, group] of groups) {
     if (group.length < 2) continue
     const survivor = survivorOf(group, key)
-    const updated = withContent(survivor, latestOf(group))
+    const updated = withContent(survivor, group)
     if (updated) plan.categories.push(updated)
     for (const each of group) {
       if (each.id === survivor.id) continue
