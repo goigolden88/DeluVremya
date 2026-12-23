@@ -32,8 +32,8 @@ export default defineConfig({
     },
   }),
 
-  // Тесты ядра гоняет CI ядра; здесь — только свои (Р-84).
+  // Тесты ядра гоняет CI ядра, «Звонка» — его CI; здесь — только свои (Р-84, Р-118).
   test: {
-    exclude: [...configDefaults.exclude, 'src/shared/**'],
+    exclude: [...configDefaults.exclude, 'src/shared/**', 'zvonok/**'],
   },
 })

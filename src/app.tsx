@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { HashRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { config } from './app/config.ts'
 import { db, sync } from './app/core.ts'
+import { reminders } from './notify.ts'
 import { CoreProvider } from './shared/ui/core.tsx'
 import { Layout, type Tab } from './shared/ui/Layout.tsx'
 import { useScreenNames } from './ui/useScreenNames.ts'
@@ -33,12 +34,16 @@ import { WorkKinds } from './modules/productivity/WorkKinds.tsx'
  * Слияние одноимённых категорий (Р-29) — тоже здесь и тоже одно: оно
  * пишет в базу, и каждый открытый экран писал бы то же самое.
  *
+ * План звонков (Р-118) — тоже: он следует за любой правкой. Напоминания
+ * не включены в выбранный час — в сеть не ходит; в демо звонка нет.
+ *
  * Общий интерфейс ядра — нижняя панель, «Настройки синхронизации», «Что
  * нового» — берёт базу и синхронизацию из `CoreProvider` (Я-03 «FamilyCore»).
  */
 export function App() {
   useEffect(() => sync?.startAutoSync(), [])
   useEffect(() => watchCategoryMerges(), [])
+  useEffect(() => reminders.bell?.start(), [])
 
   return (
     <CoreProvider value={{ config, db, sync }}>
