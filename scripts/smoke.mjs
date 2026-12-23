@@ -1040,9 +1040,12 @@ async function scenario() {
   await act(`byText('button', 'Записать')?.click()`)
   await sleep(500)
   check('меньше минуты не записывается, причина названа', has(await screen(), 'от одной до'))
+  // Два касания подряд, до перерисовки: блок должен остаться один (Р-114).
   await act(`
     set(document.querySelector('input[name=timer-minutes]'), '25');
-    byText('button', 'Записать')?.click();
+    const write = byText('button', 'Записать');
+    write?.click();
+    write?.click();
   `)
   await sleep(700)
   const stopped = await screen()

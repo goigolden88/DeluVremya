@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { db } from '../../app/core.ts'
 import { formatDateLong, type DateStr } from '../../shared/core/dates.ts'
@@ -51,17 +51,29 @@ export function TimerPanel({ timer, categories, today }: { timer: Timer; categor
   const [stopping, setStopping] = useState<string | null>(null)
   const [problem, setProblem] = useState('')
   const [saved, setSaved] = useState('')
+  const [busy, setBusy] = useState(false)
+  /**
+   * То же «занято», но видно сразу: второе касание до перерисовки застало бы
+   * прежнее состояние и записало бы блок ещё раз (Р-114).
+   */
+  const working = useRef(false)
   const now = useNow(TICK_MS, timer.timer !== null && stopping === null)
 
   if (!timer.known) return null
   if (timer.error) return <p className="error">Таймер не прочитался: {timer.error}</p>
 
   async function run(action: () => Promise<void>) {
+    if (working.current) return
+    working.current = true
+    setBusy(true)
     setProblem('')
     try {
       await action()
     } catch (failure) {
       setProblem(describe(failure))
+    } finally {
+      working.current = false
+      setBusy(false)
     }
   }
 
@@ -148,7 +160,9 @@ export function TimerPanel({ timer, categories, today }: { timer: Timer; categor
       return
     }
     void run(async () => {
-      await db.put('time', blockFromTimer(running, minutes))
+      // Сначала id в настройку, потом блок: обрыв до сброса не даст второго (Р-114).
+      const claimed = await timer.claimBlock(running)
+      await db.put('time', blockFromTimer(claimed, minutes))
       await timer.clear()
       setStopping(null)
       setSaved(savedLine(name, minutes, date, today))
@@ -185,6 +199,7 @@ export function TimerPanel({ timer, categories, today }: { timer: Timer; categor
         <button
           type="button"
           className="btn"
+          disabled={busy}
           onClick={() =>
             void run(async () => {
               await timer.clear()
@@ -195,10 +210,10 @@ export function TimerPanel({ timer, categories, today }: { timer: Timer; categor
         >
           Сбросить
         </button>
-        <button type="button" className="btn" onClick={() => setStopping(null)}>
+        <button type="button" className="btn" disabled={busy} onClick={() => setStopping(null)}>
           Продолжить
         </button>
-        <button type="submit" className="btn btn--primary">
+        <button type="submit" className="btn btn--primary" disabled={busy}>
           Записать
         </button>
       </div>

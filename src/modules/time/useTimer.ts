@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { db } from '../../app/core.ts'
-import { parseTimer, startTimer, TIMER_KEY, type RunningTimer } from './timer.ts'
+import { parseTimer, startTimer, TIMER_KEY, withBlockId, type RunningTimer } from './timer.ts'
 
 export type Timer = {
   /** Прочитано ли из настроек. До этого не показывается ничего. */
@@ -8,6 +8,11 @@ export type Timer = {
   timer: RunningTimer | null
   error: string
   start: (categoryId: string, bgCategoryId?: string) => Promise<void>
+  /**
+   * Запомнить в настройке id будущего блока и вернуть таймер с ним (Р-114).
+   * Зовётся до записи блока: оборвётся дальше — id уже сохранён.
+   */
+  claimBlock: (running: RunningTimer) => Promise<RunningTimer>
   clear: () => Promise<void>
 }
 
@@ -60,10 +65,19 @@ export function useTimer(): Timer {
     setTimer(next)
   }, [])
 
+  const claimBlock = useCallback(async (running: RunningTimer) => {
+    const next = withBlockId(running)
+    if (next !== running) {
+      await db.settings.set(TIMER_KEY, next)
+      setTimer(next)
+    }
+    return next
+  }, [])
+
   const clear = useCallback(async () => {
     await db.settings.remove(TIMER_KEY)
     setTimer(null)
   }, [])
 
-  return { known, timer, error, start, clear }
+  return { known, timer, error, start, claimBlock, clear }
 }
