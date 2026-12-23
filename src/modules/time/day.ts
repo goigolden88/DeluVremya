@@ -61,6 +61,28 @@ export function clearDayBlocks(blocks: readonly TimeBlock[], date: DateStr): Tim
   return blocksOn(blocks, date).map((block) => ({ ...block, deleted: true }))
 }
 
+// ─── Метка черновика (Р-120) ───────────────────────────────────────────────
+
+const DRAFT_REF = 'draft:'
+
+/** Метка блока, записанного по черновику дня, — строкой в `refs`. */
+export function draftRef(day: DateStr): string {
+  return `${DRAFT_REF}${day}`
+}
+
+/** Записан ли блок по черновику и с тех пор не правлен рукой. */
+export function isDrafted(block: TimeBlock): boolean {
+  return (block.refs ?? []).some((ref) => ref.startsWith(DRAFT_REF))
+}
+
+/** Блок без метки черновика; прочие ссылки на месте. */
+export function withoutDraftRef(block: TimeBlock): TimeBlock {
+  if (!isDrafted(block)) return block
+  const { refs = [], ...rest } = block
+  const others = refs.filter((ref) => !ref.startsWith(DRAFT_REF))
+  return others.length > 0 ? { ...rest, refs: others } : rest
+}
+
 /**
  * Название категории по id. Удалённая называется своим последним именем —
  * блок её помнит. Неизвестная — null: подпись решает экран.
@@ -133,6 +155,8 @@ export type DaySummary = {
   total: number
   /** Сколько блоков в сумме. */
   count: number
+  /** Сколько минут из суммы записано по черновику (Р-120). */
+  drafted: number
   byCategory: CategoryTotal[]
   /** Фоновая активность отдельно: покер под ютуб не удваивает час. */
   background: CategoryTotal[]
@@ -175,6 +199,7 @@ export function daySummary(
   return {
     total,
     count: day.length,
+    drafted: day.filter(isDrafted).reduce((sum, block) => sum + block.minutes, 0),
     byCategory: totals(day, categories, (block) => block.categoryId),
     background: totals(day, categories, (block) => block.bgCategoryId),
     byGroup: groupTotals(day, categories),

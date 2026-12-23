@@ -64,6 +64,10 @@ const SCREENS = [
   // чужих экранов не трогают, см. `doneScreen`.
   { name: 'today-done', route: '/', done: 'Разобрать почту' },
   { name: 'today-done-first', route: '/', done: 'Пробежка, три километра', pick: 'Чтение' },
+  // Черновик дня (Р-120): вчера не записано ничего; записан целиком — тоже
+  // после чужих экранов, см. `draftScreen`.
+  { name: 'today-draft', route: '/', draft: 'links' },
+  { name: 'time-draft', route: '/time', draft: 'written' },
 ]
 
 /** Где искать ссылку на замысел: экраны, которые называют замыслы по имени. */
@@ -470,15 +474,68 @@ async function doneScreen({ name, done, pick }) {
   }
   if (!(await run(`Boolean(document.querySelector('.done-time .preset'))`))) problem('кнопки записи нет')
   await pass(name, 'open')
+  await touchable(name, '.done-time button, .done-time select')
+}
+
+/** Нажимаемое ниже пальца — на всех ширинах, на открытом экране. */
+async function touchable(name, selector) {
   for (const size of WIDTHS) {
     place = `${name}, ${size.width} px`
     await resize(size)
     await quiet()
-    const low = await run(`[...document.querySelectorAll('.done-time button, .done-time select')]
+    const low = await run(`[...document.querySelectorAll(${JSON.stringify(selector)})]
       .filter((el) => el.offsetParent !== null && el.getBoundingClientRect().height < ${TOUCH})
       .map((el) => el.innerText.slice(0, 40)).join('; ')`)
     if (low) problem(`ниже ${TOUCH} px — ${low}`)
   }
+}
+
+/** Нажимает первое, чей текст начинается с `label`. */
+async function press(selector, label) {
+  await run(`(() => {
+    const found = [...document.querySelectorAll(${JSON.stringify(selector)})]
+      .find((el) => el.innerText.trim().startsWith(${JSON.stringify(label)}))
+    if (!found) throw new Error('нет «${label}»')
+    found.click()
+  })()`)
+  await quiet()
+}
+
+/**
+ * Черновик дня (Р-120). `links` — «Сегодня», когда вчера не записано ничего:
+ * обе ссылки, и вторая ведёт на вчерашний черновик. `written` — «Учёт» сразу
+ * после «Записать все»: отклик, «Отменить» и доля в итоге дня.
+ */
+async function draftScreen({ name, route, draft }) {
+  place = name
+  await resize(WIDTHS[1])
+  if (draft === 'links') {
+    await go('/time?day=2026-10-14')
+    await run('window.confirm = () => true')
+    if (await run(`[...document.querySelectorAll('.fold__btn[aria-expanded="false"]')].some((el) => el.textContent.trim() === 'Блоки дня')`)) {
+      await press('.fold__btn', 'Блоки дня')
+    }
+    await press('button', 'Очистить день')
+    await touchable(name, '.draft button')
+    await go(route)
+    await pass(name, 'open')
+    await touchable(name, '.draft-link')
+    await press('.draft-link', 'Вчера не записано — черновик на')
+    if (!(await run(`location.hash === '#/time?day=2026-10-14' && document.querySelector('.draft__row') !== null`))) {
+      problem('ссылка не привела к вчерашнему черновику')
+    }
+    return
+  }
+  await go(route)
+  // Раскрытая «Неделя» шире узкого телефона — это её нарушение, оно в KNOWN у `time`.
+  await run(`[...document.querySelectorAll('.fold__btn[aria-expanded="true"]')]
+    .find((el) => el.textContent.trim() === 'Неделя')?.click()`)
+  await touchable(name, '.draft button')
+  await press('.draft button', 'Записать все')
+  await pass(name, 'open')
+  await touchable(name, '.draft__done button')
+  const text = await run(`document.querySelector('#root').innerText`)
+  for (const part of ['из них по черновику', 'Записано по черновику']) if (!text.includes(part)) problem(`нет «${part}»`)
 }
 
 async function go(route) {
@@ -650,8 +707,8 @@ async function scenario(url) {
   const goal = chosen.some(({ route }) => route === null) ? await findGoal() : null
 
   for (const view of VIEWS) {
-    for (const { name, route, bell, fold, done } of chosen) {
-      if (bell || done || (fold && view === 'all')) continue
+    for (const { name, route, bell, fold, done, draft } of chosen) {
+      if (bell || done || draft || (fold && view === 'all')) continue
       place = `${name}, ${view}`
       await resize(WIDTHS[1])
       await go(route ?? goal)
@@ -672,6 +729,7 @@ async function scenario(url) {
   const marks = chosen.filter(({ done }) => done)
   if (marks.length > 0) await addPreviousTime()
   for (const each of marks) await doneScreen(each)
+  for (const each of chosen) if (each.draft) await draftScreen(each)
 }
 
 // ─── Прогон ────────────────────────────────────────────────────────────────

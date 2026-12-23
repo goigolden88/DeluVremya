@@ -471,6 +471,52 @@
   color: var(--muted);
 }
 
+/* Черновик дня (Р-120): строка — кнопка на всю ширину, текст переносится
+   внутри неё; слово рвётся, только если само шире строки. */
+.draft {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.draft__row,
+.draft__all {
+  min-height: 44px;
+  padding: 8px 14px;
+  overflow-wrap: break-word;
+}
+
+.draft__row {
+  border: 1px solid var(--accent);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 15px;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.draft__row:active {
+  background: var(--surface);
+}
+
+.draft__done {
+  align-items: center;
+}
+
+.draft__done .link-btn {
+  min-height: 44px;
+  min-width: 44px;
+}
+
+.draft-link {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+}
+
 .tblock {
   display: flex;
   align-items: center;

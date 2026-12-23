@@ -1406,6 +1406,8 @@ async function scenario() {
 
   await weekdaysScenario()
 
+  await draftScenario()
+
   await routineScenario()
 
   await markScenario()
@@ -4256,6 +4258,95 @@ async function weekdaysScenario() {
   await sleep(400)
   await act(`byText('button', 'Убрать')?.click()`)
   await sleep(700)
+}
+
+/**
+ * Черновик дня (Р-120): свои блоки — импортом в 2022 год, куда остальной
+ * сценарий не попадает: неделя 10–16 мая, черновик — у 17-го. Работа в шести
+ * днях из семи, готовка в пяти, поход в трёх — его черновик не предлагает.
+ * «Записать все» двойным касанием пишет два блока, «Отменить» снимает оба;
+ * поправленный рукой блок из доли черновика уходит. У 12-го дней для учёбы
+ * мало — вместо черновика строка «пока N».
+ */
+async function draftScenario() {
+  const day = (n) => `2022-05-${n}`
+  const file = JSON.stringify({
+    format: 'deluvremya-import',
+    version: 1,
+    time: [
+      ...[10, 11, 12, 13, 14, 15].map((n) => ({ date: day(n), category: 'Смена', minutes: 420 })),
+      ...[12, 13, 14, 15, 16].map((n) => ({ date: day(n), category: 'Готовка', minutes: 40 })),
+      ...[10, 11, 12].map((n) => ({ date: day(n), category: 'Поход', minutes: 60 })),
+    ],
+  })
+  await go('/settings')
+  await unfold('Экспорт и импорт')
+  await unfold('Импорт записей')
+  await act(`
+    set(document.querySelector('.import__text'), ${JSON.stringify(file)});
+    byText('button', 'Разобрать')?.click();
+  `)
+  await sleep(700)
+  await act(`startsWith('button', 'Загрузить')?.click()`)
+  await sleep(1000)
+
+  const rows = () =>
+    run(`[...document.querySelectorAll('.draft button')].map((el) => el.innerText.replace(/\\s+/g, ' ').trim()).join(' | ')`)
+  const lead = () => run(`document.querySelector('.day-sum .lead')?.innerText ?? ''`)
+
+  await go(`/time?day=${day(12)}`)
+  const waiting = await screen()
+  await go(`/time?day=${day(17)}`)
+  const offered = await rows()
+  const before = await lead()
+  check(
+    'черновик дня: обычные занятия с минутами и основанием, редкого нет; дней мало — «пока N» — Р-120',
+    has(waiting, 'Черновик появится после 3 дней учёта, пока 2') &&
+      offered === 'Смена 7 ч — в 6 из 7 дней | Готовка 40 мин — в 5 из 7 дней | Записать все: 2 занятия, 7 ч 40 мин' &&
+      has(before, 'За день ничего не учтено'),
+    `«${line(waiting, 'Черновик появится')}»; ${offered}; «${before}»`,
+  )
+
+  await act(`const all = startsWith('.draft button', 'Записать все'); all?.click(); all?.click()`)
+  await sleep(1000)
+  const written = await lead()
+  const writtenScreen = await screen()
+  const left = await rows()
+  await act(`byText('.draft__done button', 'Отменить')?.click()`)
+  await sleep(1000)
+  const undone = await lead()
+  const again = await rows()
+  check(
+    '«Записать все»: двойное касание — один раз, доля черновика в итоге дня; «Отменить» снимает всё записанное — Р-120',
+    has(written, 'Учтено 7 ч 40 мин · 2 блока, из них по черновику — 7 ч 40 мин') &&
+      has(writtenScreen, 'Записано по черновику: 2 занятия, 7 ч 40 мин') &&
+      left === '' &&
+      has(undone, 'За день ничего не учтено') &&
+      again === offered,
+    `«${written}» → «${undone}»; ${again}`,
+  )
+
+  // Одна строка — один блок; правка формой снимает метку.
+  await act(`startsWith('.draft__row', 'Готовка')?.click()`)
+  await sleep(1000)
+  const one = await lead()
+  await unfold('Блоки дня')
+  await act(`document.querySelector('.tblock__main')?.click()`)
+  await sleep(400)
+  await act(`
+    const field = [...document.querySelectorAll('input[name=block-minutes]')].at(-1);
+    set(field, '50');
+    field.closest('form').querySelector('button[type=submit]').click();
+  `)
+  await sleep(1000)
+  const edited = await lead()
+  check(
+    'касание строки пишет один блок; поправлен рукой — больше не из черновика — Р-120',
+    has(one, 'Учтено 40 мин · 1 блок, из них по черновику — 40 мин') &&
+      has(edited, 'Учтено 50 мин · 1 блок') &&
+      !has(edited, 'по черновику'),
+    `«${one}» → «${edited}»`,
+  )
 }
 
 /**

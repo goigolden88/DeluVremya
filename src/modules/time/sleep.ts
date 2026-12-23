@@ -108,6 +108,21 @@ export function routineOn(records: readonly Sleep[], day: DateStr): Sleep | null
   return found
 }
 
+/**
+ * С какого дня живут по распорядку, действующему на `day`. Сохранённый заново
+ * с теми же подъёмом и отбоем — не смена: день берётся у первого из таких
+ * подряд. Распорядка нет — null.
+ */
+export function routineStart(records: readonly Sleep[], day: DateStr): DateStr | null {
+  let current = routineOn(records, day)
+  while (current?.since !== undefined) {
+    const previous = routineOn(records, addDays(current.since, -1))
+    if (previous === null || !sameClock(previous, current)) return current.since
+    current = previous
+  }
+  return null
+}
+
 /** Окно дня: отметка дня, иначе распорядок на него, иначе по умолчанию. */
 export function dayWindow(records: readonly Sleep[], day: DateStr): DayWindow {
   const entry = markOn(records, day) ?? routineOn(records, day)
