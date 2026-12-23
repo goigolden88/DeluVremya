@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Note, NoteRepeat } from '../../app/model.ts'
 import { planFact, plannedIn } from './period.ts'
-import { occurrence } from './repeat.ts'
+import { missedOccurrences, occurrence } from './repeat.ts'
 
 const WEEK = { from: '2026-09-07', to: '2026-09-13' }
 /** Среда недели: понедельник и вторник прошли, четверг впереди. */
@@ -162,6 +162,15 @@ describe('живой повтор — по дням правила — Р-116', 
     const mondays = pattern({ from: '2026-12-01', every: 'week', weekdays: [1, 5] })
     const late = doneOn('2026-12-07', { plannedFor: '2026-12-08', doneOn: '2026-12-08' })
     expect(repeats([mondays, late])).toEqual([{ text: 'Зарядка', days: 3, done: 1 }])
+  })
+
+  it('пропущенный, вставший в хвост, второй раз день не считает; в счёте пунктов — обычный — Р-117', () => {
+    const mondays = pattern({ from: '2026-12-01', every: 'week', weekdays: [1, 4] }, { updatedAt: '2026-12-01T08:00:00.000Z' })
+    const missed = missedOccurrences([mondays], '2026-12-12')
+    expect(missed.map((each) => each.plannedFor)).toEqual(['2026-12-10'])
+    expect(repeats([mondays], '2026-12-12')).toEqual([{ text: 'Зарядка', days: 2, done: 0 }])
+    expect(repeats([mondays, ...missed], '2026-12-12')).toEqual([{ text: 'Зарядка', days: 2, done: 0 }])
+    expect(planFact([mondays, ...missed], PAST, '2026-12-12')).toMatchObject({ planned: 1, done: 0, waiting: 1 })
   })
 
   it('текст поменяли — одна строка с нынешним; пункт шаблона с тем же текстом — в ней же', () => {

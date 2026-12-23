@@ -3,7 +3,8 @@
  *
  * Образец — заметка с полем `repeat`: не в плане, не в неразобранном, свой
  * блок «Повторы» на «Заметках». Пункт дня встаёт, когда открыт план этого
- * дня — сегодня; прошлые дни задним числом не заполняются. id пункта —
+ * дня — сегодня; у редкого повтора — ещё и последний пропущенный день,
+ * в «С прошлых дней» (Р-117). Остальные прошлые дни не заполняются. id пункта —
  * `<id образца>:<день>`: два устройства заводят одну и ту же запись, и после
  * синхронизации она одна. Штамп `updatedAt` у порождённого — неподвижный
  * и старый, как у стартовых категорий: любая настоящая правка — «сделано»,
@@ -13,10 +14,20 @@
  * Чистые функции, без React и без базы (02-Архитектура, «Структура кода»).
  */
 
-import { daysBetween, formatDate, isDateStr, lastDayOf, plural, weekStart, type DateStr } from '../../shared/core/dates.ts'
+import {
+  addDays,
+  daysBetween,
+  formatDate,
+  isDateStr,
+  lastDayOf,
+  plural,
+  toDateStr,
+  weekStart,
+  type DateStr,
+} from '../../shared/core/dates.ts'
 import type { Note, NoteRepeat } from '../../app/model.ts'
 import { compareNotes } from './inbox.ts'
-import { withoutMain } from './plan.ts'
+import { dayPlan, withoutMain } from './plan.ts'
 
 /** Как часто — в порядке переключателя. */
 export const REPEAT_EVERY: readonly NoteRepeat['every'][] = ['days', 'week', 'month']
@@ -40,6 +51,14 @@ export const MAX_STEP = 365
 
 /** Самое большое число месяца; в коротком месяце — последний день. */
 export const MAX_MONTH_DAY = 31
+
+/**
+ * Редкий повтор (Р-117): по дням недели — не больше стольких дней, «каждые
+ * N дней» — от стольких; раз в месяц — всегда. Пропущенный ждёт в «С прошлых
+ * дней»: сам он вернётся нескоро. Чаще — пропуск повторится сам.
+ */
+export const RARE_WEEKDAYS = 3
+export const RARE_STEP = 7
 
 /**
  * Штамп порождённого пункта. Старше любой настоящей правки: пункт, который
@@ -97,6 +116,18 @@ export function fallsOn(rule: NoteRepeat, day: DateStr): boolean {
       const last = Number(lastDayOf(day.slice(0, 7)).slice(8))
       return Number(day.slice(8)) === Math.min(rule.monthDay ?? 0, last)
     }
+  }
+}
+
+/** Редкий ли повтор: пропущенный пункт такого ждёт в «С прошлых дней» (Р-117). */
+export function isRare(rule: NoteRepeat): boolean {
+  switch (rule.every) {
+    case 'days':
+      return (rule.step ?? 0) >= RARE_STEP
+    case 'week':
+      return new Set(rule.weekdays).size <= RARE_WEEKDAYS
+    case 'month':
+      return true
   }
 }
 
@@ -173,6 +204,48 @@ export function dueOccurrences(notes: readonly Note[], day: DateStr): Note[] {
   })
 }
 
+/** День последней правки по часам устройства. Null — время не читается. */
+function editedOn(note: Note): DateStr | null {
+  const at = new Date(note.updatedAt)
+  return Number.isNaN(at.getTime()) ? null : toDateStr(at)
+}
+
+/**
+ * Последний прошедший день повтора: от вчера, а с «до» в прошлом — от него,
+ * назад до первого дня правила. Не раньше дня последней правки повтора: дней
+ * по новому правилу тогда ещё не было. Null — такого дня нет.
+ */
+function lastPastDay(pattern: Note, rule: NoteRepeat, today: DateStr): DateStr | null {
+  const edited = editedOn(pattern)
+  if (edited === null) return null
+  const first = edited > rule.from ? edited : rule.from
+  const yesterday = addDays(today, -1)
+  const last = rule.until !== undefined && rule.until < yesterday ? rule.until : yesterday
+  for (let day = last; day >= first; day = addDays(day, -1)) if (fallsOn(rule, day)) return day
+  return null
+}
+
+/**
+ * Пропущенные пункты редких повторов (Р-117): по одному на повтор, последний
+ * прошедший день — он встаёт в «С прошлых дней». Не встаёт, если повтор
+ * выпадает и на сегодня, если неотмеченный пункт повтора уже где-то стоит
+ * или если пункт того дня уже был. «Главного» у него нет: у прошлого дня
+ * могло быть своё. Записывать — как `dueOccurrences`, слиянием: удалённый
+ * пункт того дня надгробие не пропустит, а более ранний вместо него не встанет.
+ */
+export function missedOccurrences(notes: readonly Note[], today: DateStr): Note[] {
+  const taken = new Set(notes.map((note) => note.id))
+  const waiting = new Set(
+    notes.filter((note) => !note.deleted && note.status === 'open').map((note) => patternIdOf(note)),
+  )
+  return patternsOf(notes).flatMap((pattern) => {
+    const rule = ruleOf(pattern)
+    if (rule === null || !isRare(rule) || fallsOn(rule, today) || waiting.has(pattern.id)) return []
+    const day = lastPastDay(pattern, rule, today)
+    return day === null || taken.has(occurrenceId(pattern.id, day)) ? [] : [withoutMain(occurrence(pattern, day))]
+  })
+}
+
 // ─── Правки ────────────────────────────────────────────────────────────────
 
 /**
@@ -207,11 +280,31 @@ function sameRule(a: NoteRepeat | undefined, b: NoteRepeat | undefined): boolean
 }
 
 /**
+ * Сегодняшний пункт, убранный прежним правилом и нужный новому (Р-117):
+ * сам он не встанет — надгробие слияние не пропустит. Возвращается с нынешними
+ * текстом и оценкой повтора и пишется свежей правкой. Такая правка в споре
+ * за главное (Р-40) победила бы выбранное рукой, поэтому отметка — только
+ * если главного у дня нет. Правило выпадало на сегодня и раньше — пункт
+ * удалён рукой и не возвращается.
+ */
+function returnedToday(before: Note, after: Note, notes: readonly Note[], today: DateStr): Note[] {
+  const rule = ruleOf(after)
+  const old = ruleOf(before)
+  if (rule === null || !fallsOn(rule, today) || (old !== null && fallsOn(old, today))) return []
+  const id = occurrenceId(after.id, today)
+  if (!notes.some((note) => note.id === id && note.deleted)) return []
+  const item = occurrence(after, today)
+  return [dayPlan(notes, today).main === null ? item : withoutMain(item)]
+}
+
+/**
  * Правка повтора: новый образец и его пункты с сегодняшнего дня, ещё
  * не отмеченные. Пунктам переходит то, что поменялось, — текст, оценка,
  * «главное»; своё у пункта остаётся. Пункт, который больше не выпадает
  * по новому правилу, убирается — кроме перенесённого рукой: его день выбран
- * человеком. Прошлые и сделанные — как были. Возвращает, что записать.
+ * человеком. Вернулось правило в тот же день — возвращается и сегодняшний
+ * пункт. Прошлые и сделанные — как были. `notes` — вместе с удалёнными.
+ * Возвращает, что записать.
  */
 export function editPattern(before: Note, after: Note, notes: readonly Note[], today: DateStr): Note[] {
   const rule = ruleOf(after)
@@ -238,6 +331,7 @@ export function editPattern(before: Note, after: Note, notes: readonly Note[], t
     if (Boolean(after.main) !== Boolean(before.main)) next = after.main ? { ...next, main: true } : withoutMain(next)
     if (next !== item) changed.push(next)
   }
+  changed.push(...returnedToday(before, after, notes, today))
 
   return after === before ? changed : [after, ...changed]
 }

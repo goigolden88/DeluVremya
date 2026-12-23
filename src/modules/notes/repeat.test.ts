@@ -13,8 +13,10 @@ import {
   editPattern,
   everyText,
   fallsOn,
+  isRare,
   MAX_MONTH_DAY,
   MAX_STEP,
+  missedOccurrences,
   occurrence,
   occurrenceId,
   patternIdOf,
@@ -210,6 +212,108 @@ describe('пункты дня', () => {
   })
 })
 
+describe('пропущенный редкий повтор — в «С прошлых дней» — Р-117', () => {
+  /** Правлен 20.10 — раньше всех дней ниже. */
+  const EDITED = '2026-10-20T08:00:00.000Z'
+  const FROM = '2026-10-01'
+  const rare = (rule: NoteRepeat, over: Partial<Note> = {}) => pattern(rule, { updatedAt: EDITED, ...over })
+  const monthly = rare({ from: FROM, every: 'month', monthDay: 5 }, { text: 'Оплатить интернет', estMin: 10, main: true })
+  /** Понедельники: 26.10, 02.11, 09.11. */
+  const mondays = rare({ from: FROM, every: 'week', weekdays: [1] })
+  /** Дни, на которые встали бы пропущенные. */
+  const missed = (notes: readonly Note[], today: string) => missedOccurrences(notes, today).map((each) => each.plannedFor)
+
+  it('5-е число, открыто 4, 6 и 10: 6-го в хвосте пункт с днём 5-го, 10-го он всё ещё один', () => {
+    expect(missedOccurrences([monthly], '2026-11-04')).toEqual([])
+
+    const made = missedOccurrences([monthly], '2026-11-06')
+    expect(made).toEqual([
+      {
+        id: occurrenceId('01P', '2026-11-05'),
+        updatedAt: REPEAT_STAMP,
+        text: 'Оплатить интернет',
+        kind: 'task',
+        capturedOn: '2026-11-05',
+        plannedFor: '2026-11-05',
+        status: 'open',
+        estMin: 10,
+        refs: ['repeat:01P'],
+      },
+    ])
+    expect(overdue([monthly, ...made], '2026-11-06')).toEqual(made)
+
+    expect(missedOccurrences([monthly, ...made], '2026-11-10')).toEqual([])
+    expect(overdue([monthly, ...made], '2026-11-10')).toEqual(made)
+  })
+
+  it('понедельник пропущен два раза подряд — один, последний', () => {
+    expect(missed([mondays], '2026-11-04')).toEqual(['2026-11-02'])
+  })
+
+  it('повтор выпадает и сегодня — только сегодняшний пункт', () => {
+    expect(missed([mondays], '2026-11-09')).toEqual([])
+    expect(dueOccurrences([mondays], '2026-11-09').map((each) => each.plannedFor)).toEqual(['2026-11-09'])
+  })
+
+  it('неотмеченный пункт повтора уже есть — в хвосте, в плане, впереди, в неразобранном', () => {
+    const open = occurrence(mondays, '2026-10-26')
+    for (const plannedFor of ['2026-10-26', '2026-11-04', '2026-11-07', null]) {
+      expect(missed([mondays, { ...open, plannedFor }], '2026-11-04')).toEqual([])
+    }
+    // Отмеченный, удалённый и пункт другого повтора не мешают.
+    expect(missed([mondays, { ...open, status: 'done' }], '2026-11-04')).toEqual(['2026-11-02'])
+    expect(missed([mondays, { ...open, deleted: true }], '2026-11-04')).toEqual(['2026-11-02'])
+    expect(missed([mondays, occurrence({ ...mondays, id: '01Q' }, '2026-10-26')], '2026-11-04')).toEqual(['2026-11-02'])
+  })
+
+  it('пункт того дня уже был — сделан, перенесён, удалён — второй раз не встаёт, и более ранний тоже', () => {
+    const last = occurrence(mondays, '2026-11-02')
+    expect(missed([mondays, { ...last, status: 'done', doneOn: '2026-11-02' }], '2026-11-04')).toEqual([])
+    expect(missed([mondays, { ...last, plannedFor: '2026-11-03', status: 'done', doneOn: '2026-11-03' }], '2026-11-04')).toEqual([])
+    expect(missed([mondays, { ...last, deleted: true }], '2026-11-04')).toEqual([])
+  })
+
+  it('частый — как раньше, без хвоста', () => {
+    expect(missed([rare({ from: FROM, every: 'days', step: 1 })], '2026-11-04')).toEqual([])
+    // Выпадало 26.10, на 27.10 — нет: будь повтор редким, вчерашний бы встал.
+    const everyOther: NoteRepeat = { from: '2026-10-22', every: 'days', step: 2 }
+    expect(hits(everyOther, '2026-10-26', '2026-10-27')).toEqual(['2026-10-26'])
+    expect(missed([rare(everyOther)], '2026-10-27')).toEqual([])
+    expect(missed([rare({ from: FROM, every: 'week', weekdays: [1, 2, 3, 4, 5] })], '2026-10-31')).toEqual([])
+  })
+
+  it('граница редкого: три дня в неделю и каждые семь дней — ещё редкий', () => {
+    expect(isRare({ from: FROM, every: 'week', weekdays: [1, 2, 3] })).toBe(true)
+    expect(isRare({ from: FROM, every: 'week', weekdays: [1, 2, 3, 4] })).toBe(false)
+    expect(isRare({ from: FROM, every: 'days', step: 7 })).toBe(true)
+    expect(isRare({ from: FROM, every: 'days', step: 6 })).toBe(false)
+    expect(missed([rare({ from: '2026-10-22', every: 'days', step: 7 })], '2026-10-31')).toEqual(['2026-10-29'])
+  })
+
+  it('«31-го» в коротком месяце — последний его день', () => {
+    const last = rare({ from: FROM, every: 'month', monthDay: 31 })
+    expect(missed([last], '2026-12-01')).toEqual(['2026-11-30'])
+  })
+
+  it('«до» прошло — последний день до него ждёт', () => {
+    const until = rare({ from: FROM, until: '2026-11-04', every: 'week', weekdays: [1] })
+    expect(missed([until], '2026-12-20')).toEqual(['2026-11-02'])
+  })
+
+  it('дни раньше последней правки повтора не в счёт, день правки — в счёт', () => {
+    const at = (day: string) => ({ ...mondays, updatedAt: `${day}T12:00:00.000Z` })
+    expect(missed([at('2026-11-03')], '2026-11-04')).toEqual([])
+    expect(missed([at('2026-11-02')], '2026-11-04')).toEqual(['2026-11-02'])
+    expect(missed([{ ...mondays, updatedAt: 'когда-то' }], '2026-11-04')).toEqual([])
+  })
+
+  it('раньше первого дня правила, остановленный и нечитаемый — ничего', () => {
+    expect(missed([rare({ from: '2026-11-03', every: 'week', weekdays: [1] })], '2026-11-04')).toEqual([])
+    expect(missed([{ ...mondays, deleted: true }], '2026-11-04')).toEqual([])
+    expect(missed([rare({ from: FROM, every: 'week', weekdays: [] })], '2026-11-04')).toEqual([])
+  })
+})
+
 describe('одно на двух устройствах', () => {
   const db = createDb(config)
   const daily = pattern({ from: '2026-10-20', every: 'days', step: 1 })
@@ -245,6 +349,36 @@ describe('одно на двух устройствах', () => {
     // Второе устройство, ещё не знавшее об удалении, прислало свой порождённый.
     expect(await db.merge('notes', [occurrence(daily, TODAY)], 'remote')).toBe(0)
     expect(await db.getAll('notes')).toEqual([])
+  })
+
+  it('пропущенный на двух устройствах — один; удалённый не возвращается, и более ранний вместо него — Р-117', async () => {
+    const mondays = pattern({ from: '2026-10-01', every: 'week', weekdays: [1] }, { updatedAt: '2026-10-01T08:00:00.000Z' })
+    const [made] = missedOccurrences([mondays], TODAY)
+    expect(made?.plannedFor).toBe('2026-10-19')
+    expect(await db.merge('notes', made ? [made] : [], 'imported')).toBe(1)
+    expect(await db.merge('notes', missedOccurrences([mondays], TODAY), 'remote')).toBe(0)
+
+    await db.remove('notes', occurrenceId('01P', '2026-10-19'))
+    // Экран читает только живые записи и предложит тот же день снова.
+    const again = missedOccurrences([mondays, ...(await db.getAll('notes'))], TODAY)
+    expect(again.map((each) => each.plannedFor)).toEqual(['2026-10-19'])
+    expect(await db.merge('notes', again, 'imported')).toBe(0)
+    expect(await db.getAll('notes')).toEqual([])
+  })
+
+  it('правило вернулось в тот же день: сегодняшний пункт снова в плане — Р-117', async () => {
+    const mondays: Note = { ...daily, repeat: { from: '2026-10-20', every: 'week', weekdays: [1] } }
+    const all = () => db.getAll('notes', { includeDeleted: true })
+    await db.put('notes', daily)
+    await db.merge('notes', dueOccurrences([daily], TODAY), 'imported')
+
+    await db.putMany('notes', editPattern(daily, mondays, await all(), TODAY))
+    expect(dayPlan(await db.getAll('notes'), TODAY).all).toEqual([])
+
+    await db.putMany('notes', editPattern(mondays, { ...daily, text: 'Полить фикус', estMin: 20 }, await all(), TODAY))
+    expect(dayPlan(await db.getAll('notes'), TODAY).all).toMatchObject([
+      { id: occurrenceId('01P', TODAY), text: 'Полить фикус', estMin: 20, status: 'open' },
+    ])
   })
 })
 
@@ -292,6 +426,37 @@ describe('правка и остановка повтора', () => {
     const written = stopPattern(weekly, [...all, { ...doneToday, status: 'done' }], TODAY)
     expect(written.map((each) => each.id)).toEqual(['01P', today.id, tomorrow.id])
     expect(written.every((each) => each.deleted)).toBe(true)
+  })
+
+  describe('возврат правила в тот же день — Р-117', () => {
+    const daily = pattern({ from: '2026-10-01', every: 'days', step: 1 }, { main: true })
+    /** Сегодня — воскресенье: понедельничный на него не выпадает. */
+    const mondays = { ...daily, repeat: { from: '2026-10-01', every: 'week' as const, weekdays: [1] } }
+    const removed: Note = { ...occurrence(daily, TODAY), deleted: true, updatedAt: AT }
+
+    it('убранный правилом пункт возвращается', () => {
+      expect(editPattern(mondays, daily, [mondays, removed], TODAY)).toEqual([daily, occurrence(daily, TODAY)])
+    })
+
+    it('главное, выбранное в дне рукой, у него не отнимается', () => {
+      const chosen = note('01Z', { plannedFor: TODAY, main: true })
+      const [, back] = editPattern(mondays, daily, [mondays, removed, chosen], TODAY)
+      expect(back).toMatchObject({ id: removed.id })
+      expect(back?.main).toBeUndefined()
+    })
+
+    it('удалённый рукой при правке текста, оценки и «главного» не возвращается', () => {
+      const after = { ...daily, text: 'Иначе', estMin: 5, main: false }
+      expect(editPattern(daily, after, [daily, removed], TODAY)).toEqual([after])
+    })
+
+    it('правило на сегодня не выпадает или пункт жив — возвращать нечего', () => {
+      const tuesdays = { ...daily, repeat: { from: '2026-10-01', every: 'week' as const, weekdays: [2] } }
+      expect(editPattern(mondays, tuesdays, [mondays, removed], TODAY)).toEqual([tuesdays])
+      const done: Note = { ...removed, deleted: false, status: 'done', doneOn: TODAY }
+      expect(editPattern(mondays, daily, [mondays, done], TODAY)).toEqual([daily])
+      expect(editPattern(mondays, daily, [mondays], TODAY)).toEqual([daily])
+    })
   })
 
   it('дело становится образцом: из плана уходит, главное остаётся', () => {
