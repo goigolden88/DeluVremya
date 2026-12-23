@@ -54,6 +54,10 @@ const SCREENS = [
   { name: 'productivity', route: '/productivity' },
   { name: 'productivity-kinds', route: '/productivity/kinds' },
   { name: 'settings', route: '/settings' },
+  // Один раскрытый раздел: на снимке со всеми его не разглядеть.
+  { name: 'settings-deleted', route: '/settings', fold: 'Недавно удалённое' },
+  // Не в демо: звонка там нет (Р-118) — см. `bellScreen`.
+  { name: 'settings-bell', route: '/settings', bell: true },
   { name: 'help', route: '/help' },
   { name: 'ai', route: '/ai' },
 ]
@@ -293,7 +297,55 @@ const FROZEN_CLOCK = `(() => {
   })
 })()`
 
-/** Вход в демо — из настроек, как в прогоне. Настройки и есть первый экран. */
+/**
+ * Подставной «Звонок»: и сервер, и служба пушей отвечают прямо на странице.
+ * Настоящих не касается ни один запрос — иначе это был бы запрос в сеть.
+ */
+const FAKE_BELL = `(() => {
+  const real = window.fetch
+  window.fetch = (input, init) =>
+    String(input).startsWith('https://zvonok.') ? Promise.resolve(Response.json({ key: 'QUJD' })) : real(input, init)
+  PushManager.prototype.getSubscription = async () => null
+  PushManager.prototype.subscribe = async () => ({
+    endpoint: 'https://push.invalid/shots', options: {}, unsubscribe: async () => true,
+  })
+})()`
+
+/**
+ * «Напоминания» со включённым звонком (Р-118): час, тихие часы, темы и ответ
+ * «Проверить». В пустой базе и до демо: демо сервера не касается, и поля там
+ * не появляются. Подмена снимается до входа в демо — чтобы не прятать запрос,
+ * которого там быть не должно.
+ */
+async function bellScreen(url, name) {
+  place = `${name}, включение`
+  const { identifier } = await send('Page.addScriptToEvaluateOnNewDocument', { source: FAKE_BELL })
+  await send('Browser.grantPermissions', { origin, permissions: ['notifications'] })
+  await send('Page.navigate', { url: `${url}#/` })
+  await quiet()
+  // Раздел спрашивает о работнике один раз, при открытии: тот должен уже стоять.
+  await run('navigator.serviceWorker.ready.then(() => true)')
+  await go('/settings')
+  await run(`[...document.querySelectorAll('.fold__btn')].find((el) => el.textContent.startsWith('Напоминания'))?.click()`)
+  await quiet()
+  for (const label of ['Включить напоминания', 'Проверить']) {
+    await run(`(() => {
+      const button = [...document.querySelectorAll('button')].find((el) => el.textContent.trim() === '${label}')
+      if (!button) throw new Error('кнопки «${label}» нет')
+      button.click()
+    })()`)
+    await quiet()
+  }
+  const text = await run(`document.querySelector('#root').innerText`)
+  for (const part of ['Напоминать в', 'Тихо с', 'Не учтённый день', 'Звонок придёт через']) {
+    if (!text.includes(part)) problem(`нет «${part}»`)
+  }
+  await pass(name, 'open')
+  await send('Page.removeScriptToEvaluateOnNewDocument', { identifier })
+  await send('Browser.resetPermissions')
+}
+
+/** Вход в демо — из настроек, как в прогоне. */
 async function enterDemo(url) {
   place = 'вход в демо'
   await send('Page.navigate', { url: `${url}#/settings` })
@@ -343,7 +395,8 @@ async function addRepeats() {
     weekly,
     monthly,
     on('2026-10-12', { status: 'done', doneOn: '2026-10-12' }),
-    on('2026-10-13', { deleted: true }),
+    // Своё время правки: надгробие рядом с живой той же пачки — замена, и в «Недавно удалённом» его нет.
+    on('2026-10-13', { deleted: true, updatedAt: '2026-10-15T09:00:00.000Z' }),
     on('2026-10-14', { status: 'done', doneOn: '2026-10-14' }),
   ]
   await run(`new Promise((done, fail) => {
@@ -519,16 +572,25 @@ async function scenario(url) {
   await send('Page.addScriptToEvaluateOnNewDocument', { source: FROZEN_CLOCK })
   await resize(WIDTHS[1])
 
+  for (const { name, bell } of chosen) if (bell) await bellScreen(url, name)
+  await resize(WIDTHS[1])
+
   await enterDemo(url)
   await addRepeats()
   const goal = chosen.some(({ route }) => route === null) ? await findGoal() : null
 
   for (const view of VIEWS) {
-    for (const { name, route } of chosen) {
+    for (const { name, route, bell, fold } of chosen) {
+      if (bell || (fold && view === 'all')) continue
       place = `${name}, ${view}`
       await resize(WIDTHS[1])
       await go(route ?? goal)
       await checkOpened(route ?? goal)
+      if (fold) {
+        await run(`[...document.querySelectorAll('.fold__btn[aria-expanded="false"]')]
+          .find((el) => el.textContent.trim() === ${JSON.stringify(fold)}).click()`)
+        await quiet()
+      }
       if (view === 'all') {
         if (!(await run(`document.querySelector('.fold__btn') !== null`))) continue
         await unfoldAll()
