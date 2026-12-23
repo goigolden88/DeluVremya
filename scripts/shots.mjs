@@ -11,7 +11,7 @@
  * имя начинается с этого слова. Код выхода 1 — новое нарушение вёрстки,
  * ошибка в консоли, запрос в сеть или не открывшийся экран.
  *
- * Данные — только демо приложения (Я-44 «FamilyCore»): настоящих записей
+ * Данные — демо приложения (Я-44 «FamilyCore») и два выдуманных повтора: настоящих записей
  * и токена в пустом профиле нет, а любой запрос мимо своего сервера —
  * ошибка. Часы страницы стоят на `NOW`: два запуска дают те же экраны.
  *
@@ -315,6 +315,42 @@ async function enterDemo(url) {
   await quiet()
 }
 
+/**
+ * Повторы (Р-107, Р-116): в демо их нет, а строки «Повторы» в плане против
+ * факта иначе не увидеть. Выдуманные, пишутся прямо в демо-базу: каждый день
+ * с двумя отметками и одним удалённым пунктом и по дням недели без отметок.
+ */
+async function addRepeats() {
+  place = 'повторы для снимков'
+  const updatedAt = '2026-10-15T08:00:00.000Z'
+  const repeat = (id, text, rule) => ({
+    id, updatedAt, text, kind: 'task', capturedOn: '2026-10-01', plannedFor: null, status: 'open', repeat: rule,
+  })
+  const daily = repeat('01SHOTSDAILY', 'Зарядка и растяжка перед завтраком', { from: '2026-10-01', every: 'days', step: 1 })
+  const weekly = repeat('01SHOTSWEEKLY', 'Полить цветы', { from: '2026-10-01', every: 'week', weekdays: [1, 4] })
+  const on = (day, more) => ({
+    id: `${daily.id}:${day}`, updatedAt, text: daily.text, kind: 'task', capturedOn: day, plannedFor: day,
+    status: 'open', refs: [`repeat:${daily.id}`], ...more,
+  })
+  const notes = [
+    daily,
+    weekly,
+    on('2026-10-12', { status: 'done', doneOn: '2026-10-12' }),
+    on('2026-10-13', { deleted: true }),
+    on('2026-10-14', { status: 'done', doneOn: '2026-10-14' }),
+  ]
+  await run(`new Promise((done, fail) => {
+    const request = indexedDB.open('deluvremya-demo')
+    request.onerror = () => fail(request.error)
+    request.onsuccess = () => {
+      const tx = request.result.transaction('notes', 'readwrite')
+      for (const each of ${JSON.stringify(notes)}) tx.objectStore('notes').put(each)
+      tx.oncomplete = () => { request.result.close(); done(true) }
+      tx.onerror = () => fail(tx.error)
+    }
+  })`)
+}
+
 async function go(route) {
   await run(`location.hash = ${JSON.stringify(route)}`)
   await quiet()
@@ -477,6 +513,7 @@ async function scenario(url) {
   await resize(WIDTHS[1])
 
   await enterDemo(url)
+  await addRepeats()
   const goal = chosen.some(({ route }) => route === null) ? await findGoal() : null
 
   for (const view of VIEWS) {
