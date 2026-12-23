@@ -6,6 +6,9 @@ import {
   AGE_WEEKS_FROM,
   AGE_YEARS_FROM,
   ageText,
+  aheadDayText,
+  aheadLoadText,
+  aheadSummary,
   dayText,
   deleteConfirm,
   durationText,
@@ -29,7 +32,8 @@ import {
   staleRest,
 } from './labels.ts'
 import type { PlanFact } from './period.ts'
-import type { Realism } from './plan.ts'
+import type { PlanLoad, Realism } from './plan.ts'
+import type { WeekAhead } from './repeat.ts'
 
 describe('тексты обзора недели — Р-44, Р-46, Р-49', () => {
   const fact = (over: Partial<PlanFact>): PlanFact => ({
@@ -137,6 +141,36 @@ describe('подписи', () => {
   it('удаление называет запись началом первой строки', () => {
     expect(deleteConfirm('Купить фильтр\nссылка')).toBe('Удалить запись «Купить фильтр»?')
     expect(deleteConfirm('а'.repeat(50))).toBe(`Удалить запись «${'а'.repeat(40)}…»?`)
+  })
+})
+
+describe('«Впереди» — Р-121', () => {
+  const load = (minutes: number, estimated: number, total: number, spans = 0): PlanLoad => ({ minutes, estimated, total, spans })
+  const week = (counts: number[], later = 0): WeekAhead => ({
+    daily: [],
+    days: counts.map((total) => ({ day: '2026-12-24', notes: [], repeats: [], load: load(0, 0, total) })),
+    later: later > 0 ? [{ day: '2027-02-01', notes: Array.from({ length: later }, () => ({}) as Note) }] : [],
+  })
+
+  it('день — с названием дня недели', () => {
+    expect(aheadDayText('2026-12-24', '2026-12-23')).toBe('завтра, чт')
+    expect(aheadDayText('2027-01-03', '2026-12-31')).toBe('3 января 2027, вс')
+  })
+
+  it('сколько намечено — с тем, что в сумму не вошло', () => {
+    expect(aheadLoadText(load(135, 2, 3))).toBe('3 дела · 2 ч 15 мин, без оценки — 1')
+    expect(aheadLoadText(load(30, 1, 1))).toBe('1 дело · 30 мин')
+    expect(aheadLoadText(load(0, 0, 2))).toBe('2 дела · без оценки')
+    expect(aheadLoadText(load(30, 1, 1, 1))).toBe('1 дело · 30 мин · 1 дело на период')
+    expect(aheadLoadText(load(0, 0, 0, 2))).toBe('2 дела на период')
+    expect(aheadLoadText(load(0, 0, 0))).toBe('свободно')
+  })
+
+  it('свёрнутый блок называет ближайшее; пустой — «свободно»', () => {
+    expect(aheadSummary(week([3, 0, 2, 0, 0, 4, 0]))).toBe('завтра 3 · за неделю 9')
+    expect(aheadSummary(week([0, 2]))).toBe('завтра свободно · за неделю 2')
+    expect(aheadSummary(week([0, 0], 2))).toBe('неделя свободна · дальше 2')
+    expect(aheadSummary(week([0, 0]))).toBe('свободно')
   })
 })
 

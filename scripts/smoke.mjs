@@ -1847,6 +1847,7 @@ async function planScenario() {
   await templatesScenario()
   await spanScenario()
   await repeatScenario()
+  await aheadScenario()
   await doneToTimeScenario()
 }
 
@@ -2076,6 +2077,122 @@ async function repeatScenario() {
   await sleep(700)
   const stopped = await screen()
   check('«Остановить повтор» — повтора и блока «Повторы» больше нет — Р-107', !has(stopped, text) && !has(stopped, 'Повторы'))
+}
+
+/**
+ * «Впереди» — неделя по дням (Р-121): семь дней, повтор — в своём дне,
+ * ежедневный — одной строкой сверху, «+» ставит дело на день, минуя
+ * неразобранное; пункты повторов в базу не пишутся, тап по повтору ведёт
+ * в «Повторы». Повторы идут с завтра: в сегодняшний план не встают. Всё своё
+ * в конце убирает.
+ */
+async function aheadScenario() {
+  const weekly = 'Бассейн по расписанию'
+  const daily = 'Растяжка по утрам'
+  const added = 'Забрать посылку'
+  const tomorrow = localDay(1)
+  // Третий день впереди: номер дня недели, с понедельника.
+  const target = new Date()
+  target.setDate(target.getDate() + 3)
+  const repeat = (id, text, rule) => ({
+    id, updatedAt: '2026-01-15T10:00:00.000Z', text, kind: 'task', capturedOn: localDay(), plannedFor: null, status: 'open', repeat: rule,
+  })
+  const records = [
+    { ...repeat('smoke-weekly', weekly, { from: tomorrow, every: 'week', weekdays: [target.getDay() || 7] }), estMin: 60 },
+    repeat('smoke-daily', daily, { from: tomorrow, every: 'days', step: 1 }),
+  ]
+  await run(`new Promise((done, fail) => {
+    const request = indexedDB.open('deluvremya')
+    request.onerror = () => fail(request.error)
+    request.onsuccess = () => {
+      const tx = request.result.transaction('notes', 'readwrite')
+      for (const each of ${JSON.stringify(records)}) tx.objectStore('notes').put(each)
+      tx.oncomplete = () => { request.result.close(); done(true) }
+      tx.onerror = () => fail(tx.error)
+    }
+  })`)
+  await go('/inbox')
+  await go('/')
+  await unfold('Впереди')
+
+  const flat = (text) => text.replace(/\s+/g, ' ')
+  const days = async () => JSON.parse(await run(`JSON.stringify([...document.querySelectorAll('.ahead__day')].map((el) => el.innerText))`))
+  const top = await run(`document.querySelector('.ahead__daily')?.innerText ?? ''`)
+  const before = await days()
+  check(
+    '«Впереди»: семь дней; повтор — в своём дне и один раз, ежедневный — строкой сверху, в сумме дня оба — Р-121',
+    before.length === 7 &&
+      before.every((text, index) => has(text, weekly) === (index === 2) && !has(text, daily)) &&
+      has(before[2] ?? '', '2 дела · 1 ч, без оценки — 1') &&
+      has(flat(top), 'Каждый день:') &&
+      has(top, daily),
+    `дней ${before.length}; ${flat(before[2] ?? '')}; ${flat(top)}`,
+  )
+
+  // ─ «+» у четвёртого дня: дело сразу на нём, в неразобранном его нет.
+  await act(`document.querySelectorAll('.ahead__day')[3]?.querySelector('.icon-btn')?.click()`)
+  await sleep(400)
+  await act(`
+    set(document.querySelector('input[name=ahead-text]'), ${JSON.stringify(added)});
+    byText('.ahead__add button', 'Добавить')?.click();
+  `)
+  await sleep(700)
+  const after = await days()
+  const stored = JSON.parse(await run(`new Promise((done, fail) => {
+    const request = indexedDB.open('deluvremya')
+    request.onerror = () => fail(request.error)
+    request.onsuccess = () => {
+      const all = request.result.transaction('notes').objectStore('notes').getAll()
+      all.onsuccess = () => {
+        request.result.close()
+        done(JSON.stringify({
+          day: all.result.find((each) => each.text === ${JSON.stringify(added)})?.plannedFor ?? null,
+          items: all.result.filter((each) => /^smoke-(weekly|daily):/.test(each.id)).length,
+        }))
+      }
+      all.onerror = () => fail(all.error)
+    }
+  })`))
+  check(
+    '«+» у дня впереди ставит дело сразу на него; пунктов повторов в базе нет — Р-121',
+    has(after[3] ?? '', added) && stored.day === localDay(4) && stored.items === 0,
+    `${flat(after[3] ?? '')}; день ${stored.day}; пунктов повторов ${stored.items}`,
+  )
+
+  const card = `[...document.querySelectorAll('li.plan-item')].find((el) => el.querySelector('button.plan-item__text')?.textContent.trim() === ${JSON.stringify(added)})`
+  await act(`const row = ${card}; row?.querySelector('button.plan-item__text')?.click()`)
+  await sleep(400)
+  await act(`
+    window.confirm = () => true;
+    const card = ${card}?.querySelector('.plan-card');
+    [...(card?.querySelectorAll('button') ?? [])].find((el) => el.textContent.trim() === 'Удалить')?.click();
+  `)
+  await sleep(700)
+
+  // ─ Тап по повтору — к нему самому: карточка раскрыта. Заодно оба останавливаются.
+  const stop = async () => {
+    const seen = await run(`document.querySelector('textarea[name=repeat-text]')?.value ?? ''`)
+    await act(`
+      window.confirm = () => true;
+      byText('.note__card button', 'Остановить повтор')?.click();
+    `)
+    await sleep(700)
+    return seen
+  }
+  await act(`document.querySelector('a.ahead__repeat')?.click()`)
+  await sleep(1000)
+  const weeklySeen = await stop()
+  await go('/')
+  await act(`document.querySelector('.ahead__daily a')?.click()`)
+  await sleep(1000)
+  const dailySeen = await stop()
+  await go('/')
+  const left = await run(`document.querySelectorAll('a.ahead__repeat, .ahead__daily').length`)
+  check(
+    'тап по повтору во «Впереди» открывает его в «Повторах»; остановленный из «Впереди» уходит — Р-121',
+    weeklySeen === weekly && dailySeen === daily && left === 0,
+    `${weeklySeen}; ${dailySeen}; строк повторов осталось ${left}`,
+  )
 }
 
 /**

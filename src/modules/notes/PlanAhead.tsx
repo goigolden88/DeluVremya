@@ -1,0 +1,162 @@
+import { useState, type ReactNode } from 'react'
+import { Link } from 'react-router-dom'
+import type { DateStr } from '../../shared/core/dates.ts'
+import { db } from '../../app/core.ts'
+import type { Note } from '../../app/model.ts'
+import { Fold } from '../../shared/ui/Fold.tsx'
+import { AHEAD_TITLE, aheadDayText, aheadLoadText, aheadSummary, dayText, durationText, firstLine } from './labels.ts'
+import { planNote } from './plan.ts'
+import { patternLink } from './Repeat.tsx'
+import { patternIdOf, weekAhead } from './repeat.ts'
+
+function describe(error: unknown): string {
+  return error instanceof Error ? error.message : 'Неизвестная ошибка'
+}
+
+/** Поле под днём: дело сразу встаёт на него. Остаётся открытым — дел бывает несколько. */
+function AddToDay({ day, name, today }: { day: DateStr; name: string; today: DateStr }) {
+  const [text, setText] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  async function add() {
+    const draft = planNote(text, today, day)
+    if (!draft || busy) return
+    setBusy(true)
+    setError('')
+    try {
+      await db.put('notes', draft)
+      setText('')
+    } catch (failure) {
+      setError(describe(failure))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <>
+      <form
+        className="row ahead__add"
+        onSubmit={(event) => {
+          event.preventDefault()
+          void add()
+        }}
+      >
+        <input
+          name="ahead-text"
+          aria-label={`Дело на день: ${name}`}
+          placeholder="Дело на этот день"
+          autoFocus
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+        />
+        <button type="submit" className="btn" disabled={busy || !text.trim()}>
+          Добавить
+        </button>
+      </form>
+      {error && <p className="error">Не записалось: {error}</p>}
+    </>
+  )
+}
+
+/**
+ * Повтор, который выпадет на день: до своего дня пункта нет, отмечать
+ * и переносить нечего — тап ведёт к самому повтору на «Заметках».
+ */
+function RepeatRow({ item }: { item: Note }) {
+  return (
+    <li className="plan-item">
+      <div className="plan-item__row">
+        <Link className="plan-item__text ahead__repeat" to={patternLink(patternIdOf(item) ?? '')}>
+          <span role="img" aria-label="Повтор">
+            ↻
+          </span>
+          <span className="ahead__repeat-text">{item.text}</span>
+        </Link>
+        {item.estMin !== undefined && <span className="muted plan-item__est">{durationText(item.estMin)}</span>}
+      </div>
+    </li>
+  )
+}
+
+/**
+ * «Впереди» (Р-37, Р-121): ближайшая неделя по дням — дела, повторы и сколько
+ * намечено, — а дальше только дни, на которые что-то поставлено рукой.
+ * Повторы считаются по правилу, в базу отсюда пишется только дело из поля «+».
+ *
+ * `row` — строка дела: та же, что в плане дня, её состояние держит `PlanDay`.
+ */
+export function PlanAhead({
+  notes,
+  today,
+  row,
+}: {
+  notes: readonly Note[]
+  today: DateStr
+  row: (note: Note) => ReactNode
+}) {
+  /** День, под которым раскрыто поле «+». */
+  const [addTo, setAddTo] = useState<DateStr | null>(null)
+  const week = weekAhead(notes, today)
+
+  return (
+    <Fold id="today:ahead" title={AHEAD_TITLE} summary={aheadSummary(week)} folded>
+      {week.daily.length > 0 && (
+        <div className="ahead__daily">
+          <span className="muted">
+            <span role="img" aria-label="Повтор">
+              ↻
+            </span>{' '}
+            Каждый день:
+          </span>
+          {week.daily.map((pattern, index) => (
+            <span key={pattern.id} className="ahead__daily-item">
+              <Link to={patternLink(pattern.id)}>{firstLine(pattern.text)}</Link>
+              {index < week.daily.length - 1 && ','}
+            </span>
+          ))}
+        </div>
+      )}
+
+      {week.days.map(({ day, notes: own, repeats, load }) => {
+        const name = aheadDayText(day, today)
+        return (
+          <div key={day} className="ahead__day">
+            <div className="ahead__head">
+              <div className="ahead__title">
+                <h3 className="unit__name">{name}</h3>
+                <span className="muted">{aheadLoadText(load)}</span>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-expanded={addTo === day}
+                aria-label={`Добавить на день: ${name}`}
+                onClick={() => setAddTo(addTo === day ? null : day)}
+              >
+                +
+              </button>
+            </div>
+            {addTo === day && <AddToDay day={day} name={name} today={today} />}
+            {own.length + repeats.length > 0 && (
+              <ul className="plain">
+                {own.map(row)}
+                {repeats.map((item) => (
+                  <RepeatRow key={item.id} item={item} />
+                ))}
+              </ul>
+            )}
+          </div>
+        )
+      })}
+
+      {week.later.map((group) => (
+        <div key={group.day} className="ahead__later">
+          <h3 className="unit__name">{dayText(group.day, today)}</h3>
+          <ul className="plain">{group.notes.map(row)}</ul>
+        </div>
+      ))}
+    </Fold>
+  )
+}
