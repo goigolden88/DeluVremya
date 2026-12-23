@@ -34,7 +34,7 @@ import {
 } from './plan.ts'
 import { PlanRow } from './PlanItem.tsx'
 import { PlanTemplates } from './PlanTemplates.tsx'
-import { dueOccurrences, patternOf } from './repeat.ts'
+import { dueOccurrences, missedOccurrences, patternOf } from './repeat.ts'
 import { useNotes } from './useNotes.ts'
 
 function describe(error: unknown): string {
@@ -57,14 +57,16 @@ export function PlanDay({ today, left }: { today: DateStr; left: number }) {
   /** Пункты повторов, уже предложенные базе: надгробие слияние не пропустит, и просить снова незачем. */
   const offered = useRef(new Set<string>())
 
-  // Открыт план дня — встают пункты повторов на сегодня (Р-107). Прошлые дни
-  // задним числом не заполняются. Слиянием с неподвижным штампом, как
-  // стартовые категории: удалённый пункт не вернётся, настоящая правка
+  // Открыт план дня — встают пункты повторов на сегодня (Р-107) и последний
+  // пропущенный у редких — в хвост (Р-117). Слиянием с неподвижным штампом,
+  // как стартовые категории: удалённый пункт не вернётся, настоящая правка
   // с другого устройства победит.
   const notes = read.notes
   useEffect(() => {
     if (notes === null) return
-    const due = dueOccurrences(notes, today).filter((note) => !offered.current.has(note.id))
+    const due = [...dueOccurrences(notes, today), ...missedOccurrences(notes, today)].filter(
+      (note) => !offered.current.has(note.id),
+    )
     if (due.length === 0) return
     for (const note of due) offered.current.add(note.id)
     db.merge('notes', due, 'imported').catch((failure: unknown) => setError(describe(failure)))

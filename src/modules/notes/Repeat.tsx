@@ -287,7 +287,9 @@ function RepeatCard({
   async function save(next: Note) {
     if (next === pattern) return
     try {
-      await db.putMany('notes', editPattern(pattern, next, notes, today))
+      // С удалёнными: правило вернулось в тот же день — вернётся и сегодняшний пункт (Р-117).
+      const all = await db.getAll('notes', { includeDeleted: true })
+      await db.putMany('notes', editPattern(pattern, next, all, today))
     } catch (failure) {
       onError(describe(failure))
     }

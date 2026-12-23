@@ -2,7 +2,7 @@ import { days, plural, timeSpan } from '../shared/core/dates.ts'
 import { QUIET_MS, RETRY_MS } from '../shared/core/sync.ts'
 import { ASK_SPANS } from '../shared/core/ask.ts'
 import { RECALL_WEEKS, STALE_BATCH } from '../modules/notes/review.ts'
-import { EVERY_NAMES, REPEAT_EVERY } from '../modules/notes/repeat.ts'
+import { EVERY_NAMES, RARE_STEP, RARE_WEEKDAYS, REPEAT_EVERY } from '../modules/notes/repeat.ts'
 import { REPEAT_LABEL, REPEATS_TITLE } from '../modules/notes/Repeat.tsx'
 import { DAY_WINDOW } from '../modules/time/day.ts'
 import {
@@ -156,10 +156,15 @@ export function Help() {
           (сразу — день, на который дело стоит, или сегодня), как часто — {REPEAT_EVERY.map((every) => `«${EVERY_NAMES[every]}»`).join(', ')}, —
           и, по желанию, до какого дня. Месяц с числом, которого в месяце нет, — в последний день месяца. Дело
           уходит в блок «{REPEATS_TITLE}» на {quoted(names.inbox)}, а в план встаёт его пункт, когда открыт план
-          дня, на который выпадает повтор. Дни, когда приложение не открывали, задним числом не заполняются.
+          дня, на который выпадает повтор. Не открывали приложение в этот день — редкий повтор дождётся в
+          «С прошлых дней»: один пункт, с последним пропущенным днём. Редкий — «{EVERY_NAMES.month}»,
+          «{EVERY_NAMES.week}» не чаще {RARE_WEEKDAYS} раз в неделю и «{EVERY_NAMES.days}» от {days(RARE_STEP)}.
+          У частого пропущенный день пункта не даёт. Пропущенный не встаёт, если повтор выпадает и на
+          сегодня, если прежний его пункт ещё не отмечен или если повтор правили позже того дня.
           Пункт отмечается, переносится и удаляется как обычный — повтор идёт дальше, удалённый сам не вернётся.
           Тап по повтору в «{REPEATS_TITLE}» — правка текста, оценки, «главного» и правила: меняются пункты с
-          сегодняшнего дня, ещё не отмеченные. «Остановить повтор» убирает и их.
+          сегодняшнего дня, ещё не отмеченные. «Остановить повтор» убирает и их. Сменили правило и в
+          тот же день вернули — вернётся и сегодняшний пункт.
         </p>
       </Fold>
 
