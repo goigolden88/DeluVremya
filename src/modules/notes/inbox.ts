@@ -43,7 +43,7 @@ export function captureNote(
 // ─── Порядок и группы ──────────────────────────────────────────────────────
 
 /** День записи, если он читается. Null — даты нет или она кривая. */
-function dayOf(note: Note): DateStr | null {
+export function dayOf(note: Note): DateStr | null {
   return note.capturedOn !== null && isDateStr(note.capturedOn) ? note.capturedOn : null
 }
 

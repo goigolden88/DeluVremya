@@ -7,9 +7,13 @@ import type { Note } from '../../app/model.ts'
  * или приехавшую синхронизацией. Null — ещё не прочитано.
  *
  * Все, а не только неразобранное: у замысла считаются его дела, в том
- * числе сделанные (Р-31).
+ * числе сделанные (Р-31). Удалённые — только по просьбе, `includeDeleted`:
+ * они нужны счёту повторов (Р-116).
  */
-export function useNotes(): { notes: Note[] | null; error: string } {
+export function useNotes({ includeDeleted = false }: { includeDeleted?: boolean } = {}): {
+  notes: Note[] | null
+  error: string
+} {
   const [notes, setNotes] = useState<Note[] | null>(null)
   const [error, setError] = useState('')
 
@@ -18,7 +22,7 @@ export function useNotes(): { notes: Note[] | null; error: string } {
 
     async function load() {
       try {
-        const all = await db.getAll('notes')
+        const all = await db.getAll('notes', { includeDeleted })
         if (alive) setNotes(all)
       } catch (failure) {
         if (alive) setError(failure instanceof Error ? failure.message : 'Неизвестная ошибка')
@@ -33,7 +37,7 @@ export function useNotes(): { notes: Note[] | null; error: string } {
       alive = false
       off()
     }
-  }, [])
+  }, [includeDeleted])
 
   return { notes, error }
 }

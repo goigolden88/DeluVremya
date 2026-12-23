@@ -288,7 +288,7 @@ export function planFactText(fact: PlanFact): string {
   return parts.join('; ')
 }
 
-export { PLAN_FACT_BASIS } from './period.ts'
+export { PLAN_FACT_BASIS, REPEATS_BASIS } from './period.ts'
 
 /** Главное дело по дням (Р-40). */
 export function mainFactText(fact: PlanFact): string {
@@ -305,7 +305,7 @@ export function estimateFactText(fact: PlanFact): string | null {
   return `По оценкам намечено ${durationText(fact.estPlanned)} ${basis}, сделано пунктов на ${durationText(fact.estDone)}`
 }
 
-/** Повтор пункта — привычка: «Зарядка — 4 из 6 дней». */
+/** Повтор пункта — привычка: «Зарядка — 4 из 6 дней». Как считаются дни — `REPEATS_BASIS`. */
 export function repeatText(repeat: Repeat): string {
   return `${firstLine(repeat.text)} — ${repeat.done} из ${repeat.days} ${plural(repeat.days, ['дня', 'дней', 'дней'])}`
 }
