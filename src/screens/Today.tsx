@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { formatDateLong } from '../shared/core/dates.ts'
+import { formatDateLong, type DateStr } from '../shared/core/dates.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
 import { IosNote } from '../shared/ui/Install.tsx'
 import { syncDot } from '../shared/ui/syncDot.ts'
@@ -7,8 +7,14 @@ import { useNow } from '../shared/ui/useNow.ts'
 import { useSyncStatus } from '../shared/ui/useSync.ts'
 import { useToday } from '../shared/ui/useToday.ts'
 import { useScreenNames } from '../ui/useScreenNames.ts'
+import { noteRef } from '../modules/notes/inbox.ts'
+import { shortText } from '../modules/notes/labels.ts'
+import { spanEnd } from '../modules/notes/plan.ts'
 import { PlanDay } from '../modules/notes/PlanDay.tsx'
+import { patternIdOf, repeatRef } from '../modules/notes/repeat.ts'
 import { windowLeft } from '../modules/time/day.ts'
+import { DoneToTime } from '../modules/time/DoneToTime.tsx'
+import type { DoneThing } from '../modules/time/fromPlan.ts'
 import { dayWindow } from '../modules/time/sleep.ts'
 import { useSleep } from '../modules/time/useSleep.ts'
 import { SpecialToday } from '../modules/time/Special.tsx'
@@ -20,11 +26,26 @@ import { DemoOffer } from '../shared/ui/Demo.tsx'
 import { useWhatsNew } from '../shared/screens/useWhatsNew.ts'
 import { Welcome } from './Welcome.tsx'
 import { WhatsNew } from '../shared/screens/WhatsNew.tsx'
-import { OWN_STORES } from '../app/model.ts'
+import { OWN_STORES, type Note } from '../app/model.ts'
 import { CHANGES } from '../changes.ts'
 
 /** Остаток дня в реализме плана пересчитывается раз в минуту. */
 const MINUTE = 60 * 1000
+
+/**
+ * Пункт плана — общим видом, который понимает учёт времени (Р-119): сам пункт,
+ * его повтор, оценка и день, когда отмечено. У дела на период дня нет.
+ */
+function doneThing(note: Note, today: DateStr): DoneThing {
+  const patternId = patternIdOf(note)
+  return {
+    ref: noteRef(note.id),
+    memory: patternId === null ? null : repeatRef(patternId),
+    text: note.text,
+    minutes: note.estMin ?? null,
+    day: spanEnd(note) === null ? (note.doneOn ?? today) : null,
+  }
+}
 
 /**
  * Главный экран «Сегодня»: что я делаю сегодня (Р-33) — план дня с главным
@@ -32,7 +53,8 @@ const MINUTE = 60 * 1000
  * таймер, «задним числом», блоки, прошлые дни — на экране учёта.
  *
  * Здесь встречаются два модуля: план — заметок, окно дня — учёта. Друг
- * о друге они не знают, остаток окна передаёт в план этот экран (Р-35).
+ * о друге они не знают, остаток окна передаёт в план этот экран (Р-35),
+ * он же ставит под отмеченный пункт запись времени (Р-119).
  */
 export function Today() {
   const first = useFirstRun(OWN_STORES)
@@ -89,7 +111,20 @@ export function Today() {
       {/* В воскресенье и понедельник, пока обзор недели не проведён (Р-41). */}
       <ReviewCall today={day} />
 
-      <PlanDay today={day} left={windowLeft(day, now, dayWindow(sleep.records, day))} />
+      {/* Под отмеченным пунктом — его время в учёт одним касанием (Р-119). */}
+      <PlanDay
+        today={day}
+        left={windowLeft(day, now, dayWindow(sleep.records, day))}
+        under={(note, { apart, onClose }) => (
+          <DoneToTime
+            key={note.id}
+            thing={doneThing(note, day)}
+            done={note.status === 'done'}
+            title={apart ? shortText(note.text) : undefined}
+            onClose={onClose}
+          />
+        )}
+      />
 
       {/* Учёт времени: кнопки и итог дня. Список блоков — на экране учёта. */}
       <Fold id="today:time" title={names.time}>
