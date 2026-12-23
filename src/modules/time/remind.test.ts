@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { TimeBlock } from '../../app/model.ts'
-import { unfilledNotice } from './remind.ts'
+import { lastEntry, unfilledNotice } from './remind.ts'
 
 const AT = '2026-09-13T10:00:00.000Z'
 const DAY = '2026-09-13'
@@ -24,5 +24,22 @@ describe('незаполненный день — Р-24', () => {
 
   it('экран назван своим именем, в кавычках и без склонения — Р-26', () => {
     expect(unfilledNotice([], DAY, 'Хронометраж')?.body).toContain('на экране «Хронометраж»')
+  })
+})
+
+describe('день последнего учёта — Р-118', () => {
+  it('самый поздний день, порядок записей не важен; сегодняшний — в счёт', () => {
+    expect(lastEntry([block('1', { date: '2026-09-11' }), block('2', { date: '2026-09-09' })], DAY)).toBe('2026-09-11')
+    expect(lastEntry([block('1')], DAY)).toBe(DAY)
+  })
+
+  it('поставленный вперёд и удалённый — не в счёт', () => {
+    const blocks = [block('1', { date: '2026-09-10' }), block('2', { date: '2026-09-14' }), block('3', { deleted: true })]
+    expect(lastEntry(blocks, DAY)).toBe('2026-09-10')
+  })
+
+  it('учёта не было — null', () => {
+    expect(lastEntry([], DAY)).toBeNull()
+    expect(lastEntry([block('1', { date: '2026-09-14' })], DAY)).toBeNull()
   })
 })

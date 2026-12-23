@@ -6,6 +6,7 @@ import { db } from './app/core.ts'
 import { applyLaunch } from './launch.ts'
 import { listenInstall } from './shared/ui/install.ts'
 import { listenErrors } from './shared/ui/report.ts'
+import { updateQuietly } from './shared/ui/update.ts'
 import { loadScreenNames } from './ui/useScreenNames.ts'
 // Каркас стилей ядра — первым, свои экраны и акцент — после.
 import './shared/styles.css'
@@ -44,18 +45,4 @@ void Promise.race([loadScreenNames(), new Promise((done) => setTimeout(done, NAM
 // нехватке места. Отказ — не ошибка, работать можно и так.
 void db.persist()
 
-registerSW({
-  immediate: true,
-  onRegisteredSW(_url, registration) {
-    // Установленное приложение на телефоне может неделями не запускаться
-    // с нуля. Без периодической проверки оно не узнает о новой сборке:
-    // запрос на обновление уходит только при холодном старте.
-    if (!registration) return
-    setInterval(
-      () => {
-        void registration.update()
-      },
-      60 * 60 * 1000,
-    )
-  },
-})
+updateQuietly(registerSW, db)
