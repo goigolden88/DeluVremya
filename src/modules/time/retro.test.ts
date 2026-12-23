@@ -88,6 +88,13 @@ describe('блок из черновика', () => {
     expect(existing.note).toBe('под подкаст')
   })
 
+  it('правка снимает метку черновика, прочие ссылки остаются — Р-120', () => {
+    const draft = { categoryId: 'a', minutes: 45, date: TODAY }
+    const edited = blockFromDraft(draft, block('X', 30, { refs: ['note:n1', `draft:${TODAY}`] }))
+    expect(edited).toMatchObject({ id: 'X', minutes: 45, refs: ['note:n1'] })
+    expect('refs' in blockFromDraft(draft, block('X', 30, { refs: [`draft:${TODAY}`] }))).toBe(false)
+  })
+
   it('новый с заметкой — заметка в блоке', () => {
     expect(blockFromDraft({ categoryId: 'a', minutes: 30, date: TODAY, note: 'Толстой' }).note).toBe('Толстой')
   })

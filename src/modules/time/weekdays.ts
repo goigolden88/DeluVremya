@@ -19,8 +19,7 @@
 
 import { addDays, daysBetween, weekPeriod, weekStart, type DateStr, type Period } from '../../shared/core/dates.ts'
 import type { Category, SpecialDays, TimeBlock } from '../../app/model.ts'
-import { reconcilePlan } from './categories.ts'
-import { blocksIn, specialDaysIn } from './period.ts'
+import { liveBlocks, specialDaysIn } from './period.ts'
 
 /** Сколько полных недель в окне. */
 export const WEEKDAY_WEEKS = 8
@@ -80,13 +79,6 @@ export function weekdayWindow(week: DateStr, today: DateStr): Period {
   const own = weekPeriod(week)
   const last = own.to < today ? own : weekPeriod(addDays(own.from, -DAYS_PER_WEEK))
   return { from: addDays(last.from, -DAYS_PER_WEEK * (WEEKDAY_WEEKS - 1)), to: last.to }
-}
-
-/** Блоки окна, перенесённые от надгробий к живым категориям (Р-29). */
-function liveBlocks(blocks: readonly TimeBlock[], categories: readonly Category[], window: Period): TimeBlock[] {
-  const list = blocksIn(blocks, window)
-  const moved = new Map(reconcilePlan(categories, [], list).blocks.map((block) => [block.id, block]))
-  return list.map((block) => moved.get(block.id) ?? block)
 }
 
 /** Свойственна ли: половина дней этого дня недели и вдвое чаще остальных — в целых числах, без деления. */

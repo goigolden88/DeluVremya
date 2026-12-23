@@ -9,6 +9,7 @@ import { addDays, isDateStr, nowIso, type DateStr } from '../../shared/core/date
 import { ulid } from '../../shared/core/id.ts'
 import type { TimeBlock } from '../../app/model.ts'
 import { isMinutes } from './categories.ts'
+import { withoutDraftRef } from './day.ts'
 
 /** Сколько последних блоков категории берёт медиана: нынешняя привычка важнее давней. */
 export const MEDIAN_OF = 20
@@ -31,13 +32,17 @@ export function medianMinutes(
     .sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id))
     .slice(0, MEDIAN_OF)
     .map((block) => block.minutes)
-    .sort((a, b) => a - b)
+  return medianOf(recent) ?? fallback
+}
 
-  const middle = Math.floor(recent.length / 2)
-  const upper = recent[middle]
-  if (upper === undefined) return fallback
-  if (recent.length % 2 === 1) return upper
-  return Math.round(((recent[middle - 1] ?? upper) + upper) / 2)
+/** Медиана, целым числом; чётное число значений — среднее двух средних. Пусто — null. */
+export function medianOf(values: readonly number[]): number | null {
+  const sorted = [...values].sort((a, b) => a - b)
+  const middle = Math.floor(sorted.length / 2)
+  const upper = sorted[middle]
+  if (upper === undefined) return null
+  if (sorted.length % 2 === 1) return upper
+  return Math.round(((sorted[middle - 1] ?? upper) + upper) / 2)
 }
 
 /** То, что вводится в форме. */
@@ -70,11 +75,12 @@ export function blockProblem(draft: BlockDraft, today: DateStr): BlockProblem | 
 /**
  * Блок из черновика. Правка сохраняет id и прочие поля блока — меняется
  * ровно то, что есть в форме. Фоновая и заметка в форме есть всегда:
- * убранные там — убираются и из блока.
+ * убранные там — убираются и из блока. Метка черновика дня снимается:
+ * поправленный рукой блок — уже не догадка (Р-120).
  */
 export function blockFromDraft(draft: BlockDraft, existing?: TimeBlock): TimeBlock {
   const block: TimeBlock = {
-    ...(existing ?? { id: ulid(), updatedAt: nowIso() }),
+    ...(existing ? withoutDraftRef(existing) : { id: ulid(), updatedAt: nowIso() }),
     date: draft.date,
     categoryId: draft.categoryId,
     minutes: draft.minutes,

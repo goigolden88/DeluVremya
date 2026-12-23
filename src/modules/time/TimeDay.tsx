@@ -5,7 +5,9 @@ import type { Category, Preset, TimeBlock } from '../../app/model.ts'
 import { Fold } from '../../shared/ui/Fold.tsx'
 import { useLongPress } from '../../ui/useLongPress.ts'
 import { BlockForm } from './BlockForm.tsx'
+import { DayDraft, DraftLinks } from './DayDraft.tsx'
 import { DaySleep } from './DaySleep.tsx'
+import { draftedText } from './draft.ts'
 import { categoryEditPath, hiddenPresets, presetLines, shownPresets, type PresetLine } from './categories.ts'
 import { byGroup, groupMinutes, hasGroups } from './groups.ts'
 import {
@@ -75,6 +77,8 @@ export function TimeDay({
   const longPress = useLongPress()
   /** Последний тап или «Убрать» — его снимает «Отменить» (Р-20, Р-109). */
   const [last, setLast] = useState<BlockAction | null>(null)
+  /** Что записало последнее касание черновика (Р-120). «Отменить» одна: или эта, или у `last`. */
+  const [drafted, setDrafted] = useState<TimeBlock[]>([])
   const [error, setError] = useState('')
   /** Смена ключа сбрасывает форму «задним числом» после записи. */
   const [retroKey, setRetroKey] = useState(0)
@@ -102,10 +106,12 @@ export function TimeDay({
   const nameOf = (id: string) => categoryName(catalog.categories, id) ?? UNKNOWN_CATEGORY
   const isToday = day === today
 
+  // Другое действие с днём — и «Отменить» черновика уходит: снимается только последнее.
   async function write(action: () => Promise<void>) {
     setError('')
     try {
       await action()
+      setDrafted([])
     } catch (failure) {
       setError(describe(failure))
     }
@@ -236,10 +242,14 @@ export function TimeDay({
         )}
         {error && <p className="error">Не записалось: {error}</p>}
 
-        <Summary summary={summary} categories={catalog.categories} />
+        <Summary summary={summary} categories={catalog.categories} compact={compact} />
         {/* Подъём и отбой дня — рядом с «неучтено», которое от них считается (Р-96). */}
         {sleep.status === 'failed' && <p className="error">Распорядок не прочитался: {sleep.error}</p>}
         {sleep.status === 'ready' && <DaySleep records={sleep.records} day={day} today={today} />}
+        {/* На «Сегодня» от черновика — только ссылки на него (Р-120). */}
+        {compact && sleep.status === 'ready' && (
+          <DraftLinks blocks={time.blocks} categories={catalog.categories} sleep={sleep.records} day={day} />
+        )}
       </section>
 
       {!compact && (
@@ -268,6 +278,21 @@ export function TimeDay({
             {retroSaved && <p className="muted">{retroSaved}</p>}
           </Fold>
 
+          {/* Без распорядка черновик учился бы и на днях до его смены — ждёт, пока прочитан. */}
+          {sleep.status === 'ready' && (
+            <DayDraft
+              blocks={time.blocks}
+              categories={catalog.categories}
+              sleep={sleep.records}
+              day={day}
+              written={drafted}
+              onWritten={(blocks) => {
+                setDrafted(blocks)
+                setLast(null)
+              }}
+            />
+          )}
+
           <DayBlocks
             blocks={blocksOn(time.blocks, day)}
             all={time.blocks}
@@ -283,7 +308,15 @@ export function TimeDay({
   )
 }
 
-function Summary({ summary, categories }: { summary: DaySummary; categories: Category[] }) {
+function Summary({
+  summary,
+  categories,
+  compact,
+}: {
+  summary: DaySummary
+  categories: Category[]
+  compact: boolean
+}) {
   // По группам (Р-81): строка группы с суммой, под ней её категории.
   const groups = hasGroups(categories) ? byGroup(summary.byCategory, categories, (row) => row.categoryId) : null
   const row = (each: DaySummary['byCategory'][number], sub: boolean) => (
@@ -294,7 +327,11 @@ function Summary({ summary, categories }: { summary: DaySummary; categories: Cat
   )
   return (
     <div className="day-sum">
-      <p className="lead">{summaryLine(summary.total, summary.count)}</p>
+      <p className="lead">
+        {summaryLine(summary.total, summary.count)}
+        {/* Доля черновика — на «Учёте»: на «Сегодня» от него только ссылки (Р-120). */}
+        {!compact && summary.drafted > 0 && <span className="muted">, {draftedText(summary.drafted)}</span>}
+      </p>
       {summary.elapsed > 0 && <p className="muted">{unaccountedLine(summary.unaccounted, summary.elapsed)}</p>}
       {summary.byCategory.length > 0 && (
         <table className="stats">

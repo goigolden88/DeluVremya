@@ -29,7 +29,7 @@ import {
   type Period,
 } from '../../shared/core/dates.ts'
 import type { Category, SpecialDays, TimeBlock } from '../../app/model.ts'
-import { activeCategories, MINUTES_PER_DAY, type CategoryKind } from './categories.ts'
+import { activeCategories, MINUTES_PER_DAY, reconcilePlan, type CategoryKind } from './categories.ts'
 import { groupTotals, type GroupTotal } from './groups.ts'
 import { specialPeriod, specialsIn } from './specials.ts'
 
@@ -62,6 +62,17 @@ export function specialWeek(specials: readonly SpecialDays[], day: DateStr): boo
 /** Живые блоки промежутка. */
 export function blocksIn(blocks: readonly TimeBlock[], period: Period): TimeBlock[] {
   return blocks.filter((block) => !block.deleted && inPeriod(block.date, period))
+}
+
+/** Живые блоки промежутка, перенесённые от надгробий к живым категориям (Р-29, тем же расчётом, что слияние). */
+export function liveBlocks(
+  blocks: readonly TimeBlock[],
+  categories: readonly Category[],
+  period: Period,
+): TimeBlock[] {
+  const list = blocksIn(blocks, period)
+  const moved = new Map(reconcilePlan(categories, [], list).blocks.map((block) => [block.id, block]))
+  return list.map((block) => moved.get(block.id) ?? block)
 }
 
 export type PeriodCategory = {
