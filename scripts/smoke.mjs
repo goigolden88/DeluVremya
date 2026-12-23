@@ -1845,6 +1845,160 @@ async function planScenario() {
   await templatesScenario()
   await spanScenario()
   await repeatScenario()
+  await doneToTimeScenario()
+}
+
+/**
+ * Сделанный пункт — в учёт одним касанием (Р-119): в первый раз — выбор
+ * категории и минут, двойное касание — один блок; блок виден в «Блоках дня»
+ * с названием дела; такое же дело — уже с категорией и минутами; снятая
+ * галочка блок оставляет; «Отменить» его убирает; дело из хвоста не теряет
+ * строку. Пункты и блок за собой убирает: счёт времени и плана — прежний.
+ */
+async function doneToTimeScenario() {
+  const first = 'Пробежка у озера'
+  const second = 'пробежка  у озера'
+  const late = 'Полить кактус'
+  // Строка пункта — по тексту; в плане бывают и чужие.
+  const item = (text) =>
+    `[...document.querySelectorAll('li.plan-item')].find((el) => el.querySelector('button.plan-item__text')?.textContent.trim() === ${JSON.stringify(text)})`
+  const offer = (text) => run(`${item(text)}?.querySelector('.done-time')?.innerText ?? ''`)
+  const tick = async (text) => {
+    await act(`const row = ${item(text)}; row?.querySelector('.check-btn')?.click()`)
+    await sleep(700)
+  }
+  const add = async (text) => {
+    await act(`
+      set(document.querySelector('input[name=plan-text]'), ${JSON.stringify(text)});
+      byText('button', 'Добавить')?.click();
+    `)
+    await sleep(700)
+  }
+  const remove = async (text) => {
+    await act(`const row = ${item(text)}; row?.querySelector('button.plan-item__text')?.click()`)
+    await sleep(400)
+    await act(`
+      window.confirm = () => true;
+      const card = ${item(text)}?.querySelector('.plan-card');
+      [...(card?.querySelectorAll('button') ?? [])].find((el) => el.textContent.trim() === 'Удалить')?.click();
+    `)
+    await sleep(700)
+  }
+  const press = async (label) => {
+    await act(`startsWith('.done-time button', ${JSON.stringify(label)})?.click()`)
+    await sleep(700)
+  }
+  const total = () => run(`document.querySelector('.day-sum .lead')?.textContent ?? ''`)
+  const flat = (text) => text.replace(/\s+/g, ' ')
+
+  await go('/')
+  const before = await total()
+  await add(first)
+  await tick(first)
+  await waitFor(`document.querySelector('.done-time select')`, 5000)
+  const untouched = await total()
+  const category = await run(`(() => {
+    const select = document.querySelector('.done-time select')
+    const option = [...(select?.options ?? [])].find((each) => each.textContent.trim() === 'Прогулка')
+    if (!option) return ''
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, option.value)
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+    return option.textContent.trim()
+  })()`)
+  await sleep(400)
+  const chosen = await offer(first)
+  check(
+    'галочка у дела: в первый раз — выбор категории и её кнопки, само ничего не пишется — Р-119',
+    category === 'Прогулка' && has(chosen, 'Записать в «Прогулка»') && has(chosen, '+30') && has(chosen, 'Не надо') && untouched === before,
+    `${flat(chosen).slice(-80)}; итог дня «${before}» → «${untouched}»`,
+  )
+
+  // Двойное касание: второе приходит, пока первое пишется; ещё одно — сразу
+  // после записи, уже по «Отменить»: его строка тоже не слушает.
+  await act(`const pill = startsWith('.done-time button.preset', '+30'); pill?.click(); pill?.click()`)
+  await waitFor(`document.querySelector('.done-time__row')`, 5000)
+  await act(`byText('.done-time button', 'Отменить')?.click()`)
+  await sleep(700)
+  const recorded = await offer(first)
+  await go('/time')
+  await unfold('Блоки дня')
+  const blocks = await run(`[...document.querySelectorAll('.tblock__note')].filter((el) => el.textContent === ${JSON.stringify(first)}).length`)
+  check(
+    'одно касание — «Записано» и «Отменить»; двойное — один блок, в «Блоках дня» — с названием дела — Р-119',
+    has(recorded, 'Записано: Прогулка, 30 мин') && has(recorded, 'Отменить') && blocks === 1,
+    `${flat(recorded)}; блоков с названием: ${blocks}`,
+  )
+
+  // ─ Такое же дело: категория и минуты уже стоят, время за день названо.
+  await go('/')
+  const left = await run(`document.querySelectorAll('.done-time').length`)
+  await add(second)
+  await tick(second)
+  const again = await offer(second)
+  await press('Не надо')
+  const closed = await run(`document.querySelectorAll('.done-time').length`)
+  check(
+    'такое же дело — категория и минуты из прошлого раза; «Не надо» и уход с экрана убирают строку — Р-119',
+    left === 0 && has(again, 'Записать 30 мин в «Прогулка»') && has(again, 'За сегодня уже') && closed === 0,
+    flat(again),
+  )
+
+  // ─ Галочку сняли — блок остался; поставили снова — второго не предлагает; «Отменить» его убирает.
+  await tick(first)
+  const kept = await offer(first)
+  await tick(first)
+  const marked = await offer(first)
+  await press('Отменить')
+  const undone = await offer(first)
+  const after = await total()
+  check(
+    'снятая галочка блок оставляет и говорит о нём; повторная второго не пишет; «Отменить» убирает — Р-119',
+    has(kept, 'В учёте осталось 30 мин') &&
+      has(kept, 'Убрать') &&
+      has(marked, 'Записано: Прогулка, 30 мин') &&
+      has(undone, 'в какую категорию') &&
+      after === before,
+    `${flat(kept)} → ${flat(marked)}; итог дня «${after}»`,
+  )
+  await remove(first)
+  await remove(second)
+
+  // ─ Дело из «С прошлых дней»: «Сделано» в карточке уводит его в свёрнутый блок — строка видна.
+  await run(`new Promise((done, fail) => {
+    const request = indexedDB.open('deluvremya')
+    request.onerror = () => fail(request.error)
+    request.onsuccess = () => {
+      const tx = request.result.transaction('notes', 'readwrite')
+      tx.objectStore('notes').put(${JSON.stringify({
+        id: 'smoke-late',
+        updatedAt: '2026-01-15T10:00:00.000Z',
+        text: late,
+        kind: 'task',
+        capturedOn: localDay(-1),
+        plannedFor: localDay(-1),
+        status: 'open',
+      })})
+      tx.oncomplete = () => { request.result.close(); done(true) }
+      tx.onerror = () => fail(tx.error)
+    }
+  })`)
+  await go('/inbox')
+  await go('/')
+  await act(`
+    const button = [...document.querySelectorAll('.fold__btn')].find((el) => el.textContent.trim() === 'Сделано вне плана');
+    if (button?.getAttribute('aria-expanded') === 'true') button.click();
+  `)
+  await act(`const row = ${item(late)}; row?.querySelector('button.plan-item__text')?.click()`)
+  await sleep(400)
+  await act(`byText('.plan-card button', 'Сделано')?.click()`)
+  await sleep(700)
+  const lateOffer = await offer(late)
+  check(
+    'дело из «С прошлых дней»: «Сделано» в карточке — строка под ним в «Сделано вне плана» — Р-119',
+    has(lateOffer, 'в какую категорию'),
+    flat(lateOffer).slice(0, 80),
+  )
+  await remove(late)
 }
 
 /**

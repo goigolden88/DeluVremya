@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { DateStr } from '../../shared/core/dates.ts'
 import { db } from '../../app/core.ts'
 import type { Note } from '../../app/model.ts'
 import { Fold } from '../../shared/ui/Fold.tsx'
+import { useFold } from '../../shared/ui/useFold.ts'
 import { inboxOf } from './inbox.ts'
 import {
   AHEAD_TITLE,
@@ -29,6 +30,7 @@ import {
   overdue,
   planNote,
   realism,
+  spanEnd,
   withoutMain,
   withPlan,
 } from './plan.ts'
@@ -36,6 +38,9 @@ import { PlanRow } from './PlanItem.tsx'
 import { PlanTemplates } from './PlanTemplates.tsx'
 import { dueOccurrences, missedOccurrences, patternOf } from './repeat.ts'
 import { useNotes } from './useNotes.ts'
+
+/** Блок «Сделано вне плана»: свёрнут, пока туда не ушло только что отмеченное. */
+const OFF_PLAN_FOLD = 'today:done-off-plan'
 
 function describe(error: unknown): string {
   return error instanceof Error ? error.message : 'Неизвестная ошибка'
@@ -47,13 +52,28 @@ function describe(error: unknown): string {
  *
  * `left` — сколько минут осталось от окна дня. Окно — дело учёта времени,
  * а модули друг о друге не знают: число передаёт экран (Р-35).
+ *
+ * `under` — что показать под последним отмеченным пунктом (Р-119): туда экран
+ * ставит запись времени. План помнит только, какой это пункт; ушли с экрана —
+ * забыл. `apart` — самого пункта на виду нет, строку надо подписать.
  */
-export function PlanDay({ today, left }: { today: DateStr; left: number }) {
+export function PlanDay({
+  today,
+  left,
+  under,
+}: {
+  today: DateStr
+  left: number
+  under?: (note: Note, place: { apart: boolean; onClose: () => void }) => ReactNode
+}) {
   const read = useNotes()
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [openId, setOpenId] = useState<string | null>(null)
+  /** Последний пункт, у которого поставили или сняли «сделано» (Р-119). */
+  const [markedId, setMarkedId] = useState<string | null>(null)
+  const offPlanFold = useFold(OFF_PLAN_FOLD, true)
   /** Пункты повторов, уже предложенные базе: надгробие слияние не пропустит, и просить снова незачем. */
   const offered = useRef(new Set<string>())
 
@@ -113,7 +133,26 @@ export function PlanDay({ today, left }: { today: DateStr; left: number }) {
   const star = (note: Note) => () =>
     void write(note === plan.main ? [withoutMain(note)] : makeMain(note, plan.all))
 
+  // Дело из хвоста или заранее уходит в «Сделано вне плана»: блок раскрывается
+  // один раз, чтобы строка под делом была видна; дальше его сворачивает человек.
+  function marked(note: Note) {
+    setMarkedId(note.id)
+    if (under && spanEnd(note) === null && doneOffPlan([note], today).length > 0) offPlanFold.set(false)
+  }
+
+  const below = (note: Note, apart = false) =>
+    note.id === markedId ? under?.(note, { apart, onClose: () => setMarkedId(null) }) : undefined
+
+  // Сняли отметку с того, чего в плане нет, — дело ушло в свёрнутый список
+  // или в неразобранное, и строка о его блоке стоит отдельно, с названием.
+  const inSight = new Set([...tail, ...plan.all, ...offPlan].map((note) => note.id))
+  const apart = all.find(
+    (note) => note.id === markedId && !note.deleted && note.status === 'open' && !inSight.has(note.id),
+  )
+
   const common = (note: Note) => ({
+    onMarked: marked,
+    below: below(note),
     note,
     today,
     open: openId === note.id,
@@ -275,7 +314,7 @@ export function PlanDay({ today, left }: { today: DateStr; left: number }) {
               <h3 className="unit__name">{dayText(group.day, today)}</h3>
               <ul className="plain">
                 {group.notes.map((note) => (
-                  <PlanRow key={note.id} {...common(note)} move />
+                  <PlanRow key={note.id} {...common(note)} below={undefined} move />
                 ))}
               </ul>
             </div>
@@ -284,7 +323,7 @@ export function PlanDay({ today, left }: { today: DateStr; left: number }) {
       )}
 
       {offPlan.length > 0 && (
-        <Fold id="today:done-off-plan" title={DONE_OFF_PLAN_TITLE} summary={offPlan.length} folded>
+        <Fold id={OFF_PLAN_FOLD} title={DONE_OFF_PLAN_TITLE} summary={offPlan.length} folded>
           <ul className="plain">
             {offPlan.map((note) => (
               <PlanRow key={note.id} {...common(note)} check meta={offPlanMeta(note, today)} />
@@ -292,6 +331,7 @@ export function PlanDay({ today, left }: { today: DateStr; left: number }) {
           </ul>
         </Fold>
       )}
+      {apart && below(apart, true)}
     </>
   )
 }

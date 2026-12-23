@@ -60,6 +60,10 @@ const SCREENS = [
   { name: 'settings-bell', route: '/settings', bell: true },
   { name: 'help', route: '/help' },
   { name: 'ai', route: '/ai' },
+  // «Сегодня» сразу после галочки (Р-119) — последними: свои записи и отметки
+  // чужих экранов не трогают, см. `doneScreen`.
+  { name: 'today-done', route: '/', done: 'Разобрать почту' },
+  { name: 'today-done-first', route: '/', done: 'Пробежка, три километра', pick: 'Чтение' },
 ]
 
 /** Где искать ссылку на замысел: экраны, которые называют замыслы по имени. */
@@ -411,6 +415,72 @@ async function addRepeats() {
   })`)
 }
 
+/** Под палец — не ниже стольких пикселей. */
+const TOUCH = 44
+
+/** Вчерашний блок того же дела — в категории с длинным названием, с минутами не по оценке. */
+async function addPreviousTime() {
+  const updatedAt = '2026-10-14T08:00:00.000Z'
+  const category = {
+    id: '01SHOTSLONG', updatedAt, order: 99, kind: 'neutral',
+    name: 'Переписка, документы и прочие административные обязанности',
+  }
+  const block = {
+    id: '01SHOTSBLOCK', updatedAt, date: '2026-10-14', categoryId: category.id, minutes: 45, note: 'Разобрать почту',
+  }
+  await run(`new Promise((done, fail) => {
+    const request = indexedDB.open('deluvremya-demo')
+    request.onerror = () => fail(request.error)
+    request.onsuccess = () => {
+      const tx = request.result.transaction(['categories', 'time'], 'readwrite')
+      tx.objectStore('categories').put(${JSON.stringify(category)})
+      tx.objectStore('time').put(${JSON.stringify(block)})
+      tx.oncomplete = () => { request.result.close(); done(true) }
+      tx.onerror = () => fail(tx.error)
+    }
+  })`)
+}
+
+/**
+ * «Сегодня» сразу после галочки (Р-119): под делом — запись времени. С прошлым
+ * разом — обе кнопки, `pick` — первый раз и выбранная категория. Сверх общего
+ * замера — высота под палец у всего, что в строке нажимается.
+ */
+async function doneScreen({ name, done, pick }) {
+  place = name
+  await resize(WIDTHS[1])
+  await go('/help')
+  await go('/')
+  await run(`(() => {
+    const row = [...document.querySelectorAll('li.plan-item')]
+      .find((el) => el.querySelector('.plan-item__text')?.textContent.trim() === ${JSON.stringify(done)})
+    if (!row) throw new Error('дела «${done}» нет')
+    row.querySelector('.check-btn').click()
+  })()`)
+  await quiet()
+  if (pick) {
+    await run(`(() => {
+      const select = document.querySelector('.done-time select')
+      if (!select) throw new Error('выбора категории нет')
+      const option = [...select.options].find((each) => each.textContent === ${JSON.stringify(pick)})
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, option.value)
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })()`)
+    await quiet()
+  }
+  if (!(await run(`Boolean(document.querySelector('.done-time .preset'))`))) problem('кнопки записи нет')
+  await pass(name, 'open')
+  for (const size of WIDTHS) {
+    place = `${name}, ${size.width} px`
+    await resize(size)
+    await quiet()
+    const low = await run(`[...document.querySelectorAll('.done-time button, .done-time select')]
+      .filter((el) => el.offsetParent !== null && el.getBoundingClientRect().height < ${TOUCH})
+      .map((el) => el.innerText.slice(0, 40)).join('; ')`)
+    if (low) problem(`ниже ${TOUCH} px — ${low}`)
+  }
+}
+
 async function go(route) {
   await run(`location.hash = ${JSON.stringify(route)}`)
   await quiet()
@@ -580,8 +650,8 @@ async function scenario(url) {
   const goal = chosen.some(({ route }) => route === null) ? await findGoal() : null
 
   for (const view of VIEWS) {
-    for (const { name, route, bell, fold } of chosen) {
-      if (bell || (fold && view === 'all')) continue
+    for (const { name, route, bell, fold, done } of chosen) {
+      if (bell || done || (fold && view === 'all')) continue
       place = `${name}, ${view}`
       await resize(WIDTHS[1])
       await go(route ?? goal)
@@ -598,6 +668,10 @@ async function scenario(url) {
       await pass(name, view)
     }
   }
+
+  const marks = chosen.filter(({ done }) => done)
+  if (marks.length > 0) await addPreviousTime()
+  for (const each of marks) await doneScreen(each)
 }
 
 // ─── Прогон ────────────────────────────────────────────────────────────────

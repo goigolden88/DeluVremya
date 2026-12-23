@@ -110,6 +110,10 @@ type RowProps = {
   place?: Place
   /** Повтор, из которого встал пункт (Р-107): в карточке — ссылка на его правку. */
   pattern?: Note | null
+  /** «Сделано» поставлено или снято и записано — галочкой или в карточке; `note` — какой стала (Р-119). */
+  onMarked?: ((note: Note) => void) | undefined
+  /** Что показать под пунктом — у последнего отмеченного (Р-119). */
+  below?: ReactNode
 }
 
 /**
@@ -130,6 +134,8 @@ export function PlanRow({
   move = false,
   place,
   pattern = null,
+  onMarked,
+  below,
 }: RowProps) {
   const done = note.status === 'done'
   const name = shortText(note.text)
@@ -139,8 +145,10 @@ export function PlanRow({
   const star = spanEnd(note) === null ? onMain : undefined
 
   async function toggleDone() {
+    const next = done ? reopen(note) : markDone(note, today)
     try {
-      await db.put('notes', done ? reopen(note) : markDone(note, today))
+      await db.put('notes', next)
+      onMarked?.(next)
     } catch (failure) {
       onError(describe(failure))
     }
@@ -190,12 +198,21 @@ export function PlanRow({
         )}
       </div>
       {line && <span className="muted note__meta">{line}</span>}
+      {below}
       {actions}
       {movable && moving && (
         <MoveButtons note={note} today={today} onError={onError} onMoved={() => setMoving(false)} />
       )}
       {open && (
-        <PlanCard note={note} today={today} withDone={!check} place={place} pattern={pattern} onError={onError} />
+        <PlanCard
+          note={note}
+          today={today}
+          withDone={!check}
+          place={place}
+          pattern={pattern}
+          onError={onError}
+          onMarked={onMarked}
+        />
       )}
     </li>
   )
@@ -213,6 +230,7 @@ function PlanCard({
   place,
   pattern,
   onError,
+  onMarked,
 }: {
   note: Note
   today: DateStr
@@ -220,6 +238,7 @@ function PlanCard({
   place?: Place | undefined
   pattern: Note | null
   onError: (message: string) => void
+  onMarked?: ((note: Note) => void) | undefined
 }) {
   const [text, setText] = useState(note.text)
   const [estimate, setEstimate] = useState('')
@@ -235,6 +254,7 @@ function PlanCard({
     if (next === note) return
     try {
       await db.put('notes', next)
+      if (next.status !== note.status) onMarked?.(next)
     } catch (failure) {
       onError(describe(failure))
     }

@@ -142,7 +142,29 @@ export function removedLine(name: string, minutes: number): string {
   return `Убрано: ${name} · ${formatMinutes(minutes)}`
 }
 
-export const BLOCK_PROBLEMS: Record<BlockProblem, string> = {
+// ─── Сделанное — в учёт (Р-119) ────────────────────────────────────────────
+
+/** Кнопка под сделанным называет всё: «Записать 30 мин в «Спорт»». */
+export function recordLabel(name: string, minutes: number): string {
+  return `Записать ${formatMinutes(minutes)} в «${name}»`
+}
+
+/** Вторая кнопка — прошлый раз, когда он не равен оценке. */
+export function previousLabel(minutes: number): string {
+  return `в прошлый раз ${formatMinutes(minutes)}`
+}
+
+/** По этой категории за день время уже есть — вдруг записано таймером. */
+export function alreadyLine(minutes: number): string {
+  return `За сегодня уже ${formatMinutes(minutes)}`
+}
+
+/** Галочку сняли, а блок остался. */
+export function keptLine(minutes: number): string {
+  return `В учёте осталось ${formatMinutes(minutes)}`
+}
+
+export const BLOCK_PROBLEMS:Record<BlockProblem, string> = {
   category: 'Не выбрана категория',
   minutes: PRESET_PROBLEMS.range,
   date: 'День не разобрался',

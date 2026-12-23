@@ -556,7 +556,46 @@ span.plan-item__text {
   padding: 2px 0 6px;
 }
 
-/* Галочка: под палец — квадрат 44 пикселя, рисуется меньше. */
+/* Сделанное — в учёт (Р-119): строка под отмеченным пунктом. Кнопка называет
+   категорию целиком, длинное название переносится внутри неё. */
+.done-time {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 0 8px;
+}
+
+.done-time p {
+  margin: 0;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
+.done-time__row,
+.done-time__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.done-time__row > span {
+  min-width: 0;
+}
+
+.done-time .preset {
+  max-width: 100%;
+  padding-block: 8px;
+  border-radius: 22px;
+  overflow-wrap: anywhere;
+}
+
+.done-time .link-btn {
+  min-height: 44px;
+  min-width: 44px;
+}
+
+/* Галочка: под палец —квадрат 44 пикселя, рисуется меньше. */
 .check-btn {
   flex: none;
   display: flex;
