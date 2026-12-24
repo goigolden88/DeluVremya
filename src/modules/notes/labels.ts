@@ -22,7 +22,7 @@ import { ageDays, type GoalProgress } from './inbox.ts'
 import type { PlanFact, Repeat } from './period.ts'
 import { spanEnd, type PlanLoad, type Realism } from './plan.ts'
 import { WEEKDAY_NAMES, weekdayOf, type WeekAhead } from './repeat.ts'
-import { PAST_WEEKS } from './review.ts'
+import { ASK_AGAIN_WEEKS, PAST_WEEKS } from './review.ts'
 
 /** Вид записи на переключателе и в карточке (Р-13, Р-31). */
 export const KIND_NAMES: Record<NoteKind, string> = {
@@ -67,10 +67,15 @@ export function ageText(note: Note, today: DateStr): string {
   if (age === null) return note.capturedOn
   if (age === 0) return 'сегодня'
   if (age === 1) return 'вчера'
-  if (age < AGE_WEEKS_FROM) return `${days(age)} назад`
-  if (age < AGE_MONTHS_FROM) return `${counted(Math.floor(age / DAYS_PER_WEEK), ['неделю', 'недели', 'недель'])} назад`
-  if (age < AGE_YEARS_FROM) return `${counted(Math.floor(age / DAYS_PER_MONTH), ['месяц', 'месяца', 'месяцев'])} назад`
-  return `${counted(Math.floor(age / AGE_YEARS_FROM), ['год', 'года', 'лет'])} назад`
+  return `${ageSpan(age)} назад`
+}
+
+/** Сколько это дней словами: «5 дней», «3 недели», «2 месяца», «1 год». */
+function ageSpan(age: number): string {
+  if (age < AGE_WEEKS_FROM) return days(age)
+  if (age < AGE_MONTHS_FROM) return counted(Math.floor(age / DAYS_PER_WEEK), ['неделю', 'недели', 'недель'])
+  if (age < AGE_YEARS_FROM) return counted(Math.floor(age / DAYS_PER_MONTH), ['месяц', 'месяца', 'месяцев'])
+  return counted(Math.floor(age / AGE_YEARS_FROM), ['год', 'года', 'лет'])
 }
 
 /** «12 записей». */
@@ -408,6 +413,38 @@ export function pastMeta(weeksAgo: number, day: DateStr): string {
 /** Кнопка следующей мысли: «Ещё · 1 из 3». */
 export function pastMore(index: number, total: number): string {
   return `Ещё · ${index + 1} из ${total}`
+}
+
+// ─── Вопрос недели (Р-128) ─────────────────────────────────────────────────
+
+/** Карточка на «Сегодня»: одно застрявшее дело или замысел. */
+export const STUCK_TITLE = 'Вопрос недели'
+/** Ответ, который ничего не меняет. */
+export const LEAVE_LABEL = 'Пусть лежит'
+
+/** Над делом: «Лежит 2 месяца». Без оценки — как возраст в `ageText`. */
+export function lyingText(note: Note, today: DateStr): string {
+  return `Лежит ${ageSpan(ageDays(note, today) ?? 0)}`
+}
+
+/** Над замыслом: «Замысел · последнее движение — 1 июля 2026». */
+export function stillText(since: DateStr | null): string {
+  return `${KIND_NAMES.goal} · ${stuckMeta(since)}`
+}
+
+/** Через сколько спросит о том же: «8 недель». */
+export function askAgainText(): string {
+  return counted(ASK_AGAIN_WEEKS, ['неделю', 'недели', 'недель'])
+}
+
+/** Отклик на «Когда-нибудь». */
+export function somedayLine(): string {
+  return `Отложено в «${SOMEDAY_TITLE}»`
+}
+
+/** Отклик на «Пусть лежит»: когда вопрос вернётся. */
+export function leftLine(): string {
+  return `Оставлено как есть. Снова спросит не раньше чем через ${askAgainText()}`
 }
 
 // ─── Замыслы за промежуток (Р-104) ─────────────────────────────────────────

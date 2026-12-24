@@ -4,7 +4,18 @@ import { ASK_SPANS, askChoice, askSpans, type AskQuestion } from '../shared/core
 import { NEARBY_DAYS, NEARBY_LIMIT } from '../shared/core/nearby.ts'
 import { MANY_CHANGES } from '../shared/screens/changes.ts'
 import { PAST_DAYS, PAST_WEEKS, RECALL_WEEKS, STALE_BATCH } from '../modules/notes/review.ts'
-import { AHEAD_TITLE, FREE, PAST_TITLE, pastAgo, pastWeeksText } from '../modules/notes/labels.ts'
+import {
+  AHEAD_TITLE,
+  askAgainText,
+  DONE_LABELS,
+  FREE,
+  LEAVE_LABEL,
+  PAST_TITLE,
+  pastAgo,
+  pastWeeksText,
+  SOMEDAY_TITLE,
+  STUCK_TITLE,
+} from '../modules/notes/labels.ts'
 import { AHEAD_DAYS, EVERY_NAMES, RARE_STEP, RARE_WEEKDAYS, REPEAT_EVERY } from '../modules/notes/repeat.ts'
 import { REPEAT_LABEL, REPEATS_TITLE } from '../modules/notes/Repeat.tsx'
 import { DAY_WINDOW } from '../modules/time/day.ts'
@@ -209,7 +220,16 @@ export function Help() {
           сегодня — {todayWindow}. Работу и дорогу стоит вписать пунктами с оценкой — иначе сравнивать не с чем.
         </p>
         <p>
-          «{PAST_TITLE}» под планом — ваша мысль, записанная {PAST_WEEKS.map(pastAgo).join(', ')}: приходит в тот
+          «{STUCK_TITLE}» под планом — раз в неделю, про одно: дело, которое дольше всех лежит в неразобранном,
+          или замысел, который дольше всех без движения. Пороги те же, что у обзора недели: «Настройки» → «Обзор
+          недели». Делу ответ — «На сегодня», «{SOMEDAY_TITLE}», «Удалить» или «{LEAVE_LABEL}», замыслу — «Открыть
+          замысел», «{DONE_LABELS.goal}» или «{LEAVE_LABEL}». Рядом с ответом — «Отменить», пока вы на этом экране и
+          запись с тех пор не меняли. Ответили или разобрали в другом месте — до следующей недели тихо; не
+          ответили — в понедельник вопрос уйдёт сам. О том же снова — не раньше чем через {askAgainText()}. Пока
+          обзор недели ждёт, вопроса нет: в обзоре то же самое. Застрявшего нет — нет и блока.
+        </p>
+        <p>
+          «{PAST_TITLE}» под планом — ваша мысль, записанная{PAST_WEEKS.map(pastAgo).join(', ')}: приходит в тот
           же день недели через {pastWeeksText()} и держится {days(PAST_DAYS)}. Под ней — когда записана; тап открывает её
           карточку, если она ещё в неразобранном. Подошло несколько — «Ещё» показывает следующую. Нет подходящей
           мысли — нет и блока; без даты мысль сюда не приходит.

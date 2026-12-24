@@ -14,6 +14,7 @@ import { spanEnd } from '../modules/notes/plan.ts'
 import { PlanDay } from '../modules/notes/PlanDay.tsx'
 import { PastThought } from '../modules/notes/Recall.tsx'
 import { patternIdOf, repeatRef } from '../modules/notes/repeat.ts'
+import { StuckQuestion } from '../modules/notes/Stuck.tsx'
 import { windowLeft } from '../modules/time/day.ts'
 import { DoneToTime } from '../modules/time/DoneToTime.tsx'
 import type { DoneThing } from '../modules/time/fromPlan.ts'
@@ -23,8 +24,8 @@ import { useSleep } from '../modules/time/useSleep.ts'
 import { SpecialToday } from '../modules/time/Special.tsx'
 import { TimeDay } from '../modules/time/TimeDay.tsx'
 import { ReviewCall } from './Review.tsx'
-import { observedIds } from './review.ts'
-import { useReviews } from './useReview.ts'
+import { observedIds, reviewCall } from './review.ts'
+import { useReviews, useThresholds } from './useReview.ts'
 import { AskAiLink } from '../shared/screens/AskAi.tsx'
 import { useFirstRun } from '../shared/screens/useFirstRun.ts'
 import { DemoOffer } from '../shared/ui/Demo.tsx'
@@ -54,8 +55,8 @@ function doneThing(note: Note, today: DateStr): DoneThing {
 
 /**
  * Главный экран «Сегодня»: что я делаю сегодня (Р-33) — план дня с главным
- * делом и реализмом, под ним своя мысль из прошлого, если есть (Р-126),
- * и учёт времени кнопками и итогом. Время целиком —
+ * делом и реализмом, под ним — вопрос недели о застрявшем (Р-128) и своя
+ * мысль из прошлого (Р-126), если есть, и учёт времени кнопками и итогом. Время целиком —
  * таймер, «задним числом», блоки, прошлые дни — на экране учёта. Ниже —
  * кто зовёт из соседних приложений (Р-127).
  *
@@ -75,6 +76,7 @@ export function Today() {
   // Наблюдения недели карточки на «Заметках» не открывают (Р-106); null — обзоры не прочитаны.
   const { reviews } = useReviews()
   const observed = reviews === null ? null : observedIds(reviews)
+  const thresholds = useThresholds()
 
   return (
     <>
@@ -138,6 +140,11 @@ export function Today() {
           />
         )}
       />
+
+      {/* Раз в неделю — про одно застрявшее (Р-128). Зовёт обзор — молчит: в нём то же самое. */}
+      {reviews !== null && thresholds !== null && reviewCall(reviews, day) === null && (
+        <StuckQuestion today={day} staleDays={thresholds.stale} goalDays={thresholds.goal} />
+      )}
 
       {/* Своя мысль месячной, трёхмесячной или годовой давности (Р-126). */}
       <PastThought today={day} observed={observed} />
