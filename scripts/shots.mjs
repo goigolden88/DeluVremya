@@ -80,6 +80,10 @@ const SCREENS = [
   // «Мысль из прошлого» (Р-126): длинная с карточкой и без неё, см. `pastScreen`.
   { name: 'today-past', route: '/', past: 'link' },
   { name: 'today-past-text', route: '/', past: 'text' },
+  // «Вопрос недели» (Р-128): дело, ответ на него и замысел с длинным названием, см. `stuckScreen`.
+  { name: 'today-stuck', route: '/', stuck: 'task' },
+  { name: 'today-stuck-answered', route: '/', stuck: 'answered' },
+  { name: 'today-stuck-goal', route: '/', stuck: 'goal' },
   // «Впереди» (Р-121): свои дела на неделю — потому последним, см. `aheadScreen`.
   { name: 'today-ahead', route: '/', ahead: true },
   // «Что изменилось» (Р-122): свой учёт за два месяца и воскресные часы —
@@ -717,6 +721,57 @@ async function pastScreen({ name, route, past }) {
 }
 
 /**
+ * «Вопрос недели» (Р-128): своя запись давнее порога и пустая память. `task` —
+ * вопрос о деле, `answered` — самый длинный ответ с «Отменить», `goal` — вопрос
+ * о замысле с длинным названием. Сверх общего замера — высота под палец
+ * и одинаковая у кнопок ряда. Запись и память за собой убирает: в соседних
+ * снимках вопроса быть не должно.
+ */
+async function stuckScreen({ name, route, stuck }) {
+  place = name
+  await resize(WIDTHS[1])
+  const note = {
+    id: '01SHOTSSTUCK', updatedAt: '2026-08-10T08:00:00.000Z', plannedFor: null, status: 'open', capturedOn: '2026-08-10',
+    ...(stuck === 'goal'
+      ? { kind: 'goal', text: 'Подготовиться к международному экзамену по испанскому и сдать его с запасом\nЧитать без словаря' }
+      : { kind: 'task', text: 'Разобрать антресоль и отвезти в благотворительный магазин всё, чем не пользовались больше года' }),
+  }
+  const inBase = (body) => run(`new Promise((done, fail) => {
+    const request = indexedDB.open('deluvremya-demo')
+    request.onerror = () => fail(request.error)
+    request.onsuccess = () => {
+      const tx = request.result.transaction(['notes', 'settings'], 'readwrite')
+      tx.objectStore('settings').delete('stuckQuestion')
+      ${body}
+      tx.oncomplete = () => { request.result.close(); done(true) }
+      tx.onerror = () => fail(tx.error)
+    }
+  })`)
+  await inBase(`tx.objectStore('notes').put(${JSON.stringify(note)})`)
+  await go('/help')
+  await go(route)
+  if (stuck === 'answered') await press('.stuck button', 'Пусть лежит')
+  const text = await run(`(document.querySelector('.stuck')?.innerText ?? '').replace(/\\u00A0/g, ' ')`)
+  const expected = {
+    task: ['Лежит 2 месяца', 'Разобрать антресоль', 'На сегодня', 'Когда-нибудь', 'Удалить', 'Пусть лежит'],
+    answered: ['Оставлено как есть', 'Отменить'],
+    goal: ['последнее движение — 10 августа 2026', 'Подготовиться к международному', 'Открыть замысел', 'Достигнут', 'Пусть лежит'],
+  }
+  for (const part of expected[stuck]) if (!shown(text, part)) problem(`нет «${part}»`)
+  await pass(name, 'open', [320])
+  await touchable(name, '.stuck .btn, .stuck .link-btn')
+  for (const size of WIDTHS) {
+    place = `${name}, ${size.width} px`
+    await resize(size)
+    await quiet()
+    const heights = await run(`[...new Set([...document.querySelectorAll('.stuck .btn')].map((el) => Math.round(el.getBoundingClientRect().height)))].join(', ')`)
+    if (heights.includes(',')) problem(`кнопки разной высоты — ${heights}`)
+  }
+  await inBase(`tx.objectStore('notes').delete('${note.id}')`)
+  await go('/help')
+}
+
+/**
  * «Впереди» (Р-121): неделя с делами, повторами, делом на период, свободными
  * днями и днём дальше недели; у свободного дня раскрыто «+». Прочие блоки
  * свёрнуты — снимок про этот. Сверх общего замера — высота под палец.
@@ -1035,8 +1090,8 @@ async function scenario(url) {
   const goal = chosen.some(({ route }) => route === null) ? await findGoal() : null
 
   for (const view of VIEWS) {
-    for (const { name, route, bell, fold, work, done, draft, past, ahead, shifts, measure } of chosen) {
-      if (bell || work || done || draft || past || ahead || shifts || measure !== undefined || (fold && view === 'all')) continue
+    for (const { name, route, bell, fold, work, done, draft, past, stuck, ahead, shifts, measure } of chosen) {
+      if (bell || work || done || draft || past || stuck || ahead || shifts || measure !== undefined || (fold && view === 'all')) continue
       place = `${name}, ${view}`
       await resize(WIDTHS[1])
       await go(route ?? goal)
@@ -1060,6 +1115,7 @@ async function scenario(url) {
   for (const each of marks) await doneScreen(each)
   for (const each of chosen) if (each.draft) await draftScreen(each)
   for (const each of chosen) if (each.past) await pastScreen(each)
+  for (const each of chosen) if (each.stuck) await stuckScreen(each)
   for (const each of chosen) if (each.ahead) await aheadScreen(each)
   const shifted = chosen.filter(({ shifts }) => shifts)
   const measured = chosen.filter(({ measure }) => measure !== undefined)
