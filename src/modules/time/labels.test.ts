@@ -3,6 +3,7 @@ import { DAY_WINDOW } from './day.ts'
 import { MAX_NORM_DAYS, MAX_NORM_MINUTES, NORM_MIN_WEEKS } from './period.ts'
 import {
   addedLine,
+  alreadyLine,
   blocksWord,
   categoriesLine,
   checkText,
@@ -129,6 +130,11 @@ describe('тексты таймера и ретро-ввода', () => {
   it('записано не сегодня — с датой, а не молча', () => {
     expect(savedLine('Чтение', 30, TODAY, TODAY)).toBe('Записано: Чтение, 30 мин')
     expect(savedLine('Чтение', 30, '2026-09-12', TODAY)).toBe('Записано на 12 сентября 2026: Чтение, 30 мин')
+  })
+
+  it('время за день уже есть — «за сегодня» только про сегодня — Р-125', () => {
+    expect(alreadyLine(40, TODAY, TODAY)).toBe('За сегодня уже 40 мин')
+    expect(alreadyLine(40, '2026-09-12', TODAY)).toBe('За этот день уже 40 мин')
   })
 
   it('очистить день — сколько блоков и за какой день', () => {

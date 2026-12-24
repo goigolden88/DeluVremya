@@ -45,6 +45,8 @@ export type DraftItem = {
 export type DayDraft =
   /** Дней для учёбы ещё мало. */
   | { kind: 'wait'; days: number }
+  /** Учёт за эти дни есть, но весь — по черновику: учиться не на чем. */
+  | { kind: 'drafted' }
   | {
       kind: 'ready'
       /** На скольких днях построен. */
@@ -66,8 +68,8 @@ export type DraftSource = {
   specials: readonly SpecialDays[]
 }
 
-/** Дни, на которых черновик учится, от поздних к ранним, — с их блоками. */
-function learningDays({ blocks, categories, sleep, specials }: DraftSource, day: DateStr): TimeBlock[][] {
+/** Дни с учётом, которые черновик смотрит, — с их блоками; записанные целиком по нему — тоже здесь. */
+function recentDays({ blocks, categories, sleep, specials }: DraftSource, day: DateStr): [DateStr, TimeBlock[]][] {
   const start = addDays(day, -DRAFT_LOOKBACK)
   const routine = routineStart(sleep, day)
   const period = { from: routine !== null && routine > start ? routine : start, to: addDays(day, -1) }
@@ -80,6 +82,11 @@ function learningDays({ blocks, categories, sleep, specials }: DraftSource, day:
     byDay.set(block.date, [...(byDay.get(block.date) ?? []), block])
   }
   return [...byDay]
+}
+
+/** Дни, на которых черновик учится, от поздних к ранним, — их блоки. */
+function learningDays(recent: readonly [DateStr, TimeBlock[]][]): TimeBlock[][] {
+  return recent
     .filter(([, own]) => !own.every(isDrafted))
     .sort(([a], [b]) => b.localeCompare(a))
     .slice(0, DRAFT_DAYS)
@@ -107,8 +114,10 @@ export function dayDraft(source: DraftSource, day: DateStr, now: Date): DayDraft
   const today = { from: day, to: day }
   if (specialDaysIn(specials, today).has(day)) return null
 
-  const learned = learningDays(source, day)
+  const recent = recentDays(source, day)
+  const learned = learningDays(recent)
   const days = learned.length
+  if (days === 0 && recent.length > 0) return { kind: 'drafted' }
   if (days < DRAFT_MIN_DAYS) return { kind: 'wait', days }
 
   const taken = new Set(liveBlocks(blocks, categories, today).map((block) => block.categoryId))
@@ -161,11 +170,14 @@ export function blocksFromItems(
 
 /**
  * Что снимает «Отменить»: надгробия записанного последним касанием. Берутся
- * блоки, какими они лежат сейчас; уже убранные не трогаются.
+ * блоки, какими они лежат сейчас; уже убранные и поправленные рукой не
+ * трогаются (Р-125): правка снимает метку черновика, по ней и видно.
  */
 export function undoBlocks(written: readonly TimeBlock[], stored: readonly TimeBlock[]): TimeBlock[] {
   const ids = new Set(written.map((block) => block.id))
-  return stored.filter((block) => !block.deleted && ids.has(block.id)).map((block) => ({ ...block, deleted: true }))
+  return stored
+    .filter((block) => !block.deleted && ids.has(block.id) && isDrafted(block))
+    .map((block) => ({ ...block, deleted: true }))
 }
 
 /** Черновик на «Сегодня» — только числа занятий для ссылок. Ноль — ссылки нет. */
@@ -212,7 +224,12 @@ export function waitText(days: number): string {
   return `Черновик появится после ${daysAfter(DRAFT_MIN_DAYS)} учёта, пока ${days}`
 }
 
-/** Отклик на касание. `name` — название занятия, если записано одно. */
+/** Черновика нет, хотя учёт вёлся: последние дни записаны целиком по нему. */
+export function draftedOnlyText(): string {
+  return `Последние дни записаны только по черновику, а учится он на том, что записано не из него. Появится после ${daysAfter(DRAFT_MIN_DAYS)} со своими записями`
+}
+
+/** Отклик на касание — про то, что снимет «Отменить». `name` — название занятия, если оно одно. */
 export function writtenText(written: readonly TimeBlock[], day: DateStr, name: string): string {
   const [first] = written
   if (written.length === 1 && first) return savedLine(name, first.minutes, day, day)

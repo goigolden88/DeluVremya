@@ -10,6 +10,7 @@ import {
   DRAFT_LOOKBACK,
   DRAFT_MIN_DAYS,
   draftCounts,
+  draftedOnlyText,
   recordAllLabel,
   todayLinkText,
   undoBlocks,
@@ -18,6 +19,7 @@ import {
   yesterdayLinkText,
   type DraftSource,
 } from './draft.ts'
+import { blockFromDraft, type BlockDraft } from './retro.ts'
 import { routineStart } from './sleep.ts'
 
 const AT = '2026-09-13T10:00:00.000Z'
@@ -102,6 +104,18 @@ describe('на чём учится черновик — Р-120', () => {
     const part = [...whole, ago(1, 'c', 40), ago(2, 'c', 40)]
     expect(ready([...own, ...part]).days).toBe(5)
     expect(draftOf([...own.slice(0, 2), ...whole])).toEqual({ kind: 'wait', days: 2 })
+  })
+
+  it('все дни записаны по черновику — причина, а не «пока 0»; учёта в этих днях нет — ждёт как прежде — Р-125', () => {
+    const whole = [ago(1, 'r', 30, drafted(1)), ago(2, 'r', 30, drafted(2)), ago(4, 'w', 60, drafted(4))]
+    expect(draftOf(whole)).toEqual({ kind: 'drafted' })
+    expect(draftedOnlyText()).toContain('учится он на том, что записано не из него')
+    expect(draftedOnlyText()).toContain(`после ${DRAFT_MIN_DAYS} дней`)
+    // Давний свой учёт в эти дни не входит, свой блок хоть в одном дне — уже входит.
+    const old = ago(DRAFT_LOOKBACK + 1, 'w', 60)
+    expect(draftOf([...whole, old])).toEqual({ kind: 'drafted' })
+    expect(draftOf([...whole, ago(4, 'c', 40)])).toEqual({ kind: 'wait', days: 1 })
+    expect(draftOf([old])).toEqual({ kind: 'wait', days: 0 })
   })
 })
 
@@ -248,6 +262,27 @@ describe('запись по черновику и «Отменить» — Р-12
       { ...work, deleted: true },
     ])
     expect(undoBlocks([], [...blocks, work])).toEqual([])
+  })
+
+  it('«Отменить» не трогает поправленное рукой, и строка считает только то, что уйдёт — Р-125', () => {
+    const [work, cooking] = blocksFromItems(items, DAY, blocks)
+    if (!work || !cooking) throw new Error('блоков нет')
+    const made = [work, cooking]
+    /** Правка формой: `change` — то, что человек в ней поменял. */
+    const edit = (block: TimeBlock, change: Partial<BlockDraft> = {}) =>
+      blockFromDraft({ categoryId: block.categoryId, minutes: block.minutes, date: block.date, ...change }, block)
+
+    const leaving = undoBlocks(made, [...blocks, work, edit(cooking, { minutes: 50 })])
+    expect(leaving).toEqual([{ ...work, deleted: true }])
+    expect(writtenText(leaving, DAY, 'Работа')).toBe('Записано: Работа, 7 ч')
+    // Поправить можно не только минуты.
+    for (const change of [{ note: 'плов' }, { categoryId: 'r' }, { date: addDays(DAY, -1) }, { bgCategoryId: 'p' }]) {
+      expect(undoBlocks(made, [work, edit(cooking, change)])).toEqual([{ ...work, deleted: true }])
+    }
+    // Правлены все — отменять нечего.
+    expect(undoBlocks(made, [edit(work, { minutes: 400 }), edit(cooking, { minutes: 50 })])).toEqual([])
+    // Категорию слили с другой (Р-29) — это не правка рукой: блок по-прежнему снимается.
+    expect(undoBlocks(made, [work, { ...cooking, categoryId: 'r' }])).toHaveLength(2)
   })
 })
 

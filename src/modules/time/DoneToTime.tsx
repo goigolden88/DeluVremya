@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { db } from '../../app/core.ts'
 import type { Category, TimeBlock } from '../../app/model.ts'
+import { useToday } from '../../shared/ui/useToday.ts'
 import { hiddenPresets, shownPresets } from './categories.ts'
 import { canUndo, categoryName } from './day.ts'
 import { alreadyOn, blockFromThing, blockOf, minuteChoices, timeOffer, type DoneThing } from './fromPlan.ts'
@@ -53,6 +54,7 @@ export function DoneToTime({
 }) {
   const catalog = useCatalog()
   const time = useBlocks()
+  const today = useToday()
   const [chosenId, setChosenId] = useState('')
   const [open, setOpen] = useState(false)
   /** Убранный здесь блок: рядом с ним «Отменить» (Р-109). */
@@ -127,7 +129,7 @@ export function DoneToTime({
 
   const already = (category: Category) => {
     const minutes = alreadyOn(time.blocks, category.id, day)
-    return minutes > 0 && <p className="muted">{alreadyLine(minutes)}</p>
+    return minutes > 0 && <p className="muted">{alreadyLine(minutes, day, today)}</p>
   }
 
   const close = (

@@ -12,6 +12,7 @@ import {
   DRAFT_LEAD,
   DRAFT_TITLE,
   draftCounts,
+  draftedOnlyText,
   itemsText,
   recordAllLabel,
   todayLinkText,
@@ -66,7 +67,8 @@ export function DayDraft({
   if (specials.status !== 'ready') return null
 
   const draft = dayDraft({ blocks, categories, sleep, specials: specials.specials }, day, new Date())
-  const undoable = undoBlocks(written, blocks).length > 0
+  // Поправленное рукой «Отменить» не снимает — и строка над ним о нём молчит (Р-125).
+  const undoable = undoBlocks(written, blocks)
 
   async function act(action: () => Promise<void>) {
     if (busy.current || performance.now() - settledAt.current < SETTLE_MS) return
@@ -96,16 +98,17 @@ export function DayDraft({
     })
 
   const items = draft?.kind === 'ready' ? draft.items : []
-  if (items.length === 0 && !undoable && !error) {
+  if (items.length === 0 && undoable.length === 0 && !error) {
+    if (draft?.kind === 'drafted') return <p className="muted block">{draftedOnlyText()}</p>
     return draft?.kind === 'wait' ? <p className="muted block">{waitText(draft.days)}</p> : null
   }
 
   return (
     <Fold id="time:draft" title={DRAFT_TITLE} summary={items.length > 0 ? itemsText(items.length) : undefined}>
-      {undoable && (
+      {undoable.length > 0 && (
         <p className="added draft__done">
           <span>
-            {writtenText(written, day, categoryName(categories, written[0]?.categoryId ?? '') ?? UNKNOWN_CATEGORY)}
+            {writtenText(undoable, day, categoryName(categories, undoable[0]?.categoryId ?? '') ?? UNKNOWN_CATEGORY)}
           </span>
           <button type="button" className="link-btn" onClick={() => void undo()}>
             Отменить

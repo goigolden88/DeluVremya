@@ -64,6 +64,8 @@ const SCREENS = [
   { name: 'productivity-forecast', route: '/productivity', work: 'forecast' },
   { name: 'productivity-planned', route: '/productivity', work: 'planned' },
   { name: 'productivity-time', route: '/productivity', work: 'time' },
+  // Запись за вчера, а время за тот день уже есть (Р-125).
+  { name: 'productivity-past', route: '/productivity', work: 'past' },
   // «Сегодня» сразу после галочки (Р-119) — последними: свои записи и отметки
   // чужих экранов не трогают, см. `doneScreen`.
   { name: 'today-done', route: '/', done: 'Разобрать почту' },
@@ -72,6 +74,9 @@ const SCREENS = [
   // после чужих экранов, см. `draftScreen`.
   { name: 'today-draft', route: '/', draft: 'links' },
   { name: 'time-draft', route: '/time', draft: 'written' },
+  // Один из записанных поправлен рукой; последние дни — только по черновику (Р-125).
+  { name: 'time-draft-edited', route: '/time?day=2026-10-14', draft: 'edited' },
+  { name: 'time-draft-reason', route: '/time?day=2025-01-12', draft: 'reason' },
   // «Впереди» (Р-121): свои дела на неделю — потому последним, см. `aheadScreen`.
   { name: 'today-ahead', route: '/', ahead: true },
   // «Что изменилось» (Р-122): свой учёт за два месяца и воскресные часы —
@@ -471,25 +476,28 @@ async function doneScreen({ name, done, pick }) {
     row.querySelector('.check-btn').click()
   })()`)
   await quiet()
-  if (pick) {
-    await run(`(() => {
-      const select = document.querySelector('.done-time select')
-      if (!select) throw new Error('выбора категории нет')
-      const option = [...select.options].find((each) => each.textContent === ${JSON.stringify(pick)})
-      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, option.value)
-      select.dispatchEvent(new Event('change', { bubbles: true }))
-    })()`)
-    await quiet()
-  }
+  if (pick) await pickCategory(pick)
   if (!(await run(`Boolean(document.querySelector('.done-time .preset'))`))) problem('кнопки записи нет')
   await pass(name, 'open')
   await touchable(name, '.done-time button, .done-time select')
 }
 
+/** Выбирает категорию в предложении записать время. */
+async function pickCategory(name) {
+  await run(`(() => {
+    const select = document.querySelector('.done-time select')
+    if (!select) throw new Error('выбора категории нет')
+    const option = [...select.options].find((each) => each.textContent === ${JSON.stringify(name)})
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, option.value)
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+  })()`)
+  await quiet()
+}
+
 /**
  * «Продуктивность» с введённым объёмом (Р-124). `forecast` — прогноз по всем
  * сложностям и кнопка, `planned` — дело уже в плане, `time` — законченная
- * запись предлагает учёт. Поставленное дело за собой убирает: на «Сегодня»
+ * запись предлагает учёт, `past` — она же за вчера (Р-125). Поставленное дело за собой убирает: на «Сегодня»
  * соседних снимков его быть не должно.
  */
 async function workScreen({ name, route, work }) {
@@ -529,6 +537,15 @@ async function workScreen({ name, route, work }) {
     await pass(name, 'open', [320])
     await touchable(name, '.done-time button, .done-time select')
   }
+  if (work === 'past') {
+    await type('work-date', '2026-10-14')
+    await type('work-minutes', '95')
+    await press('button[type=submit]', 'Записать')
+    await pickCategory('Чтение')
+    await expectText(['За этот день уже'])
+    await pass(name, 'open')
+    await touchable(name, '.done-time button, .done-time select')
+  }
 }
 
 /** Нажимаемое ниже пальца — на всех ширинах, на открытом экране. */
@@ -558,7 +575,9 @@ async function press(selector, label) {
 /**
  * Черновик дня (Р-120). `links` — «Сегодня», когда вчера не записано ничего:
  * обе ссылки, и вторая ведёт на вчерашний черновик. `written` — «Учёт» сразу
- * после «Записать все»: отклик, «Отменить» и доля в итоге дня.
+ * после «Записать все»: отклик, «Отменить» и доля в итоге дня. `edited` —
+ * вчера записан весь список, один блок поправлен: строка — про остальные.
+ * `reason` — давний день, перед которым учёт только по черновику (Р-125).
  */
 async function draftScreen({ name, route, draft }) {
   place = name
@@ -578,6 +597,54 @@ async function draftScreen({ name, route, draft }) {
     if (!(await run(`location.hash === '#/time?day=2026-10-14' && document.querySelector('.draft__row') !== null`))) {
       problem('ссылка не привела к вчерашнему черновику')
     }
+    return
+  }
+  if (draft === 'edited') {
+    await go(route)
+    await run('window.confirm = () => true')
+    if (await run(`[...document.querySelectorAll('.fold__btn[aria-expanded="false"]')].some((el) => el.textContent.trim() === 'Блоки дня')`)) {
+      await press('.fold__btn', 'Блоки дня')
+    }
+    if (await run(`document.querySelector('.tblock__main') !== null`)) await press('button', 'Очистить день')
+    // Касание сразу после записи черновик не слушает — здесь запись первая.
+    await press('.draft button', 'Записать все')
+    const all = await run(`document.querySelector('.draft__done span')?.innerText ?? ''`)
+    await run(`document.querySelector('.tblock__main').click()`)
+    await quiet()
+    await run(`(() => {
+      const field = [...document.querySelectorAll('input[name=block-minutes]')].at(-1)
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, '25')
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })()`)
+    await quiet()
+    await run(`[...document.querySelectorAll('input[name=block-minutes]')].at(-1).closest('form').querySelector('button[type=submit]').click()`)
+    await quiet()
+    const rest = await run(`document.querySelector('.draft__done span')?.innerText ?? ''`)
+    if (rest === '' || rest === all) problem(`строка над «Отменить» не пересчиталась: «${all}» → «${rest}»`)
+    await pass(name, 'open')
+    await touchable(name, '.draft__done button')
+    return
+  }
+  if (draft === 'reason') {
+    await run(`new Promise((done, fail) => {
+      const request = indexedDB.open('deluvremya-demo')
+      request.onerror = () => fail(request.error)
+      request.onsuccess = () => {
+        const tx = request.result.transaction(['categories', 'time'], 'readwrite')
+        const found = tx.objectStore('categories').getAll()
+        found.onsuccess = () => tx.objectStore('time').put({
+          id: '01SHOTSDRAFTED', updatedAt: '2025-01-10T08:00:00.000Z', date: '2025-01-10', minutes: 60,
+          categoryId: found.result.find((each) => !each.deleted).id, refs: ['draft:2025-01-10'],
+        })
+        tx.oncomplete = () => { request.result.close(); done(true) }
+        tx.onerror = () => fail(tx.error)
+      }
+    })`)
+    await go('/help')
+    await go(route)
+    const text = await run(`document.querySelector('#root').innerText`)
+    if (!text.includes('учится он на том, что записано не из него')) problem('причины, почему черновика нет, не видно')
+    await pass(name, 'open')
     return
   }
   await go(route)

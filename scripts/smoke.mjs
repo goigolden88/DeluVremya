@@ -4495,28 +4495,32 @@ async function workLinksScenario() {
   // Закончил: в первый раз — категория, во второй она уже известна.
   await type('44', '90')
   await save()
-  await waitFor(`document.querySelector('.done-time select')`, 5000)
-  const first = await offer()
-  await run(`(() => {
-    const select = document.querySelector('.done-time select')
-    const option = [...(select?.options ?? [])].find((each) => each.textContent.trim() === 'Прогулка')
-    if (!option) return
-    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, option.value)
-    select.dispatchEvent(new Event('change', { bubbles: true }))
-  })()`)
-  await sleep(400)
+  const pickCategory = async () => {
+    await waitFor(`document.querySelector('.done-time select')`, 5000)
+    const text = await offer()
+    await run(`(() => {
+      const select = document.querySelector('.done-time select')
+      const option = [...(select?.options ?? [])].find((each) => each.textContent.trim() === 'Прогулка')
+      if (!option) return
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, option.value)
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })()`)
+    await sleep(400)
+    return text
+  }
+  const first = await pickCategory()
   const untouched = await stored('time', 'note', 'Статья, 44 знаков')
   await act(`startsWith('.done-time button.preset', 'Записать 1 ч 30 мин')?.click()`)
   await waitFor(`document.querySelector('.done-time__row')`, 5000)
   const recorded = await offer()
   await sleep(700)
   // Правка той же записи: предложение — под ней, и блок уже есть.
-  const resave = async () => {
-    await act(`const row = [...document.querySelectorAll('button.work-entry')].find((el) => el.textContent.includes('44 знаков')); row?.click()`)
+  const resave = async (amount = '44 знаков') => {
+    await act(`const row = [...document.querySelectorAll('button.work-entry')].find((el) => el.textContent.includes('${amount}')); row?.click()`)
     await sleep(400)
     await act(`byText('button', 'Сохранить')?.click()`)
     await sleep(900)
-    return has(await screen(), 'Сохранено: Статья: 44 знаков')
+    return has(await screen(), `Сохранено: Статья: ${amount}`)
   }
   const resaved = await resave()
   const edited = await offer()
@@ -4548,6 +4552,31 @@ async function workLinksScenario() {
   await sleep(700)
   const cleaned = await stored('time', 'note', 'Статья, 44 знаков')
   check('«Отменить» под записью убирает блок — Р-124', cleaned === 0, `блоков ${cleaned}`)
+
+  // Запись за вчера: время за тот день уже есть — и надпись про тот день, а не про сегодня.
+  const saveYesterday = async (amount, minutes) => {
+    await act(`set(document.querySelector('input[name=work-date]'), ${JSON.stringify(localDay(-1))})`)
+    await sleep(200)
+    await type(amount, minutes)
+    await save()
+  }
+  // Прежний блок убран — категория снова выбирается.
+  await saveYesterday('46', '20')
+  await pickCategory()
+  await act(`startsWith('.done-time button.preset', 'Записать 20 мин')?.click()`)
+  await waitFor(`document.querySelector('.done-time__row')`, 5000)
+  await sleep(700)
+  await saveYesterday('47', '25')
+  const past = await offer()
+  await resave('46 знаков')
+  await act(`byText('.done-time button', 'Отменить')?.click()`)
+  await sleep(700)
+  const pastLeft = await stored('time', 'note', 'Статья, 46 знаков')
+  check(
+    'время уже есть у записи за вчера — «За этот день уже», а не «За сегодня» — Р-125',
+    has(past, 'За этот день уже') && !has(past, 'За сегодня') && pastLeft === 0,
+    `${past}; осталось блоков ${pastLeft}`,
+  )
 }
 
 /**
@@ -4728,8 +4757,9 @@ async function weekdaysScenario() {
  * сценарий не попадает: неделя 10–16 мая, черновик — у 17-го. Работа в шести
  * днях из семи, готовка в пяти, поход в трёх — его черновик не предлагает.
  * «Записать все» двойным касанием пишет два блока, «Отменить» снимает оба;
- * поправленный рукой блок из доли черновика уходит. У 12-го дней для учёбы
- * мало — вместо черновика строка «пока N».
+ * поправленный рукой блок из доли черновика уходит, и «Отменить» его не
+ * снимает (Р-125) — у 17-го и 18-го. У 12-го дней для учёбы мало — вместо
+ * черновика строка «пока N», у 2 июня — причина: учёт только по черновику.
  */
 async function draftScenario() {
   const day = (n) => `2022-05-${n}`
@@ -4803,12 +4833,54 @@ async function draftScenario() {
   `)
   await sleep(1000)
   const edited = await lead()
+  const doneLine = () => run(`document.querySelector('.draft__done')?.innerText.replace(/\\s+/g, ' ').trim() ?? ''`)
+  const nothingToUndo = await doneLine()
   check(
-    'касание строки пишет один блок; поправлен рукой — больше не из черновика — Р-120',
+    'касание строки пишет один блок; поправлен рукой — больше не из черновика, и «Отменить» нет — Р-120, Р-125',
     has(one, 'Учтено 40 мин · 1 блок, из них по черновику — 40 мин') &&
       has(edited, 'Учтено 50 мин · 1 блок') &&
-      !has(edited, 'по черновику'),
-    `«${one}» → «${edited}»`,
+      !has(edited, 'по черновику') &&
+      nothingToUndo === '',
+    `«${one}» → «${edited}»; «${nothingToUndo}»`,
+  )
+
+  // Записан весь список, поправлен один: «Отменить» — только про второй.
+  await go(`/time?day=${day(18)}`)
+  await act(`startsWith('.draft button', 'Записать все')?.click()`)
+  await sleep(1000)
+  const both = await doneLine()
+  await unfold('Блоки дня')
+  await act(`startsWith('.tblock__main', 'Готовка')?.click()`)
+  await sleep(400)
+  await act(`
+    const field = [...document.querySelectorAll('input[name=block-minutes]')].at(-1);
+    set(field, '55');
+    field.closest('form').querySelector('button[type=submit]').click();
+  `)
+  await sleep(1000)
+  const rest = await doneLine()
+  await act(`byText('.draft__done button', 'Отменить')?.click()`)
+  await sleep(1000)
+  const kept = await lead()
+  check(
+    '«Отменить» не уносит поправленное рукой, и строка над ним считает только то, что уйдёт — Р-125',
+    has(both, 'Записано по черновику: 2 занятия, 7 ч 40 мин') &&
+      has(rest, 'Записано: Смена, 7 ч') &&
+      has(kept, 'Учтено 55 мин · 1 блок') &&
+      (await doneLine()) === '',
+    `«${both}» → «${rest}» → «${kept}»`,
+  )
+
+  // 25-е записано целиком по черновику; за две недели до 2 июня другого учёта нет.
+  await go(`/time?day=${day(25)}`)
+  await act(`startsWith('.draft button', 'Записать все')?.click()`)
+  await sleep(1000)
+  await go('/time?day=2022-06-02')
+  const reason = await screen()
+  check(
+    'последние дни записаны только по черновику — названа причина, а не «пока 0» — Р-125',
+    has(reason, 'учится он на том, что записано не из него') && !has(reason, 'учёта, пока'),
+    `«${line(reason, 'не из него')}»`,
   )
 }
 
