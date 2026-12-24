@@ -77,6 +77,9 @@ const SCREENS = [
   // Один из записанных поправлен рукой; последние дни — только по черновику (Р-125).
   { name: 'time-draft-edited', route: '/time?day=2026-10-14', draft: 'edited' },
   { name: 'time-draft-reason', route: '/time?day=2025-01-12', draft: 'reason' },
+  // «Мысль из прошлого» (Р-126): длинная с карточкой и без неё, см. `pastScreen`.
+  { name: 'today-past', route: '/', past: 'link' },
+  { name: 'today-past-text', route: '/', past: 'text' },
   // «Впереди» (Р-121): свои дела на неделю — потому последним, см. `aheadScreen`.
   { name: 'today-ahead', route: '/', ahead: true },
   // «Что изменилось» (Р-122): свой учёт за два месяца и воскресные часы —
@@ -659,6 +662,60 @@ async function draftScreen({ name, route, draft }) {
   for (const part of ['из них по черновику', 'Записано по черновику']) if (!text.includes(part)) problem(`нет «${part}»`)
 }
 
+/** Не больше стольких строк у мысли, которую можно открыть карточкой (Р-126). */
+const PAST_LINES = 6
+
+/**
+ * «Мысль из прошлого» (Р-126): к двум мыслям демо — две длинные годовой
+ * давности. `link` — первая, с карточкой: обрезана до шести строк; `text` —
+ * вторая, из «Когда-нибудь»: карточки нет, стоит целиком. Прочие блоки не
+ * трогаются. Сверх общего замера — высота под палец.
+ */
+async function pastScreen({ name, route, past }) {
+  place = name
+  await resize(WIDTHS[1])
+  const long =
+    'Понял, почему бросаю начатое на середине: в первую неделю беру вдвое больше, чем смогу держать месяц. ' +
+    'Надо наоборот — начинать с такого малого, чтобы было смешно пропускать, и прибавлять, только когда стало скучно. ' +
+    'Проверить на гитаре: десять минут в день, без песен, одни переходы между аккордами.\n' +
+    'Источник: https://example.invalid/zametki/kak-ne-brosat-nachatoe-na-seredine-i-pochemu-malye-shagi-rabotayut'
+  const thought = (id, status) => ({
+    id, updatedAt: '2026-10-15T08:00:00.000Z', text: long, kind: 'thought', capturedOn: '2025-10-16', plannedFor: null, status,
+  })
+  await run(`new Promise((done, fail) => {
+    const request = indexedDB.open('deluvremya-demo')
+    request.onerror = () => fail(request.error)
+    request.onsuccess = () => {
+      const tx = request.result.transaction('notes', 'readwrite')
+      for (const each of ${JSON.stringify([thought('01SHOTSPAST1', 'open'), thought('01SHOTSPAST2', 'someday')])}) tx.objectStore('notes').put(each)
+      tx.oncomplete = () => { request.result.close(); done(true) }
+      tx.onerror = () => fail(tx.error)
+    }
+  })`)
+  await go('/help')
+  await go(route)
+  await run(`[...document.querySelectorAll('.fold__btn[aria-expanded="false"]')]
+    .find((el) => el.textContent.trim() === 'Мысль из прошлого')?.click()`)
+  await quiet()
+  if (past === 'text') await press('.past__foot button', 'Ещё · 1 из 4')
+  const seen = JSON.parse(
+    await run(`JSON.stringify((() => {
+      const text = document.querySelector('.past__text')
+      return {
+        foot: document.querySelector('.past__foot')?.innerText ?? '',
+        link: document.querySelector('a.past--link') !== null,
+        lines: text ? Math.round(text.clientHeight / parseFloat(getComputedStyle(text).lineHeight)) : 0,
+        cut: text ? text.scrollHeight > text.clientHeight + 1 : false,
+      }
+    })())`),
+  )
+  if (!seen.foot.includes('Год назад · 16 октября 2025')) problem(`под мыслью не то: «${seen.foot}»`)
+  if (past === 'link' && !(seen.link && seen.cut && seen.lines === PAST_LINES)) problem(`длинная мысль с карточкой: строк ${seen.lines}, ссылка ${seen.link}`)
+  if (past === 'text' && (seen.link || seen.cut || seen.lines <= PAST_LINES)) problem(`мысль без карточки не целиком: строк ${seen.lines}, ссылка ${seen.link}`)
+  await pass(name, 'open', [320])
+  await touchable(name, '.past--link, .past__foot button')
+}
+
 /**
  * «Впереди» (Р-121): неделя с делами, повторами, делом на период, свободными
  * днями и днём дальше недели; у свободного дня раскрыто «+». Прочие блоки
@@ -978,8 +1035,8 @@ async function scenario(url) {
   const goal = chosen.some(({ route }) => route === null) ? await findGoal() : null
 
   for (const view of VIEWS) {
-    for (const { name, route, bell, fold, work, done, draft, ahead, shifts, measure } of chosen) {
-      if (bell || work || done || draft || ahead || shifts || measure !== undefined || (fold && view === 'all')) continue
+    for (const { name, route, bell, fold, work, done, draft, past, ahead, shifts, measure } of chosen) {
+      if (bell || work || done || draft || past || ahead || shifts || measure !== undefined || (fold && view === 'all')) continue
       place = `${name}, ${view}`
       await resize(WIDTHS[1])
       await go(route ?? goal)
@@ -1002,6 +1059,7 @@ async function scenario(url) {
   if (marks.length > 0) await addPreviousTime()
   for (const each of marks) await doneScreen(each)
   for (const each of chosen) if (each.draft) await draftScreen(each)
+  for (const each of chosen) if (each.past) await pastScreen(each)
   for (const each of chosen) if (each.ahead) await aheadScreen(each)
   const shifted = chosen.filter(({ shifts }) => shifts)
   const measured = chosen.filter(({ measure }) => measure !== undefined)
