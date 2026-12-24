@@ -4495,16 +4495,20 @@ async function workLinksScenario() {
   // Закончил: в первый раз — категория, во второй она уже известна.
   await type('44', '90')
   await save()
-  await waitFor(`document.querySelector('.done-time select')`, 5000)
-  const first = await offer()
-  await run(`(() => {
-    const select = document.querySelector('.done-time select')
-    const option = [...(select?.options ?? [])].find((each) => each.textContent.trim() === 'Прогулка')
-    if (!option) return
-    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, option.value)
-    select.dispatchEvent(new Event('change', { bubbles: true }))
-  })()`)
-  await sleep(400)
+  const pickCategory = async () => {
+    await waitFor(`document.querySelector('.done-time select')`, 5000)
+    const text = await offer()
+    await run(`(() => {
+      const select = document.querySelector('.done-time select')
+      const option = [...(select?.options ?? [])].find((each) => each.textContent.trim() === 'Прогулка')
+      if (!option) return
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, option.value)
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })()`)
+    await sleep(400)
+    return text
+  }
+  const first = await pickCategory()
   const untouched = await stored('time', 'note', 'Статья, 44 знаков')
   await act(`startsWith('.done-time button.preset', 'Записать 1 ч 30 мин')?.click()`)
   await waitFor(`document.querySelector('.done-time__row')`, 5000)
@@ -4556,7 +4560,9 @@ async function workLinksScenario() {
     await type(amount, minutes)
     await save()
   }
+  // Прежний блок убран — категория снова выбирается.
   await saveYesterday('46', '20')
+  await pickCategory()
   await act(`startsWith('.done-time button.preset', 'Записать 20 мин')?.click()`)
   await waitFor(`document.querySelector('.done-time__row')`, 5000)
   await sleep(700)
@@ -4844,7 +4850,7 @@ async function draftScenario() {
   await sleep(1000)
   const both = await doneLine()
   await unfold('Блоки дня')
-  await act(`[...document.querySelectorAll('.tblock__main')].find((el) => el.textContent.includes('Готовка'))?.click()`)
+  await act(`startsWith('.tblock__main', 'Готовка')?.click()`)
   await sleep(400)
   await act(`
     const field = [...document.querySelectorAll('input[name=block-minutes]')].at(-1);
