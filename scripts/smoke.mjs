@@ -1396,6 +1396,8 @@ async function scenario() {
 
   await reviewScenario()
 
+  await pastScenario()
+
   await monthScenario()
 
   await shiftsScenario()
@@ -2571,6 +2573,91 @@ async function reviewScenario() {
     'после обзора «Проверить сейчас»: напоминать не о чем и в день зова — Р-51',
     has(quiet, 'Напоминать не о чем — пришло пустое уведомление'),
     line(quiet, 'Напомина'),
+  )
+}
+
+/**
+ * «Мысль из прошлого» на «Сегодня» (Р-126): своя мысль ровно трёхмесячной
+ * давности раньше месячной, «Ещё» — следующая, тап — карточка, возврат на
+ * «Сегодня» — мысль та же. Мысли заводятся импортом и в конце удаляются.
+ * Рядом в часть дней недели стоит «Мысль месячной давности» обзора: число
+ * в «Ещё» и место месячной не проверяются.
+ */
+async function pastScenario() {
+  const block = () =>
+    run(`[...document.querySelectorAll('.fold__btn')].find((el) => el.textContent.trim() === 'Мысль из прошлого')?.closest('section')?.innerText ?? ''`)
+  const MONTH = 'Месяц назад записал прогон'
+  const QUARTER = 'Три месяца назад записал прогон'
+
+  await go('/settings')
+  await unfold('Экспорт и импорт')
+  await unfold('Импорт записей')
+  await act(`
+    set(document.querySelector('.import__text'), ${JSON.stringify(
+      JSON.stringify({
+        format: 'deluvremya-import',
+        version: 1,
+        notes: [
+          { text: MONTH, kind: 'thought', date: localDay(-28) },
+          { text: QUARTER, kind: 'thought', date: localDay(-91) },
+        ],
+      }),
+    )});
+    byText('button', 'Разобрать')?.click();
+  `)
+  await sleep(700)
+  await act(`startsWith('button', 'Загрузить')?.click()`)
+  await sleep(1000)
+
+  await go('/')
+  await waitFor(hasOnPage(QUARTER))
+  const first = await block()
+  const place = await run(`(() => {
+    const titles = [...document.querySelectorAll('.fold__btn')].map((el) => el.textContent.trim())
+    return titles.indexOf('Мысль из прошлого') > titles.indexOf('Впереди') && titles.indexOf('Мысль из прошлого') < titles.indexOf('Учёт')
+  })()`)
+  check(
+    '«Мысль из прошлого» — под планом, над учётом: самая давняя из сегодняшних, с датой и «Ещё» — Р-126',
+    has(first, QUARTER) && has(first, '· 3 месяца назад') && has(first, '3 месяца назад · ') && has(first, 'Ещё · 1 из ') && place === true,
+    first.replace(/\s+/g, ' ').slice(0, 160),
+  )
+
+  // Соседних мыслей может быть больше — до месячной доходим «Ещё».
+  for (let step = 0; step < 5 && !has(await block(), MONTH); step++) {
+    await act(`startsWith('button', 'Ещё · ')?.click()`)
+    await sleep(300)
+  }
+  const month = await block()
+  await act(`document.querySelector('a.past--link')?.click()`)
+  await sleep(1000)
+  const hash = await run('location.hash')
+  const card = await run(`document.querySelector('.note__card textarea[name=note-text]')?.value ?? ''`)
+  await go('/')
+  const back = await block()
+  check(
+    '«Ещё» — мысль ровно четырёхнедельной давности; тап — её карточка на «Заметках»; вернулись — мысль та же — Р-126',
+    has(month, MONTH) &&
+      has(month, 'Месяц назад · ') &&
+      String(hash).startsWith('#/inbox') &&
+      card === MONTH &&
+      has(back, MONTH),
+    `${month.replace(/\s+/g, ' ').slice(0, 120)}; ${hash}; карточка «${card}»`,
+  )
+
+  // ─ Удалили — на «Сегодня» их нет.
+  await go('/inbox')
+  for (const text of [MONTH, QUARTER]) {
+    await act(`startsWith('.note__main', ${JSON.stringify(text)})?.click()`)
+    await sleep(400)
+    await act(`window.confirm = () => true; byText('button', 'Удалить')?.click()`)
+    await sleep(700)
+  }
+  await go('/')
+  const cleaned = await screen()
+  check(
+    'удалённая мысль на «Сегодня» не возвращается — Р-126',
+    !has(cleaned, MONTH) && !has(cleaned, QUARTER),
+    line(cleaned, 'записал прогон'),
   )
 }
 

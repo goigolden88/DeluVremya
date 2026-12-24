@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { config } from '../app/config.ts'
 import { SYNCED_STORES } from '../app/model.ts'
+import { pastThoughts } from '../modules/notes/review.ts'
 import { checkDemo } from '../shared/core/demo.ts'
 import { addDays } from '../shared/core/dates.ts'
 import { demo } from './demo.ts'
@@ -44,6 +45,10 @@ describe('демо «Делу Время»', () => {
     expect(kinds.has('useful')).toBe(true)
     expect(kinds.has('idle')).toBe(true)
     expect(data.categories.every((category) => used.has(category.id))).toBe(true)
+  })
+
+  it('мысли из прошлого видны в день входа — Р-126', () => {
+    expect(pastThoughts(demo(DAY).notes, DAY).map((each) => each.weeksAgo)).toEqual([13, 4])
   })
 
   it('другой день — другие даты: демо не стареет', () => {

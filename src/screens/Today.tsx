@@ -11,6 +11,7 @@ import { noteRef } from '../modules/notes/inbox.ts'
 import { shortText } from '../modules/notes/labels.ts'
 import { spanEnd } from '../modules/notes/plan.ts'
 import { PlanDay } from '../modules/notes/PlanDay.tsx'
+import { PastThought } from '../modules/notes/Recall.tsx'
 import { patternIdOf, repeatRef } from '../modules/notes/repeat.ts'
 import { windowLeft } from '../modules/time/day.ts'
 import { DoneToTime } from '../modules/time/DoneToTime.tsx'
@@ -21,6 +22,8 @@ import { useSleep } from '../modules/time/useSleep.ts'
 import { SpecialToday } from '../modules/time/Special.tsx'
 import { TimeDay } from '../modules/time/TimeDay.tsx'
 import { ReviewCall } from './Review.tsx'
+import { observedIds } from './review.ts'
+import { useReviews } from './useReview.ts'
 import { AskAiLink } from '../shared/screens/AskAi.tsx'
 import { useFirstRun } from '../shared/screens/useFirstRun.ts'
 import { DemoOffer } from '../shared/ui/Demo.tsx'
@@ -50,7 +53,8 @@ function doneThing(note: Note, today: DateStr): DoneThing {
 
 /**
  * Главный экран «Сегодня»: что я делаю сегодня (Р-33) — план дня с главным
- * делом и реализмом, под ним учёт времени кнопками и итогом. Время целиком —
+ * делом и реализмом, под ним своя мысль из прошлого, если есть (Р-126),
+ * и учёт времени кнопками и итогом. Время целиком —
  * таймер, «задним числом», блоки, прошлые дни — на экране учёта.
  *
  * Здесь встречаются два модуля: план — заметок, окно дня — учёта. Друг
@@ -66,6 +70,9 @@ export function Today() {
   const sleep = useSleep()
   const names = useScreenNames()
   const mark = syncDot(useSyncStatus())
+  // Наблюдения недели карточки на «Заметках» не открывают (Р-106); null — обзоры не прочитаны.
+  const { reviews } = useReviews()
+  const observed = reviews === null ? null : observedIds(reviews)
 
   return (
     <>
@@ -129,6 +136,9 @@ export function Today() {
           />
         )}
       />
+
+      {/* Своя мысль месячной, трёхмесячной или годовой давности (Р-126). */}
+      <PastThought today={day} observed={observed} />
 
       {/* Идёт неделя-замер — строкой над учётом (Р-123). */}
       <MeasureLine today={day} />

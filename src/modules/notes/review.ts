@@ -1,13 +1,13 @@
 /**
  * Разбор в обзоре недели: висяки и «когда-нибудь» (Р-46), замыслы без
- * движения (Р-47), возврат мыслей (Р-49).
+ * движения (Р-47), возврат мыслей (Р-49) — и мысль из прошлого на «Сегодня» (Р-126).
  *
  * Чистые функции, без React и без базы (02-Архитектура, «Структура кода»).
  */
 
 import { addDays, daysBetween, inPeriod, isDateStr, weekPeriod, type DateStr, type Period } from '../../shared/core/dates.ts'
 import type { Note } from '../../app/model.ts'
-import { ageDays, compareNotes, goalsOf, isUnsorted, tasksOfGoal, thoughtsOfGoal } from './inbox.ts'
+import { ageDays, compareNotes, dayOf, goalsOf, isUnsorted, tasksOfGoal, thoughtsOfGoal } from './inbox.ts'
 import { withoutMain, withSpan } from './plan.ts'
 
 // ─── Пороги (Р-48) ─────────────────────────────────────────────────────────
@@ -108,4 +108,37 @@ export function recall(notes: readonly Note[], week: DateStr): Recall[] {
       .sort((a, b) => (a.capturedOn ?? '').localeCompare(b.capturedOn ?? '') || a.id.localeCompare(b.id))
     return { weeksAgo, period, notes: found }
   })
+}
+
+// ─── Мысль из прошлого на «Сегодня» (Р-126) ────────────────────────────────
+
+/** Через сколько недель мысль приходит на «Сегодня»: месяц, три месяца, год. */
+export const PAST_WEEKS: readonly number[] = [4, 13, 52]
+/** Сколько дней она держится: свой день и следующие. */
+export const PAST_DAYS = 3
+
+export type PastThought = { note: Note; day: DateStr; weeksAgo: number }
+
+/**
+ * Мысли, чей срок пришёл сегодня или на днях, в порядке показа: первой та,
+ * чей день точно сегодня, среди равных — самая давняя, внутри дня — по `id`.
+ * Только из записей и дня: на двух устройствах ответ один, хранить нечего.
+ * Дела, замыслы, удалённое, отброшенное и мысли без читаемой даты — мимо.
+ */
+export function pastThoughts(notes: readonly Note[], today: DateStr): PastThought[] {
+  return notes
+    .flatMap((note) => {
+      const day = dayOf(note)
+      if (day === null || note.deleted || note.kind !== 'thought' || note.status === 'dropped') return []
+      const age = daysBetween(day, today)
+      const weeksAgo = PAST_WEEKS.find((weeks) => age >= weeks * 7 && age < weeks * 7 + PAST_DAYS)
+      return weeksAgo === undefined ? [] : [{ note, day, weeksAgo, late: age > weeksAgo * 7 }]
+    })
+    .sort((a, b) => Number(a.late) - Number(b.late) || a.day.localeCompare(b.day) || a.note.id.localeCompare(b.note.id))
+    .map(({ note, day, weeksAgo }) => ({ note, day, weeksAgo }))
+}
+
+/** Какая по счёту показана: выбранная «Ещё», а нет её в списке — первая. */
+export function pastIndex(list: readonly PastThought[], picked: string | null): number {
+  return Math.max(0, list.findIndex((each) => each.note.id === picked))
 }

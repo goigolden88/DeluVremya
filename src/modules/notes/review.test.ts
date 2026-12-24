@@ -1,7 +1,21 @@
 import { describe, expect, it } from 'vitest'
 import type { Note } from '../../app/model.ts'
+import { addDays } from '../../shared/core/dates.ts'
 import { isUnsorted, noteRef } from './inbox.ts'
-import { fromSomeday, recall, RECALL_WEEKS, somedayOf, staleTasks, stuckGoals, withSomeday } from './review.ts'
+import { pastAgo, pastMeta, pastMore, pastWeeksText } from './labels.ts'
+import {
+  fromSomeday,
+  PAST_DAYS,
+  PAST_WEEKS,
+  pastIndex,
+  pastThoughts,
+  recall,
+  RECALL_WEEKS,
+  somedayOf,
+  staleTasks,
+  stuckGoals,
+  withSomeday,
+} from './review.ts'
 
 const TODAY = '2026-09-13'
 
@@ -102,5 +116,81 @@ describe('возврат мыслей — Р-49', () => {
     expect(ids(found[0]?.notes ?? [])).toEqual(['02', '01'])
     // Тринадцать недель назад — 08.06–14.06.
     expect(ids(found[1]?.notes ?? [])).toEqual(['06'])
+  })
+})
+
+describe('мысль из прошлого — Р-126', () => {
+  const thought = (id: string, capturedOn: string | null, over: Partial<Note> = {}) =>
+    note(id, { kind: 'thought', capturedOn, ...over })
+  const shown = (notes: readonly Note[], today = TODAY) => ids(pastThoughts(notes, today).map((each) => each.note))
+
+  it('ровно 4, 13 и 52 недели назад — со своим сроком и днём', () => {
+    // 13.09.2026 — воскресенье, и все три дня — воскресенья.
+    for (const [weeksAgo, day] of [[4, '2026-08-16'], [13, '2026-06-14'], [52, '2025-09-14']] as const) {
+      const each = thought('01', day)
+      expect(pastThoughts([each], TODAY)).toEqual([{ note: each, day, weeksAgo }])
+    }
+  })
+
+  it('держится свой день и два следующих; раньше срока и на третий день — нет', () => {
+    for (const weeks of PAST_WEEKS) {
+      const from = addDays(TODAY, -7 * weeks)
+      const seen = [-1, 0, 1, 2, 3].filter((late) => shown([thought('01', addDays(from, -late))]).length > 0)
+      expect(seen).toEqual([0, 1, 2])
+    }
+    expect(PAST_DAYS).toBe(3)
+  })
+
+  it('порядок: точный день раньше соседнего, год раньше месяца, внутри дня — по id', () => {
+    const notes = [
+      thought('06', '2026-08-15'), // месяц, вчера
+      thought('05', '2025-09-12'), // год, позавчера
+      thought('04', '2026-08-16'),
+      thought('03', '2026-08-16'),
+      thought('02', '2026-06-14'),
+      thought('07', '2025-09-14'),
+    ]
+    expect(shown(notes)).toEqual(['07', '02', '03', '04', '05', '06'])
+    expect(shown([...notes].reverse())).toEqual(shown(notes))
+  })
+
+  it('дело, замысел, удалённая, отброшенная, без даты, с кривой датой — нет', () => {
+    const day = '2026-08-16'
+    const notes = [
+      thought('01', day, { kind: 'task' }),
+      thought('02', day, { kind: 'goal' }),
+      thought('03', day, { deleted: true }),
+      thought('04', day, { status: 'dropped' }),
+      thought('05', null),
+      thought('06', '2026-08-32'),
+      thought('07', '16.08.2026'),
+    ]
+    expect(shown(notes)).toEqual([])
+  })
+
+  it('через границу года и 29 февраля', () => {
+    expect(shown([thought('01', '2025-12-18')], '2026-01-15')).toEqual(['01'])
+    // 2028 — високосный: 52 недели после 29 февраля — 27 февраля, четыре — 28 марта.
+    expect(shown([thought('01', '2028-02-29')], '2029-02-27')).toEqual(['01'])
+    expect(shown([thought('01', '2028-02-29')], '2028-03-28')).toEqual(['01'])
+    expect(shown([thought('01', '2028-02-01')], '2028-02-29')).toEqual(['01'])
+  })
+
+  it('пустая база — ничего', () => {
+    expect(pastThoughts([], TODAY)).toEqual([])
+  })
+
+  it('выбранная «Ещё» остаётся на месте; пропала или не выбирали — первая', () => {
+    const list = pastThoughts([thought('01', '2026-08-16'), thought('02', '2026-08-16')], TODAY)
+    expect(pastIndex(list, '02')).toBe(1)
+    expect(pastIndex(list, 'нет такой')).toBe(0)
+    expect(pastIndex(list, null)).toBe(0)
+  })
+
+  it('слова срока, строка под мыслью и кнопка', () => {
+    expect(PAST_WEEKS.map(pastAgo)).toEqual(['месяц назад', '3 месяца назад', 'год назад'])
+    expect(pastWeeksText()).toBe('4, 13 или 52 недели')
+    expect(pastMeta(4, '2026-11-26')).toBe('Месяц назад · 26 ноября 2026')
+    expect(pastMore(0, 3)).toBe('Ещё · 1 из 3')
   })
 })

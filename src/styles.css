@@ -1043,6 +1043,52 @@ span.plan-item__text {
   padding-block: 4px;
 }
 
+/* «Мысль из прошлого» на «Сегодня» (Р-126): тап по всей строке — карточка. */
+.past {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.past--link {
+  min-height: 44px;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.past__text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+/* Длинная — до шести строк, дальше её читают в карточке; без карточки — целиком. */
+.past--link .past__text {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+  line-clamp: 6;
+}
+
+.past__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 12px;
+}
+
+.past__foot .muted {
+  font-size: 14px;
+}
+
+.past__foot .link-btn {
+  min-height: 44px;
+  min-width: 44px;
+}
+
 /* Группы категорий (Р-81): строка группы в итогах — жирнее, её категории —
    с отступом; заголовок группы на экране категорий — со стрелками. */
 .stats__group td {

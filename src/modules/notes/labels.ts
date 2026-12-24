@@ -22,6 +22,7 @@ import { ageDays, type GoalProgress } from './inbox.ts'
 import type { PlanFact, Repeat } from './period.ts'
 import { spanEnd, type PlanLoad, type Realism } from './plan.ts'
 import { WEEKDAY_NAMES, weekdayOf, type WeekAhead } from './repeat.ts'
+import { PAST_WEEKS } from './review.ts'
 
 /** Вид записи на переключателе и в карточке (Р-13, Р-31). */
 export const KIND_NAMES: Record<NoteKind, string> = {
@@ -378,6 +379,36 @@ export function recallTitle(weeksAgo: number, period: Period): string {
 }
 
 export const RECALL_EMPTY = 'Мыслей в ту неделю не записано'
+
+/** Блок на «Сегодня» (Р-126). */
+export const PAST_TITLE = 'Мысль из прошлого'
+
+const MONTHS_PER_YEAR = 12
+
+/** Срок мысли из прошлого словами: «месяц назад», «3 месяца назад», «год назад». */
+export function pastAgo(weeksAgo: number): string {
+  const months = Math.round((weeksAgo * DAYS_PER_WEEK) / DAYS_PER_MONTH)
+  if (months === 1) return 'месяц назад'
+  if (months === MONTHS_PER_YEAR) return 'год назад'
+  return `${counted(months, ['месяц', 'месяца', 'месяцев'])} назад`
+}
+
+/** Все сроки для справки: «4, 13 или 52 недели». */
+export function pastWeeksText(): string {
+  const last = PAST_WEEKS.at(-1) ?? 0
+  return `${PAST_WEEKS.slice(0, -1).join(', ')} или ${counted(last, ['неделю', 'недели', 'недель'])}`
+}
+
+/** Под мыслью: «Месяц назад · 26 ноября 2026». */
+export function pastMeta(weeksAgo: number, day: DateStr): string {
+  const ago = pastAgo(weeksAgo)
+  return `${ago.charAt(0).toUpperCase()}${ago.slice(1)} · ${formatDateLong(day)}`
+}
+
+/** Кнопка следующей мысли: «Ещё · 1 из 3». */
+export function pastMore(index: number, total: number): string {
+  return `Ещё · ${index + 1} из ${total}`
+}
 
 // ─── Замыслы за промежуток (Р-104) ─────────────────────────────────────────
 
