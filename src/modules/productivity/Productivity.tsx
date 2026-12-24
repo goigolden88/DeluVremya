@@ -26,6 +26,7 @@ import {
   paceReport,
   WORK_LABEL,
   workForecast,
+  workKindRef,
   type FinishedWork,
   type WorkDraft,
   type WorkForecast,
@@ -42,8 +43,11 @@ function describe(error: unknown): string {
  */
 const SETTLE_MS = 500
 
-/** Поставить дело в план на сегодня; вернувшееся действие его убирает. */
-type PlanWork = (text: string, minutes: number, today: DateStr) => Promise<() => Promise<void>>
+/**
+ * Поставить дело в план на сегодня; вернувшееся действие его убирает.
+ * `kindRef` — ссылка на вид работы: по ней учёт узнает дело (Р-129).
+ */
+type PlanWork = (text: string, minutes: number, today: DateStr, kindRef: string) => Promise<() => Promise<void>>
 
 type Planner = {
   plan: PlanWork
@@ -270,11 +274,13 @@ function EntryList({
 function ForecastLine({
   forecast,
   text,
+  kindId,
   day,
   planner,
 }: {
   forecast: WorkForecast | null
   text: string | null
+  kindId: string
   day: DateStr
   planner: Planner
 }) {
@@ -311,7 +317,7 @@ function ForecastLine({
               className="btn"
               onClick={() =>
                 void act(async () => {
-                  const undo = await planner.plan(text, minutes, day)
+                  const undo = await planner.plan(text, minutes, day, workKindRef(kindId))
                   setPlanned({ text, minutes, undo })
                 })
               }
@@ -523,6 +529,7 @@ function WorkForm({
         key={round}
         forecast={workForecast(draft, kind, entries)}
         text={draft.partnerId === '' ? draftText(draft, kind) : null}
+        kindId={draft.kindId}
         day={day}
         planner={planner}
       />

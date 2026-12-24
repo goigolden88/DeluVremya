@@ -5,19 +5,43 @@ import type { Category, TimeBlock } from '../../app/model.ts'
 import { useToday } from '../../shared/ui/useToday.ts'
 import { hiddenPresets, shownPresets } from './categories.ts'
 import { canUndo, categoryName } from './day.ts'
-import { alreadyOn, blockFromThing, blockOf, minuteChoices, timeOffer, type DoneThing } from './fromPlan.ts'
+import {
+  alreadyOn,
+  blockFromThing,
+  blockOf,
+  canLink,
+  isExact,
+  isShared,
+  joined,
+  linked,
+  maybeSame,
+  minuteChoices,
+  released,
+  timeOffer,
+  undone,
+  type DoneThing,
+  type Joining,
+  type NewBlockOffer,
+} from './fromPlan.ts'
 import {
   alreadyLine,
   FEWER_PRESETS,
   keptLine,
+  keptSharedLine,
   morePresetsLabel,
+  otherButton,
   presetFullLabel,
   presetLabel,
   previousLabel,
   recordLabel,
   removedLine,
+  SAME_GONE,
+  sameButton,
+  sameLine,
   savedLine,
+  sharedNote,
   UNKNOWN_CATEGORY,
+  unlinkedLine,
 } from './labels.ts'
 import { useBlocks } from './useBlocks.ts'
 import { useCatalog } from './useCatalog.ts'
@@ -39,6 +63,10 @@ const SETTLE_MS = 500
  *
  * `done` ложно — отметку сняли: записанный блок остаётся, и строка говорит
  * об этом. `title` — название, когда строка стоит не под самим делом.
+ *
+ * В этот день уже есть блок той же работы с другой стороны — из плана или
+ * из записи о работе — сначала вопрос «Та же работа?» (Р-129). Общий блок
+ * отсюда целиком не убирается: снимается только своя ссылка.
  */
 export function DoneToTime({
   thing,
@@ -57,8 +85,12 @@ export function DoneToTime({
   const today = useToday()
   const [chosenId, setChosenId] = useState('')
   const [open, setOpen] = useState(false)
-  /** Убранный здесь блок: рядом с ним «Отменить» (Р-109). */
-  const [removed, setRemoved] = useState<TimeBlock | null>(null)
+  /** Убранный здесь блок: рядом с ним «Отменить» (Р-109). `unlinked` — блок остался, снята только ссылка. */
+  const [removed, setRemoved] = useState<{ block: TimeBlock; unlinked: boolean } | null>(null)
+  /** Каким блок был до «Та же»: прежние минуты помнит только открытый экран. */
+  const [joining, setJoining] = useState<Joining | null>(null)
+  /** Ответили «Другая», а категория не известна: вместо вопроса — её выбор. */
+  const [another, setAnother] = useState(false)
   const [error, setError] = useState('')
   const busy = useRef(false)
   const settledAt = useRef(Number.NEGATIVE_INFINITY)
@@ -95,20 +127,50 @@ export function DoneToTime({
       await db.put('time', blockFromThing({ ...thing, day }, category.id, minutes))
     })
 
-  const undo = (block: TimeBlock) =>
+  // Дальше — тоже из базы: связать, отвязать и убрать можно только то, что в блоке сейчас.
+  const join = (shown: TimeBlock) =>
     act(async () => {
-      await db.remove('time', block.id)
+      const before = await db.get('time', shown.id)
+      if (!before || !maybeSame(before, thing)) throw new Error(SAME_GONE)
+      const after = await db.put('time', joined(before, thing))
+      setJoining({ before, after })
     })
 
-  const remove = (block: TimeBlock) =>
+  /** Блок, каким он лежит сейчас, — если он ещё живой и ещё записан из этого сделанного. */
+  async function ownNow(id: string): Promise<TimeBlock | null> {
+    const block = await db.get('time', id)
+    return block ? blockOf([block], thing.ref) : null
+  }
+
+  const undo = (shown: TimeBlock) =>
     act(async () => {
-      await db.remove('time', block.id)
-      setRemoved(block)
+      const block = await ownNow(shown.id)
+      if (!block) return
+      const next = undone(block, thing.ref, joining)
+      if (next) await db.put('time', next)
+      else await db.remove('time', block.id)
+      setJoining(null)
+      setAnother(false)
     })
 
-  const restore = (block: TimeBlock) =>
+  const remove = (shown: TimeBlock) =>
     act(async () => {
-      await db.put('time', block)
+      const block = await ownNow(shown.id)
+      if (!block) return
+      const next = released(block, thing.ref)
+      if (next) await db.put('time', next)
+      else await db.remove('time', block.id)
+      setRemoved({ block, unlinked: next !== null })
+    })
+
+  const restore = ({ block, unlinked }: { block: TimeBlock; unlinked: boolean }) =>
+    act(async () => {
+      if (unlinked) {
+        const current = await db.get('time', block.id)
+        if (current && canLink(current, thing)) await db.put('time', linked(current, thing))
+      } else {
+        await db.put('time', block)
+      }
       setRemoved(null)
     })
 
@@ -173,11 +235,19 @@ export function DoneToTime({
     if (offer === null || day === null) return null
     if (!done) {
       if (offer.kind === 'recorded') {
-        return row(keptLine(offer.block.minutes), 'Убрать', () => void remove(offer.block))
+        const { block } = offer
+        const line = isShared(block, thing.ref) ? keptSharedLine(block.minutes) : keptLine(block.minutes)
+        return row(line, 'Убрать', () => void remove(block))
+      }
+      if (removed?.unlinked) {
+        const block = time.blocks.find((each) => each.id === removed.block.id)
+        if (!block || !canLink(block, thing)) return null
+        return row(unlinkedLine(nameOf(block.categoryId), block.minutes), 'Отменить', () => void restore(removed))
       }
       // Вернувшийся другим путём блок уже показан строкой выше.
-      if (removed && canUndo({ kind: 'removed', block: removed, name: '' }, time.blocks)) {
-        return row(removedLine(nameOf(removed.categoryId), removed.minutes), 'Отменить', () => void restore(removed))
+      if (removed && canUndo({ kind: 'removed', block: removed.block, name: '' }, time.blocks)) {
+        const { block } = removed
+        return row(removedLine(nameOf(block.categoryId), block.minutes), 'Отменить', () => void restore(removed))
       }
       return null
     }
@@ -185,8 +255,43 @@ export function DoneToTime({
     switch (offer.kind) {
       case 'recorded': {
         const { block } = offer
-        return row(savedLine(nameOf(block.categoryId), block.minutes, block.date, day), 'Отменить', () => void undo(block))
+        const line = savedLine(nameOf(block.categoryId), block.minutes, block.date, day)
+        const shared = isShared(block, thing.ref)
+        return row(shared ? `${line} — ${sharedNote(isExact(thing))}` : line, 'Отменить', () => void undo(block))
       }
+      case 'same': {
+        if (another) return newBlock(offer.other)
+        const { block, minutes, other } = offer
+        const known = other.kind === 'known' ? other : null
+        return (
+          <>
+            <p>{sameLine(isExact(thing), block.note ?? nameOf(block.categoryId), block.minutes)}</p>
+            <div className="done-time__buttons">
+              <button type="button" className="preset" onClick={() => void join(block)}>
+                {sameButton(minutes, block.minutes)}
+              </button>
+              <button
+                type="button"
+                className="preset"
+                onClick={() =>
+                  void (known ? record(known.category, known.minutes) : act(async () => setAnother(true)))
+                }
+              >
+                {otherButton(known?.minutes ?? null)}
+              </button>
+              {close}
+            </div>
+          </>
+        )
+      }
+      default:
+        return newBlock(offer)
+    }
+  }
+
+  /** Записать новый блок: категория известна, выбирается или её не из чего выбрать. */
+  function newBlock(offer: NewBlockOffer) {
+    switch (offer.kind) {
       case 'known':
         return (
           <>

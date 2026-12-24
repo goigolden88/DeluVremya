@@ -6,11 +6,11 @@ import { Productivity } from '../modules/productivity/Productivity.tsx'
 import { isMinutes } from '../modules/time/categories.ts'
 import { DoneToTime } from '../modules/time/DoneToTime.tsx'
 
-/** Дело в план на сегодня, с оценкой; вернувшееся — «Отменить». */
-async function planWork(text: string, minutes: number, today: DateStr): Promise<() => Promise<void>> {
+/** Дело в план на сегодня, с оценкой и видом работы (Р-129); вернувшееся — «Отменить». */
+async function planWork(text: string, minutes: number, today: DateStr, kindRef: string): Promise<() => Promise<void>> {
   const note = planNote(text, today, today)
   if (!note) throw new Error('У дела нет текста')
-  await db.put('notes', withEstimate(note, minutes))
+  await db.put('notes', { ...withEstimate(note, minutes), refs: [kindRef] })
   return async () => {
     await db.remove('notes', note.id)
   }

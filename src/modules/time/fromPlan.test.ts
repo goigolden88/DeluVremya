@@ -1,7 +1,21 @@
 import { describe, expect, it } from 'vitest'
 import type { Category, TimeBlock } from '../../app/model.ts'
 import { createPreset } from './categories.ts'
-import { alreadyOn, blockFromThing, blockOf, minuteChoices, timeOffer, type DoneThing } from './fromPlan.ts'
+import {
+  alreadyOn,
+  blockFromThing,
+  blockOf,
+  canLink,
+  isShared,
+  joined,
+  linked,
+  minuteChoices,
+  released,
+  timeOffer,
+  undone,
+  type DoneThing,
+} from './fromPlan.ts'
+import { otherButton, sameButton, sameLine } from './labels.ts'
 import { blockFromDraft, DEFAULT_MINUTES } from './retro.ts'
 
 const AT = '2026-12-23T10:00:00.000Z'
@@ -157,5 +171,139 @@ describe('запись', () => {
       category: sport,
       minutes: 30,
     })
+  })
+})
+
+describe('одна работа — один блок (Р-129)', () => {
+  const KIND = 'workKind:K'
+  /** Дело из «Продуктивности»: намечено 3 000 знаков, оценка 1 ч 40 мин. */
+  const deal = (over: Partial<DoneThing> = {}) =>
+    thing({ ref: 'note:N', memory: KIND, text: 'Статья, 3 000 знаков', minutes: 100, ...over })
+  /** Запись о работе: вышло 3 200 знаков за 1 ч 30 мин. */
+  const work = (over: Partial<DoneThing> = {}) =>
+    thing({ ref: 'work:W', memory: KIND, text: 'Статья, 3 200 знаков', minutes: 90, ...over })
+  const fromDeal = (over: Partial<TimeBlock> = {}) =>
+    block('1', { date: TODAY, minutes: 100, note: 'Статья, 3 000 знаков', refs: ['note:N', KIND], ...over })
+  const fromWork = (over: Partial<TimeBlock> = {}) =>
+    block('1', { date: TODAY, minutes: 90, note: 'Статья, 3 200 знаков', refs: ['work:W', KIND], ...over })
+
+  it('сначала план: запись о работе спрашивает про блок дела, хоть объём и другой; минуты — из записи', () => {
+    const own = fromDeal()
+    expect(timeOffer(work(), [own], all)).toEqual({
+      kind: 'same',
+      block: own,
+      minutes: 90,
+      other: { kind: 'known', category: sport, minutes: 90, previous: null },
+    })
+    const after = joined(own, work())
+    expect(after).toEqual({ ...own, minutes: 90, refs: ['note:N', KIND, 'work:W'] })
+    // Блок один, и уже записан — у обоих.
+    expect(timeOffer(work(), [after], all)).toEqual({ kind: 'recorded', block: after })
+    expect(timeOffer(deal(), [after], all)).toEqual({ kind: 'recorded', block: after })
+  })
+
+  it('сначала «Продуктивность»: дело спрашивает про блок записи; её минуты точные и остаются', () => {
+    const own = fromWork()
+    expect(timeOffer(deal(), [own], all)).toMatchObject({ kind: 'same', block: own, minutes: 90, other: { minutes: 100 } })
+    const after = joined(own, deal())
+    expect(after).toEqual({ ...own, refs: ['work:W', KIND, 'note:N'] })
+    expect(timeOffer(deal(), [after], all)).toEqual({ kind: 'recorded', block: after })
+  })
+
+  it('минуты совпали — блок не меняется, но больше не спрашивает', () => {
+    const own = fromDeal({ minutes: 90 })
+    const after = joined(own, work())
+    expect(after.minutes).toBe(90)
+    expect(timeOffer(work(), [after], all)?.kind).toBe('recorded')
+  })
+
+  it('другой день, другой вид, удалённый, записанный кнопкой, таймером или по черновику — вопроса нет', () => {
+    const others = [
+      fromDeal({ date: '2026-12-22' }),
+      fromDeal({ refs: ['note:N', 'workKind:X'], note: work().text }),
+      fromDeal({ deleted: true }),
+      block('1', { date: TODAY, note: work().text }),
+      block('1', { date: TODAY, note: work().text, refs: [`draft:${TODAY}`] }),
+    ]
+    for (const each of others) expect(timeOffer(work(), [each], all)?.kind).not.toBe('same')
+    expect(timeOffer(deal(), [fromWork({ date: '2026-12-22' })], all)?.kind).toBe('known')
+    expect(timeOffer(deal(), [fromWork({ refs: ['work:W', 'workKind:X'], note: deal().text })], all)?.kind).toBe('known')
+    expect(timeOffer(deal(), [block('1', { date: TODAY, note: deal().text })], all)?.kind).toBe('known')
+  })
+
+  it('два дела за день — про последний блок без записи о работе; связанный второй раз не предлагается', () => {
+    const first = fromDeal()
+    const second = fromDeal({ id: '2', refs: ['note:N2', KIND] })
+    expect(timeOffer(work(), [first, second], all)).toMatchObject({ kind: 'same', block: second })
+    const taken = joined(second, work())
+    const next = work({ ref: 'work:W2' })
+    expect(timeOffer(next, [first, taken], all)).toMatchObject({ kind: 'same', block: first })
+    expect(timeOffer(next, [joined(first, work({ ref: 'work:W3' })), taken], all)?.kind).toBe('known')
+    // И с другой стороны: блок записи, у которого дело уже есть, второму делу не предлагается.
+    expect(timeOffer(deal({ ref: 'note:N3' }), [taken], all)?.kind).toBe('known')
+  })
+
+  it('дело без связи с видом — поставлено раньше или вписано руками — узнаётся по тому же тексту', () => {
+    const old = fromDeal({ refs: ['note:N'], note: work().text })
+    expect(timeOffer(work(), [old], all)).toMatchObject({ kind: 'same', block: old, minutes: 90 })
+    expect(timeOffer(work(), [{ ...old, note: 'Статья, 3 000 знаков' }], all)?.kind).toBe('choose')
+    // После «Та же» вид известен и блоку: категория дальше помнится по нему.
+    expect(joined(old, work()).refs).toEqual(['note:N', 'work:W', KIND])
+    expect(timeOffer(deal({ memory: null, text: work().text }), [fromWork()], all)?.kind).toBe('same')
+    expect(timeOffer(deal({ memory: null }), [fromWork()], all)?.kind).toBe('choose')
+  })
+
+  it('дело с повтором — как прежде: без вопроса с обеих сторон', () => {
+    const repeated = deal({ memory: 'repeat:P', text: work().text })
+    expect(timeOffer(repeated, [fromWork()], all)).toMatchObject({ kind: 'known', minutes: 100, previous: 90 })
+    const own = fromDeal({ refs: ['note:N', 'repeat:P'], note: work().text })
+    expect(timeOffer(work(), [own], all)?.kind).toBe('known')
+  })
+
+  it('«в прошлый раз» — у дела есть, у точных минут записи нет', () => {
+    const past = [fromWork({ date: '2026-12-20', minutes: 45 })]
+    expect(timeOffer(deal(), past, all)).toEqual({ kind: 'known', category: sport, minutes: 100, previous: 45 })
+    expect(timeOffer(work({ ref: 'work:W2' }), past, all)).toEqual({
+      kind: 'known',
+      category: sport,
+      minutes: 90,
+      previous: null,
+    })
+  })
+
+  it('«Отменить» сразу после «Та же» — прежние минуты и ссылки; блок с тех пор меняли — снимается только ссылка', () => {
+    const before = fromDeal()
+    const after = { ...joined(before, work()), updatedAt: '2026-12-23T11:00:00.000Z' }
+    expect(undone(after, 'work:W', { before, after })).toBe(before)
+    const edited = { ...after, minutes: 70, updatedAt: '2026-12-23T12:00:00.000Z' }
+    expect(undone(edited, 'work:W', { before, after })).toEqual({ ...edited, refs: ['note:N', KIND] })
+    // Экран прежнего не помнит — минуты остаются, как есть.
+    expect(undone(after, 'work:W', null)).toMatchObject({ minutes: 90, refs: ['note:N', KIND] })
+  })
+
+  it('«Убрать»: у общего блока снимается только своя ссылка, единственная — блок убирается', () => {
+    const shared = joined(fromWork(), deal())
+    expect(isShared(shared, 'note:N')).toBe(true)
+    const left = released(shared, 'note:N')
+    expect(left).toEqual(fromWork())
+    expect(isShared(fromWork(), 'work:W')).toBe(false)
+    expect(released(fromWork(), 'work:W')).toBeNull()
+    expect(undone(fromDeal(), 'note:N', null)).toBeNull()
+    // «Отменить» рядом возвращает ссылку, пока блок живой и без другого дела.
+    expect(canLink(fromWork(), deal())).toBe(true)
+    expect(linked(fromWork(), deal())).toEqual(shared)
+    expect(canLink(fromWork({ deleted: true }), deal())).toBe(false)
+    expect(canLink(joined(fromWork(), deal({ ref: 'note:N2' })), deal())).toBe(false)
+  })
+
+  it('слова: вопрос с обеих сторон, «Та же» с новыми минутами и без, «Другая»', () => {
+    expect(sameLine(true, 'Статья, 3 000 знаков', 100)).toBe(
+      'Из плана уже записано: Статья, 3 000 знаков — 1 ч 40 мин. Та же работа?',
+    )
+    expect(sameLine(false, 'Статья', 90)).toBe('Из «Продуктивности» уже записано: Статья — 1 ч 30 мин. Та же работа?')
+    expect(sameButton(90, 100)).toBe('Та же — исправить на 1 ч 30 мин')
+    expect(sameButton(90, 90)).toBe('Та же')
+    expect(otherButton(90)).toBe('Другая — записать 1 ч 30 мин')
+    expect(otherButton(null)).toBe('Другая')
   })
 })

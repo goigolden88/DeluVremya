@@ -6,6 +6,9 @@
  * в `note`. Про заметки и план модуль не знает: дело приходит общим видом
  * `DoneThing`, его собирает экран.
  *
+ * Дело плана и запись о работе бывают одной работой (Р-129): тогда блок у них
+ * один, со ссылками на обе записи. Кто откуда — видно по началу ссылки.
+ *
  * Чистые функции, без React и без базы (02-Архитектура, «Структура кода»).
  */
 
@@ -20,26 +23,53 @@ import { blockFromDraft, medianMinutes } from './retro.ts'
 export type DoneThing = {
   /** Ссылка на саму запись: по ней видно, что она уже в учёте. */
   ref: string
-  /** Ссылка, общая у одного и того же дела в разные дни, — повтор. Null — такой нет. */
+  /** Ссылка, общая у одного и того же дела в разные дни, — повтор или вид работы. Null — такой нет. */
   memory: string | null
   text: string
-  /** Оценка, минут. Null — её нет. */
+  /** Оценка дела, а у записи о работе — точные минуты. Null — их нет. */
   minutes: number | null
   /** В какой день сделано. Null — дело на несколько дней: его время по дням отсюда не узнать. */
   day: DateStr | null
+}
+
+/** Ссылка блока на пункт плана и на запись о работе: вид записи — в начале строки (02-Архитектура). */
+const PLAN_REF = 'note:'
+const WORK_REF = 'work:'
+
+/** Ссылка на саму запись, время которой в блоке, — а не на повтор, вид работы или черновик. */
+function isOwnerRef(ref: string): boolean {
+  return ref.startsWith(PLAN_REF) || ref.startsWith(WORK_REF)
+}
+
+/** Минуты точные: сделанное — запись о работе. У дела плана минуты — оценка. */
+export function isExact(thing: Pick<DoneThing, 'ref'>): boolean {
+  return thing.ref.startsWith(WORK_REF)
 }
 
 /** Что показать под сделанным. Null вместо предложения — ничего. */
 export type TimeOffer =
   /** Уже в учёте. */
   | { kind: 'recorded'; block: TimeBlock }
+  /** В этот день уже есть блок похожей работы с другой стороны — та же ли она (Р-129). */
+  | {
+      kind: 'same'
+      block: TimeBlock
+      /** Сколько минут станет у блока, если работа та же. */
+      minutes: number
+      /** Что предложить, если другая. */
+      other: NewBlockOffer
+    }
+  | NewBlockOffer
+
+/** Предложение записать новый блок. */
+export type NewBlockOffer =
   /** Категория известна по прошлому разу. */
   | {
       kind: 'known'
       category: Category
       /** Оценка, а без неё — сколько вышло в прошлый раз. */
       minutes: number
-      /** Сколько вышло в прошлый раз, если это не то же самое. */
+      /** Сколько вышло в прошлый раз, если это не то же самое. У точных минут — всегда null: чужое время им ни к чему. */
       previous: number | null
     }
   /** Прошлого раза нет: категорию выбирает человек. */
@@ -106,11 +136,22 @@ export function timeOffer(
   const recorded = blockOf(blocks, thing.ref)
   if (recorded) return { kind: 'recorded', block: recorded }
 
+  const other = newBlockOffer(thing, blocks, categories)
+  const same = latest(blocks.filter((block) => maybeSame(block, thing)))
+  return same ? { kind: 'same', block: same, minutes: joined(same, thing).minutes, other } : other
+}
+
+function newBlockOffer(
+  thing: DoneThing,
+  blocks: readonly TimeBlock[],
+  categories: readonly Category[],
+): NewBlockOffer {
   const previous = previousOf(blocks, thing)
   const category = previous && writable(categories, previous.categoryId)
   if (previous && category) {
     const minutes = estimateOf(thing) ?? previous.minutes
-    return { kind: 'known', category, minutes, previous: previous.minutes === minutes ? null : previous.minutes }
+    const another = !isExact(thing) && previous.minutes !== minutes
+    return { kind: 'known', category, minutes, previous: another ? previous.minutes : null }
   }
 
   const active = activeCategories(categories)
@@ -154,4 +195,67 @@ export function blockFromThing(thing: DoneThing & { day: DateStr }, categoryId: 
     ...blockFromDraft({ categoryId, minutes, date: thing.day, note: thing.text.trim() }),
     refs: thing.memory === null ? [thing.ref] : [thing.ref, thing.memory],
   }
+}
+
+// ─── Одна работа — один блок (Р-129) ───────────────────────────────────────
+
+/** Можно ли связать блок со сделанным: он живой и с этой стороны — плана или записей о работе — ещё ничей. */
+export function canLink(block: TimeBlock, thing: DoneThing): boolean {
+  const side = isExact(thing) ? WORK_REF : PLAN_REF
+  return !block.deleted && !(block.refs ?? []).some((ref) => ref.startsWith(side))
+}
+
+/**
+ * Может ли блок быть той же работой: записан в тот же день с другой стороны —
+ * из плана для записи о работе и наоборот — и того же вида. Связи по виду
+ * нет — дело поставлено до Р-129 или вписано руками — решает тот же текст.
+ * Дело с повтором помнит повтор, а не вид, и сюда не попадает; записанное
+ * кнопкой, таймером или по черновику — тоже: чьё оно, блок не знает.
+ */
+export function maybeSame(block: TimeBlock, thing: DoneThing): boolean {
+  const refs = block.refs ?? []
+  const otherSide = isExact(thing) ? PLAN_REF : WORK_REF
+  if (block.date !== thing.day || !canLink(block, thing) || !refs.some((ref) => ref.startsWith(otherSide))) return false
+  if (thing.memory !== null && refs.includes(thing.memory)) return true
+  // Память другая — работа другая, даже если названа так же.
+  const remembers = isExact(thing) ? refs.some((ref) => !isOwnerRef(ref)) : thing.memory !== null
+  const text = normalize(thing.text)
+  return !remembers && text !== '' && block.note !== undefined && normalize(block.note) === text
+}
+
+/** Блок со ссылкой и на это сделанное; прежние ссылки и минуты — как были. */
+export function linked(block: TimeBlock, thing: DoneThing): TimeBlock {
+  const own = thing.memory === null ? [thing.ref] : [thing.ref, thing.memory]
+  return { ...block, refs: [...new Set([...(block.refs ?? []), ...own])] }
+}
+
+/** «Та же»: блок общий, а минуты — точные, если сделанное их знает. Оценка точных не заменяет. */
+export function joined(block: TimeBlock, thing: DoneThing): TimeBlock {
+  const exact = isExact(thing) ? estimateOf(thing) : null
+  return { ...linked(block, thing), minutes: exact ?? block.minutes }
+}
+
+/** Время в блоке — ещё и другой записи. */
+export function isShared(block: TimeBlock, ref: string): boolean {
+  return (block.refs ?? []).some((each) => isOwnerRef(each) && each !== ref)
+}
+
+/** Снять с блока ссылку этой записи: время остаётся у второй. Null — второй нет, блок убирается целиком. */
+export function released(block: TimeBlock, ref: string): TimeBlock | null {
+  return isShared(block, ref) ? { ...block, refs: (block.refs ?? []).filter((each) => each !== ref) } : null
+}
+
+/** Что помнит экран после «Та же»: блок до неё и после. */
+export type Joining = { before: TimeBlock; after: TimeBlock }
+
+/**
+ * «Отменить»: блок сразу после «Та же» — каким был, с прежними минутами; его
+ * с тех пор меняли или экран прежнего не помнит — снимается только ссылка.
+ * Null — блок убирается.
+ */
+export function undone(block: TimeBlock, ref: string, joining: Joining | null): TimeBlock | null {
+  if (joining !== null && joining.after.id === block.id && joining.after.updatedAt === block.updatedAt) {
+    return joining.before
+  }
+  return released(block, ref)
 }
