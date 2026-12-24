@@ -111,6 +111,24 @@ export function formatMinutes(total: number): string {
   return minutes === 0 ? `${hours} ч` : `${hours} ч ${minutes} мин`
 }
 
+/**
+ * Строка по кускам, внутри которых не переносят: число со своим словом —
+ * «1 ч», «30 мин», «4 дней ·», — остальное по слову. Длинное слово после
+ * числа куском не становится: ему переноситься можно.
+ */
+export function amountParts(text: string): string[] {
+  return text.match(/\d+ \S{1,6}(?: [·✓])?(?=\s|$)|\S+/g) ?? []
+}
+
+/** Слово от стольких букв рядом с двумя столбцами времени на узком телефоне может не влезть. */
+const LONG_WORD = 13
+
+/** Класс ячейки названия: `stats__sub` — под группой, `stats__long` — с очень длинным словом. */
+export function nameCellClass(name: string, sub = false): string | undefined {
+  const long = name.split(/\s+/).some((word) => word.length >= LONG_WORD)
+  return [sub ? 'stats__sub' : '', long ? 'stats__long' : ''].filter(Boolean).join(' ') || undefined
+}
+
 /** Категория блока, которой нет ни живой, ни в надгробиях. */
 export const UNKNOWN_CATEGORY = 'без категории'
 

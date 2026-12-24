@@ -3,6 +3,7 @@ import { formatPeriod, type DateStr, type Period } from '../../shared/core/dates
 import { Fold } from '../../shared/ui/Fold.tsx'
 import { quoted } from '../../ui/screenNames.ts'
 import { useScreenNames } from '../../ui/useScreenNames.ts'
+import { Amount } from './Amount.tsx'
 import {
   backgroundText,
   categoriesLine,
@@ -12,6 +13,7 @@ import {
   lowerFirst,
   MARKS_BASIS,
   marksLine,
+  nameCellClass,
   NO_GROUP,
   normText,
   periodLine,
@@ -92,7 +94,8 @@ export type Compare = { period: Period; label: string; own: string }
  * дневной экран им не красится (Р-05).
  *
  * `compare` — второй столбец: прежний промежуток со своим основанием,
- * без пересчёта на день (Р-55).
+ * без пересчёта на день (Р-55). `note` — строка над таблицей: фразы «Что
+ * изменилось» сравнивают не с тем промежутком, что в её столбце (Р-122).
  *
  * Итог и сравнение — по обычным дням с обеих сторон; особые — ниже, своим
  * блоком (Р-91).
@@ -110,12 +113,14 @@ export function PeriodTime({
   today,
   scope,
   compare,
+  note,
   chart,
 }: {
   period: Period
   today: DateStr
   scope: string
   compare?: Compare
+  note?: string | null
   chart?: ReactNode
 }) {
   const catalog = useCatalog()
@@ -134,10 +139,10 @@ export function PeriodTime({
   const withBackground = rows.some((row) => row.background > 0)
   // По группам (Р-81): строка группы с суммой в каждом столбце, под ней её категории.
   const groups = hasGroups(catalog.categories) ? byGroup(rows, catalog.categories, (row) => row.categoryId) : null
-  const dash = (minutes: number) => (minutes > 0 ? formatMinutes(minutes) : '—')
+  const dash = (minutes: number) => <Amount text={minutes > 0 ? formatMinutes(minutes) : '—'} />
   const line = (row: (typeof rows)[number], sub: boolean) => (
     <tr key={row.categoryId}>
-      <td className={sub ? 'stats__sub' : undefined}>
+      <td className={nameCellClass(row.name ?? UNKNOWN_CATEGORY, sub)}>
         {row.name ?? UNKNOWN_CATEGORY}
         {row.background > 0 && <span className="muted"> · {backgroundText(row.background)}</span>}
       </td>
@@ -148,7 +153,7 @@ export function PeriodTime({
 
   const table = rows.length > 0 && (
     <>
-      <table className="stats">
+      <table className="stats stats--wrap">
         {compare && (
           <thead>
             <tr>
@@ -163,7 +168,7 @@ export function PeriodTime({
             ? groups.map((group) => (
                 <Fragment key={group.key ?? ''}>
                   <tr className="stats__group">
-                    <td>{group.name ?? NO_GROUP}</td>
+                    <td className={nameCellClass(group.name ?? NO_GROUP)}>{group.name ?? NO_GROUP}</td>
                     <td className="num">{dash(groupMinutes(summary.byGroup, group.key))}</td>
                     {compare && (
                       <td className="num muted">{dash(before ? groupMinutes(before.byGroup, group.key) : 0)}</td>
@@ -198,6 +203,7 @@ export function PeriodTime({
           {compare.label}: {lowerFirst(periodLine(before))}
         </p>
       )}
+      {note && <p className="muted">{note}</p>}
       {chart ? (
         <>
           <Fold id={`${scope}:days`} title="По дням" summary={formatMinutes(summary.total)} sub>

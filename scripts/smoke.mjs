@@ -1398,6 +1398,8 @@ async function scenario() {
 
   await monthScenario()
 
+  await shiftsScenario()
+
   await stageSixScenario()
 
   await polishScenario()
@@ -2808,6 +2810,111 @@ async function monthScenario() {
   }
   await wholeShares()
   await phone(false)
+}
+
+/**
+ * «Что изменилось» (Р-122): фразы в обзоре недели с учётом за обе недели —
+ * те же числа, что в таблице; после пустой недели — сравнение с последней
+ * полной, даты названы и над таблицей; пустая и первая недели и неполный
+ * месяц — почему вывода нет; на 320 px с длинным названием ничего не уезжает.
+ * Свой учёт — марта 2022 года, прямо в базу страницы, и в конце убирается:
+ * остальной сценарий его не видит.
+ */
+async function shiftsScenario() {
+  const updatedAt = '2022-04-04T08:00:00.000Z'
+  const long = { id: 'smoke-long', updatedAt, name: 'Профессиональная переподготовка', order: 900, kind: 'useful' }
+  const games = { id: 'smoke-games', updatedAt, name: 'Настолки прогона', order: 901, kind: 'neutral' }
+  const time = []
+  const fill = (month, from, to, categoryId, minutes) => {
+    for (let day = from; day <= to; day++) {
+      const date = `2022-${month}-${String(day).padStart(2, '0')}`
+      time.push({ id: `smoke-${categoryId}-${date}`, updatedAt, date, categoryId, minutes })
+    }
+  }
+  // Недели: 7–13 — полная, 14–20 — полная, 21–27 — пустая, 28 марта – 3 апреля — полная.
+  fill('03', 7, 13, long.id, 100)
+  fill('03', 14, 19, long.id, 205)
+  fill('03', 14, 15, games.id, 90)
+  fill('03', 28, 31, long.id, 60)
+  fill('04', 1, 3, long.id, 60)
+  const store = (put) => run(`new Promise((done, fail) => {
+    const request = indexedDB.open('deluvremya')
+    request.onerror = () => fail(request.error)
+    request.onsuccess = () => {
+      const tx = request.result.transaction(['categories', 'time'], 'readwrite')
+      const apply = (name, list) => list.forEach((each) => ${put ? 'tx.objectStore(name).put(each)' : 'tx.objectStore(name).delete(each.id)'})
+      apply('categories', ${JSON.stringify([long, games])})
+      apply('time', ${JSON.stringify(time)})
+      tx.oncomplete = () => { request.result.close(); done(true) }
+      tx.onerror = () => fail(tx.error)
+    }
+  })`)
+  const seen = async (route) => {
+    await go(route)
+    return JSON.parse(await run(`JSON.stringify((() => {
+      const block = (title) => [...document.querySelectorAll('h2')].find((el) => el.textContent.trim() === title)?.closest('section')
+      const text = (el) => el?.innerText.replace(/\\s+/g, ' ').trim() ?? ''
+      const own = block('Что изменилось')
+      const time = block('Время недели') ?? block('Время месяца')
+      return {
+        first: document.querySelector('h2')?.textContent.trim() ?? '',
+        phrases: [...(own?.querySelectorAll('li') ?? [])].map(text),
+        text: text(own),
+        rows: [...(time?.querySelectorAll('table.stats tbody tr') ?? [])].map(text),
+        time: text(time),
+        wide: document.documentElement.scrollWidth,
+        view: document.documentElement.clientWidth,
+      }
+    })())`))
+  }
+
+  await store(true)
+  // Записанное мимо приложения экран увидит, только открывшись заново.
+  await go('/inbox')
+  await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 800, deviceScaleFactor: 1, mobile: false })
+  await send('Emulation.setScrollbarsHidden', { hidden: true })
+
+  const near = await seen('/review?week=2022-03-14')
+  check(
+    'обзор недели: «Что изменилось» — первым, фразами; числа — те же, что в таблице; на 320 px не шире окна — Р-122',
+    near.first === 'Что изменилось' &&
+      JSON.stringify(near.phrases) ===
+        JSON.stringify(['Профессиональная переподготовка — 20 ч 30 мин, было 11 ч 40 мин', 'Настолки прогона — 3 ч, раньше не было']) &&
+      has(near.text, 'По сравнению с прошлой неделей, 7–13 марта: учёт в 6 днях из 7 против 7 из 7') &&
+      near.rows.includes('Профессиональная переподготовка 20 ч 30 мин 11 ч 40 мин') &&
+      near.rows.includes('Настолки прогона 3 ч —') &&
+      !has(near.time, 'в таблице — прошлая неделя') &&
+      near.view === 320 &&
+      near.wide <= near.view,
+    JSON.stringify(near),
+  )
+
+  const far = await seen('/review?week=2022-03-28')
+  check(
+    'прошлая неделя без учёта — сравнение с последней полной: даты — под фразами и над таблицей — Р-122',
+    far.phrases[0] === 'Профессиональная переподготовка — 7 ч, было 20 ч 30 мин' &&
+      has(far.text, 'Прошлая неделя без учёта — сравнение с 14–20 марта: учёт в 7 днях из 7 против 6 из 7') &&
+      has(far.time, '«Что изменилось» — против 14–20 марта, в таблице — прошлая неделя'),
+    `${far.text}; ${far.time.slice(0, 200)}`,
+  )
+
+  const empty = await seen('/review?week=2022-03-21')
+  const alone = await seen('/review?week=2022-03-07')
+  const month = await seen('/month?m=2022-04')
+  check(
+    'вывода нет — сказано почему: пустая неделя, первая полная, неполный месяц — Р-122',
+    has(empty.text, 'Для вывода мало: учёт в 0 днях из 7') &&
+      has(alone.text, 'Сравнить пока не с чем: полных недель учёта — одна') &&
+      month.first === 'Что изменилось' &&
+      has(month.text, 'Для вывода мало: учёт в 3 днях из 30') &&
+      month.wide <= month.view,
+    `${empty.text}; ${alone.text}; ${month.text}`,
+  )
+
+  await send('Emulation.setScrollbarsHidden', { hidden: false })
+  await send('Emulation.clearDeviceMetricsOverride')
+  await store(false)
+  await go('/')
 }
 
 /**

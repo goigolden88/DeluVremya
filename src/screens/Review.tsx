@@ -10,6 +10,8 @@ import { RecallWeeks } from '../modules/notes/Recall.tsx'
 import { StaleReview } from '../modules/notes/StaleReview.tsx'
 import { useNotes } from '../modules/notes/useNotes.ts'
 import { PeriodTime } from '../modules/time/Period.tsx'
+import { shiftTableNote } from '../modules/time/shifts.ts'
+import { FirstShift, Shifts, useShifts } from '../modules/time/Shifts.tsx'
 import { WeekNorms } from '../modules/time/Week.tsx'
 import { WeekdayPattern } from '../modules/time/Weekdays.tsx'
 import { quoted } from '../ui/screenNames.ts'
@@ -41,6 +43,7 @@ export function Review() {
   const reviews = useReviews()
   const thresholds = useThresholds()
   const notes = useNotes()
+  const shifts = useShifts('week', week, today)
   /** С какого момента идёт обзор — чтобы сказать, сколько он занял. */
   const opened = useRef(Date.now())
   const [text, setText] = useState('')
@@ -117,6 +120,9 @@ export function Review() {
         </p>
       </header>
 
+      {/* Ради этого обзор и открывают: что изменилось — словами (Р-122). */}
+      <Shifts state={shifts} />
+
       {/* Неделя закрыла месяц — итоги месяца отсюда (Р-54): отдельного зова у них нет. */}
       {closed && (
         <section className="block">
@@ -139,6 +145,7 @@ export function Review() {
           today={today}
           scope="review"
           compare={{ period: weekPeriod(addDays(week, -7)), label: 'Прошлая неделя', own: 'Неделя' }}
+          note={shiftTableNote(shifts.report)}
         />
       </section>
 
@@ -242,6 +249,8 @@ export function ReviewCall({ today }: { today: DateStr }) {
   return (
     <section className="block">
       <h2>Обзор недели ждёт</h2>
+      {/* Первая из фраз «Что изменилось» — повод открыть (Р-122). */}
+      <FirstShift week={week} today={today} />
       <p className="muted">{formatPeriod(weekPeriod(week))} — шаги по порядку, минут на {REVIEW_MINUTES}.</p>
       <p>
         <Link className="btn btn--primary" to="/review">
