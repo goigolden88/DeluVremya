@@ -9,9 +9,11 @@ import { PlanPeriod } from '../modules/notes/PlanPeriod.tsx'
 import { RecallWeeks } from '../modules/notes/Recall.tsx'
 import { StaleReview } from '../modules/notes/StaleReview.tsx'
 import { useNotes } from '../modules/notes/useNotes.ts'
+import { calledByMeasure } from '../modules/time/measure.ts'
 import { PeriodTime } from '../modules/time/Period.tsx'
 import { shiftTableNote } from '../modules/time/shifts.ts'
 import { FirstShift, Shifts, useShifts } from '../modules/time/Shifts.tsx'
+import { useMeasure } from '../modules/time/useMeasure.ts'
 import { WeekNorms } from '../modules/time/Week.tsx'
 import { WeekdayPattern } from '../modules/time/Weekdays.tsx'
 import { quoted } from '../ui/screenNames.ts'
@@ -238,13 +240,15 @@ export function Review() {
 
 /**
  * Карточка на «Сегодня»: в воскресенье и понедельник, пока обзор недели
- * не проведён (Р-41). Звать только к одной неделе — долг не копится.
+ * не проведён (Р-41). Звать только к одной неделе — долг не копится. К неделе
+ * закончившегося замера зовёт его карточка, и второго зова нет (Р-123).
  */
 export function ReviewCall({ today }: { today: DateStr }) {
   const reviews = useReviews()
-  if (reviews.reviews === null) return null
+  const measure = useMeasure()
+  if (reviews.reviews === null || measure === null) return null
   const week = reviewCall(reviews.reviews, today)
-  if (week === null) return null
+  if (week === null || calledByMeasure(measure, week, today)) return null
 
   return (
     <section className="block">

@@ -72,10 +72,17 @@ const SCREENS = [
   { name: 'today-ahead', route: '/', ahead: true },
   // «Что изменилось» (Р-122): свой учёт за два месяца и воскресные часы —
   // потому после всех, см. `shiftsScreen`.
-  { name: 'shifts-today', route: '/', shifts: ['Обзор недели ждёт', 'раньше не было'] },
+  { name: 'shifts-today', route: '/', shifts: ['Обзор недели ждёт', 'Профессиональная переподготовка — 11 ч 5 мин, было 21 ч 35 мин'] },
   { name: 'shifts-review', route: '/review', shifts: ['По сравнению с прошлой неделей', 'раньше не было'] },
   { name: 'shifts-month', route: '/month?m=2026-09', shifts: ['Прошлый месяц без учёта — сравнение с 1–31 июля', 'в таблице — прошлый месяц'] },
   { name: 'shifts-time', route: '/time', shifts: ['Профессиональная переподготовка'] },
+  // Неделя-замер (Р-123): на том же учёте и в то же воскресенье, 18 октября;
+  // `measure` — понедельник замера в настройке, см. `measureScreen`.
+  { name: 'measure-start', route: '/time', measure: null, expect: ['Начнётся в понедельник, 19 октября', '5–11 октября'] },
+  { name: 'measure-waiting', route: '/time', measure: '2026-10-19', expect: ['Замер начнётся в понедельник, 19 октября', 'Отменить'] },
+  { name: 'measure-running', route: '/', measure: '2026-10-12', expect: ['Неделя-замер: день 7 из 7 · записано дней — 7', 'Обзор недели ждёт'] },
+  { name: 'measure-over', route: '/', measure: '2026-10-05', expect: ['Замер готов: учёт в 7 днях из 7', 'К обзору недели', 'Понятно'] },
+  { name: 'measure-few', route: '/', measure: '2026-08-10', expect: ['Записан 1 день из 7: для вывода мало', 'Повторить со следующей недели'] },
 ]
 
 /** Где искать ссылку на замысел: экраны, которые называют замыслы по имени. */
@@ -630,6 +637,11 @@ async function addShiftTime() {
   await quiet()
 }
 
+/** Есть ли слова на экране: заголовки блоков стили рисуют прописными, и регистр не в счёт. */
+function shown(text, part) {
+  return text.toLowerCase().includes(part.toLowerCase())
+}
+
 /** Экран с выводом: слова на месте, таблицы раскрыты — их ширина и меряется. */
 async function shiftsScreen({ name, route, shifts }) {
   place = name
@@ -642,9 +654,43 @@ async function shiftsScreen({ name, route, shifts }) {
     await quiet()
   }
   const text = await run(`document.querySelector('#root').innerText.replace(/\\u00A0/g, ' ')`)
-  for (const part of shifts) if (!text.includes(part)) problem(`нет «${part}»`)
+  for (const part of shifts) if (!shown(text, part)) problem(`нет «${part}»`)
   // Уже всего таблицам на 320 px — и глазам нужна она.
   await pass(name, 'open', [320])
+}
+
+/**
+ * Неделя-замер (Р-123): понедельник кладётся прямо в настройки демо-базы, у
+ * неполной недели — один свой блок. На «Учёте» раскрыт её блок. Сверх общего
+ * замера — высота под палец.
+ */
+async function measureScreen({ name, route, measure, expect }) {
+  place = name
+  await resize(WIDTHS[1])
+  const block = {
+    id: '01SHOTSMEASURE', updatedAt: '2026-10-15T08:00:00.000Z', date: '2026-08-12', categoryId: '01SHOTSSTUDY', minutes: 45,
+  }
+  await run(`new Promise((done, fail) => {
+    const request = indexedDB.open('deluvremya-demo')
+    request.onerror = () => fail(request.error)
+    request.onsuccess = () => {
+      const tx = request.result.transaction(['settings', 'time'], 'readwrite')
+      tx.objectStore('settings').put({ key: 'measureWeek', value: { from: ${JSON.stringify(measure)}, last: null } })
+      tx.objectStore('time').put(${JSON.stringify(block)})
+      tx.oncomplete = () => { request.result.close(); done(true) }
+      tx.onerror = () => fail(tx.error)
+    }
+  })`)
+  await go('/help')
+  await go(route)
+  await run(`[...document.querySelectorAll('.fold__btn[aria-expanded="false"]')]
+    .find((el) => el.textContent.trim() === 'Неделя-замер')?.click()`)
+  await quiet()
+  const text = await run(`document.querySelector('#root').innerText.replace(/\\u00A0/g, ' ')`)
+  for (const part of expect) if (!shown(text, part)) problem(`нет «${part}»`)
+  await pass(name, 'open', [320])
+  const own = route === '/time' ? 'section:has([name=measure-remind])' : 'section:has(> .lead)'
+  await touchable(name, `${own} .btn, ${own} .work-toggle, ${own} .feed__row`)
 }
 
 async function go(route) {
@@ -816,8 +862,8 @@ async function scenario(url) {
   const goal = chosen.some(({ route }) => route === null) ? await findGoal() : null
 
   for (const view of VIEWS) {
-    for (const { name, route, bell, fold, done, draft, ahead, shifts } of chosen) {
-      if (bell || done || draft || ahead || shifts || (fold && view === 'all')) continue
+    for (const { name, route, bell, fold, done, draft, ahead, shifts, measure } of chosen) {
+      if (bell || done || draft || ahead || shifts || measure !== undefined || (fold && view === 'all')) continue
       place = `${name}, ${view}`
       await resize(WIDTHS[1])
       await go(route ?? goal)
@@ -841,8 +887,10 @@ async function scenario(url) {
   for (const each of chosen) if (each.draft) await draftScreen(each)
   for (const each of chosen) if (each.ahead) await aheadScreen(each)
   const shifted = chosen.filter(({ shifts }) => shifts)
-  if (shifted.length > 0) await addShiftTime()
+  const measured = chosen.filter(({ measure }) => measure !== undefined)
+  if (shifted.length + measured.length > 0) await addShiftTime()
   for (const each of shifted) await shiftsScreen(each)
+  for (const each of measured) await measureScreen(each)
 }
 
 // ─── Прогон ────────────────────────────────────────────────────────────────

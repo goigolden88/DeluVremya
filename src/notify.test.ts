@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Review, TimeBlock } from './app/model.ts'
+import { NO_MEASURE, type MeasureSettings } from './modules/time/measure.ts'
 import { addDays, type DateStr } from './shared/core/dates.ts'
 import { DAY_KEYS, REMINDER_TAG, settleTopics } from './shared/notify.ts'
 import { DAY_TOPIC, LAST_CALL, REMIND_TIME, REVIEW_KEYS, REVIEW_TOPIC, reminders, topicsOn } from './notify.ts'
@@ -35,8 +36,8 @@ function block(date: DateStr, extra: Partial<TimeBlock> = {}): TimeBlock {
 }
 
 /** Что дошло бы до человека в этот день: темы — здешние, молчание — ядра. */
-function heard(blocks: TimeBlock[], day: DateStr, reviews: Review[] = []) {
-  const [unfilled, review] = settleTopics(topicsOn({ blocks, reviews, screen: 'Учёт' }, day), day)
+function heard(blocks: TimeBlock[], day: DateStr, reviews: Review[] = [], measure?: MeasureSettings) {
+  const [unfilled, review] = settleTopics(topicsOn({ blocks, reviews, screen: 'Учёт', measure }, day), day)
   return { day: unfilled?.notice ?? null, review: review?.notice ?? null }
 }
 
@@ -84,6 +85,50 @@ describe('тишина после трёх пустых дней — Р-118', ()
     const ahead = [...blocks, block(addDays(MONDAY, 9)), block(addDays(MONDAY, 3), { deleted: true })]
     expect(heard(ahead, addDays(MONDAY, 3)).day?.body).toContain(LAST_CALL)
     expect(heard(ahead, addDays(MONDAY, 4)).day).toBeNull()
+  })
+})
+
+describe('неделя-замер — Р-123', () => {
+  const measure = (remindOnly: boolean): MeasureSettings => ({ ...NO_MEASURE, from: MONDAY, remindOnly })
+  /** Вчерашний учёт перед каждым из дней: тишина ни при чём. */
+  const steady = (day: DateStr) => [block(addDays(day, -1))]
+
+  it('вне замера: без отметки — как сейчас, с отметкой — молчит', () => {
+    for (const day of [addDays(MONDAY, -1), addDays(SUNDAY, 1)]) {
+      expect(heard(steady(day), day, [], measure(false)).day).not.toBeNull()
+      expect(heard(steady(day), day, [], measure(true)).day).toBeNull()
+    }
+  })
+
+  it('отметка стоит, а замера нет — молчит, пока не снимут', () => {
+    expect(heard(steady(MONDAY), MONDAY, [], { ...NO_MEASURE, remindOnly: true }).day).toBeNull()
+  })
+
+  it('в день замера: пустой — напоминает, записанный — нет', () => {
+    for (const day of [MONDAY, SUNDAY]) {
+      expect(heard(steady(day), day, [], measure(true)).day?.title).toBe('Сегодня ничего не учтено')
+      expect(heard([block(day)], day, [], measure(true)).day).toBeNull()
+    }
+  })
+
+  it('после долгой паузы и на пустой базе зовёт с понедельника; счёт пустых дней — заново', () => {
+    for (const blocks of [[], [block(addDays(MONDAY, -40))]]) {
+      expect(heard(blocks, addDays(MONDAY, -1), [], measure(false)).day).toBeNull()
+      expect(heard(blocks, MONDAY, [], measure(false)).day?.body).not.toContain(LAST_CALL)
+      expect(heard(blocks, MONDAY, [], measure(false)).day).not.toBeNull()
+      expect(heard(blocks, addDays(MONDAY, 2), [], measure(false)).day?.body).toContain(LAST_CALL)
+      expect(heard(blocks, addDays(MONDAY, 3), [], measure(false)).day).toBeNull()
+      expect(heard(blocks, addDays(SUNDAY, 2), [], measure(false)).day).toBeNull()
+    }
+  })
+
+  it('зов к обзору о замере не знает', () => {
+    const blocks = [block(addDays(SUNDAY, -1))]
+    for (const day of [SUNDAY, addDays(SUNDAY, 1)]) {
+      expect(heard(blocks, day, [], measure(true)).review).toEqual(heard(blocks, day).review)
+    }
+    // Давняя пауза: в понедельник замера обзор прошлой недели по-прежнему молчит.
+    expect(heard([block(addDays(MONDAY, -5))], MONDAY, [], measure(false)).review).toBeNull()
   })
 })
 

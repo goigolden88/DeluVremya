@@ -113,6 +113,18 @@
   overflow-wrap: anywhere;
 }
 
+/* Неделя-замер (Р-123) — строка над учётом: заметнее серого, тише карточки. */
+.measure-line {
+  margin: 16px 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+/* «Повторить со следующей недели» на 320 px — в две строки, с воздухом. */
+.measure-actions .btn {
+  padding-block: 8px;
+}
+
 .facts {
   display: grid;
   grid-template-columns: auto 1fr;
