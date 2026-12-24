@@ -1,4 +1,4 @@
-import { Fragment } from 'react'
+import { Fragment, useSyncExternalStore } from 'react'
 import {
   formatMonth,
   monthName,
@@ -10,6 +10,7 @@ import {
 } from '../../shared/core/dates.ts'
 import { BarChart, MiniBars } from '../../shared/ui/BarChart.tsx'
 import { Fold } from '../../shared/ui/Fold.tsx'
+import { Amount } from './Amount.tsx'
 import { byGroup, groupMinutes, hasGroups } from './groups.ts'
 import {
   backgroundText,
@@ -17,6 +18,7 @@ import {
   kindLine,
   lowerFirst,
   MONTH_RUNNING,
+  nameCellClass,
   NO_GROUP,
   periodLine,
   runningMonthLine,
@@ -31,6 +33,26 @@ import { useSpecials } from './useSpecials.ts'
 
 /** Деления оси — целыми часами. */
 const HOUR = 60
+
+/**
+ * Телефон: таблицы года ужимаются (`stats--wrap`). На планшете и компьютере
+ * места хватает, и они остаются просторными. Запросом из кода, а не из стилей:
+ * ширину малых столбиков ядро берёт числом.
+ */
+const PHONE = '(max-width: 599px)'
+
+/** Ширина малых столбиков на телефоне; шире — как у ядра. */
+const PHONE_BARS = 72
+
+function onPhoneChange(changed: () => void): () => void {
+  const query = window.matchMedia(PHONE)
+  query.addEventListener('change', changed)
+  return () => query.removeEventListener('change', changed)
+}
+
+function usePhone(): boolean {
+  return useSyncExternalStore(onPhoneChange, () => window.matchMedia(PHONE).matches)
+}
 
 function capitalized(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1)
@@ -58,6 +80,7 @@ export function YearTime({
   const catalog = useCatalog()
   const time = useBlocks()
   const specials = useSpecials()
+  const phone = usePhone()
   if (!ready(catalog, time, specials)) return <Unready catalog={catalog} time={time} specials={specials} />
 
   const data = yearTime(time.blocks, catalog.categories, year, today, specials.specials)
@@ -83,9 +106,12 @@ export function YearTime({
   const groups = hasGroups(catalog.categories)
     ? byGroup(data.categories, catalog.categories, (row) => row.categoryId)
     : null
+  const tableClass = phone ? 'stats stats--wrap' : 'stats'
+  const dash = (minutes: number) => <Amount text={minutes > 0 ? formatMinutes(minutes) : '—'} />
   const bars = (values: number[]) => (
     <td className="minibars-cell">
       <MiniBars
+        {...(phone ? { width: PHONE_BARS } : {})}
         values={values}
         titles={values.map((minutes, index) => `${MONTHS_SHORT[index] ?? ''}: ${formatMinutes(minutes)}`)}
       />
@@ -93,12 +119,12 @@ export function YearTime({
   )
   const line = (row: (typeof data.categories)[number], sub: boolean) => (
     <tr key={row.categoryId}>
-      <td className={sub ? 'stats__sub' : undefined}>
+      <td className={nameCellClass(row.name ?? UNKNOWN_CATEGORY, sub)}>
         {row.name ?? UNKNOWN_CATEGORY}
         {row.background > 0 && <span className="muted"> · {backgroundText(row.background)}</span>}
       </td>
       {bars(row.byMonth)}
-      <td className="num">{row.minutes > 0 ? formatMinutes(row.minutes) : '—'}</td>
+      <td className="num">{dash(row.minutes)}</td>
     </tr>
   )
 
@@ -117,7 +143,7 @@ export function YearTime({
 
       {past.length > 0 && (
         <Fold id="year:months" title="Месяцы таблицей" folded sub>
-          <table className="stats">
+          <table className={tableClass}>
             <thead>
               <tr>
                 <th />
@@ -129,10 +155,17 @@ export function YearTime({
               {past.map(({ month, summary }) => (
                 <tr key={month}>
                   <td>{capitalized(monthName(Number(month.slice(5, 7))))}</td>
-                  <td className="num">{summary.count > 0 ? formatMinutes(summary.total) : '—'}</td>
+                  <td className="num">{dash(summary.total)}</td>
                   <td className="num muted">
-                    {summary.days} из {summary.elapsedDays}
-                    {summary.specialDays > 0 && ` · особых ${summary.specialDays}`}
+                    <span className="amount">
+                      {summary.days} из {summary.elapsedDays}
+                    </span>
+                    {summary.specialDays > 0 && (
+                      <>
+                        {phone ? <br /> : ' · '}
+                        <span className="amount">особых {summary.specialDays}</span>
+                      </>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -153,7 +186,7 @@ export function YearTime({
 
       {data.categories.length > 0 && (
         <Fold id="year:by-months" title="По месяцам" summary={data.categories.length} folded sub>
-          <table className="stats">
+          <table className={tableClass}>
             <tbody>
               {groups
                 ? groups.map((group) => {
@@ -162,9 +195,9 @@ export function YearTime({
                     return (
                       <Fragment key={group.key ?? ''}>
                         <tr className="stats__group">
-                          <td>{group.name ?? NO_GROUP}</td>
+                          <td className={nameCellClass(group.name ?? NO_GROUP)}>{group.name ?? NO_GROUP}</td>
                           {bars(months)}
-                          <td className="num">{total > 0 ? formatMinutes(total) : '—'}</td>
+                          <td className="num">{dash(total)}</td>
                         </tr>
                         {group.items.map((row) => line(row, true))}
                       </Fragment>

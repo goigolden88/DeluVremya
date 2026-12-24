@@ -99,6 +99,9 @@ const SCREENS = [
   { name: 'measure-running', route: '/', measure: '2026-10-12', expect: ['Неделя-замер: день 7 из 7 · записано дней — 7', 'Обзор недели ждёт'] },
   { name: 'measure-over', route: '/', measure: '2026-10-05', expect: ['Замер готов: учёт в 7 днях из 7', 'К обзору недели', 'Понятно'] },
   { name: 'measure-few', route: '/', measure: '2026-08-10', expect: ['Записан 1 день из 7: для вывода мало', 'Повторить со следующей недели'] },
+  // Год с сотнями часов в месяце и особыми днями: дописывает учёт за девять
+  // месяцев — потому последним, см. `yearScreen`.
+  { name: 'year-long', route: '/year', yearly: ['Профессиональная переподготовка', '204 ч 58 мин', '17 из 17', 'особых 13'] },
 ]
 
 /** Где искать ссылку на замысел: экраны, которые называют замыслы по имени. */
@@ -126,18 +129,12 @@ const LABEL = 'надпись шире места'
  * Нарушения, которые уже есть: их разберёт аудит, код выхода они не портят.
  * Строка — экран, вид, ширины, что не так и текст элемента, как в выводе.
  * Починили — строка убирается: команда сама скажет, что нарушения больше нет.
+ * Вид строки: `{ name: 'year', view: 'all', widths: [320], kind: SCROLL, text: 'страница' }`.
  *
- * Причина у всех — таблицы года шире телефона. «Заметки» — последняя вкладка: панель
- * растягивается вслед за страницей. Снято на Linux: на другой системе шрифт
- * другой ширины, и набор может отличаться.
+ * Сейчас пусто. Меряется на Linux: на другой системе шрифт другой ширины,
+ * и набор может отличаться.
  */
-const MONTHS_TABLE = 'Учтено Дней с учётом Январь — 0 из 31 Февраль — 0 из 28 Март'
-const KNOWN = [
-  { name: 'year', view: 'all', widths: [320, 360], kind: SCROLL, text: 'страница' },
-  { name: 'year', view: 'all', widths: [320, 360], kind: EDGE, text: MONTHS_TABLE },
-  { name: 'year', view: 'all', widths: [320], kind: EDGE, text: 'Движение 10 ч 15 мин Зарядка 3 ч 15 мин Прогулка 7 ч Развити' },
-  { name: 'year', view: 'all', widths: [320, 360], kind: EDGE, text: 'Заметки' },
-]
+const KNOWN = []
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
 
@@ -921,6 +918,64 @@ async function measureScreen({ name, route, measure, expect }) {
   await touchable(name, `${own} .btn, ${own} .work-toggle, ${own} .feed__row`)
 }
 
+/** Телефон — уже стольких пикселей; у́же стольких малые столбики года не бывают. */
+const PHONE = 600
+const MIN_BARS = 64
+
+/**
+ * «Итоги года», когда часов сотни: самая длинная категория — каждый день с января
+ * по сентябрь, в июне тринадцать особых дней. Раскрыты все блоки. Сверх общего
+ * замера, на телефоне: «особых» — под днями с учётом, столбики — у каждой строки
+ * и не у́же положенного.
+ */
+async function yearScreen({ name, route, yearly }) {
+  place = name
+  await resize(WIDTHS[1])
+  const updatedAt = '2026-10-15T08:00:00.000Z'
+  const time = []
+  for (const day = new Date('2026-01-01T00:00:00Z'); day < new Date('2026-10-01T00:00:00Z'); day.setUTCDate(day.getUTCDate() + 1)) {
+    const date = day.toISOString().slice(0, 10)
+    time.push({ id: `01SHOTSYEAR${date}`, updatedAt, date, categoryId: '01SHOTSSTUDY', minutes: date.startsWith('2026-04') ? 409 : 397 })
+  }
+  // Ровно 204 ч 58 мин в апреле: и часы, и минуты — в самую длинную надпись.
+  time.find(({ date }) => date === '2026-04-30').minutes += 28
+  const special = { id: '01SHOTSTRIP', updatedAt, from: '2026-06-01', to: '2026-06-13', title: 'Поездка' }
+  await run(`new Promise((done, fail) => {
+    const request = indexedDB.open('deluvremya-demo')
+    request.onerror = () => fail(request.error)
+    request.onsuccess = () => {
+      const tx = request.result.transaction(['time', 'specials'], 'readwrite')
+      for (const each of ${JSON.stringify(time)}) tx.objectStore('time').put(each)
+      tx.objectStore('specials').put(${JSON.stringify(special)})
+      tx.oncomplete = () => { request.result.close(); done(true) }
+      tx.onerror = () => fail(tx.error)
+    }
+  })`)
+  await go('/help')
+  await go(route)
+  await checkOpened(route)
+  await unfoldAll()
+  const text = await run(`document.querySelector('#root').innerText.replace(/\\s+/g, ' ')`)
+  for (const part of yearly) if (!shown(text, part)) problem(`нет «${part}»`)
+  await pass(name, 'all', [320, 390, 1280])
+  for (const size of WIDTHS.filter(({ width }) => width < PHONE)) {
+    place = `${name}, ${size.width} px`
+    await resize(size)
+    await quiet()
+    const seen = JSON.parse(await run(`JSON.stringify((() => {
+      const rows = [...document.querySelectorAll('tr:has(.minibars-cell)')]
+      const cell = [...document.querySelectorAll('table.stats td')].find((el) => el.innerText.includes('особых'))
+      return {
+        bars: rows.length,
+        narrow: rows.filter((row) => !(row.querySelector('.minibars')?.getBoundingClientRect().width >= ${MIN_BARS})).length,
+        special: cell?.innerText.split('\\n').map((line) => line.trim()) ?? [],
+      }
+    })())`))
+    if (seen.bars === 0 || seen.narrow > 0) problem(`строк со столбиками ${seen.bars}, без них или уже ${MIN_BARS} px — ${seen.narrow}`)
+    if (seen.special.join('|') !== '17 из 17|особых 13') problem(`особые дни не второй строкой: «${seen.special.join('|')}»`)
+  }
+}
+
 async function go(route) {
   await run(`location.hash = ${JSON.stringify(route)}`)
   await quiet()
@@ -1090,8 +1145,8 @@ async function scenario(url) {
   const goal = chosen.some(({ route }) => route === null) ? await findGoal() : null
 
   for (const view of VIEWS) {
-    for (const { name, route, bell, fold, work, done, draft, past, stuck, ahead, shifts, measure } of chosen) {
-      if (bell || work || done || draft || past || stuck || ahead || shifts || measure !== undefined || (fold && view === 'all')) continue
+    for (const { name, route, bell, fold, work, done, draft, past, stuck, ahead, shifts, yearly, measure } of chosen) {
+      if (bell || work || done || draft || past || stuck || ahead || shifts || yearly ||measure !== undefined || (fold && view === 'all')) continue
       place = `${name}, ${view}`
       await resize(WIDTHS[1])
       await go(route ?? goal)
@@ -1119,9 +1174,11 @@ async function scenario(url) {
   for (const each of chosen) if (each.ahead) await aheadScreen(each)
   const shifted = chosen.filter(({ shifts }) => shifts)
   const measured = chosen.filter(({ measure }) => measure !== undefined)
-  if (shifted.length + measured.length > 0) await addShiftTime()
+  const years = chosen.filter(({ yearly }) => yearly)
+  if (shifted.length + measured.length + years.length > 0) await addShiftTime()
   for (const each of shifted) await shiftsScreen(each)
   for (const each of measured) await measureScreen(each)
+  for (const each of years) await yearScreen(each)
 }
 
 // ─── Прогон ────────────────────────────────────────────────────────────────
