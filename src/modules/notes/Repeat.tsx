@@ -32,7 +32,7 @@ function describe(error: unknown): string {
 }
 
 /** Ссылка на образец на «Заметках»: блок «Повторы» раскроется сам. */
-function patternLink(id: string): string {
+export function patternLink(id: string): string {
   return `/inbox?open=${encodeURIComponent(id)}`
 }
 

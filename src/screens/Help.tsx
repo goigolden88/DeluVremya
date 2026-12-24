@@ -2,7 +2,8 @@ import { days, plural, timeSpan } from '../shared/core/dates.ts'
 import { QUIET_MS, RETRY_MS } from '../shared/core/sync.ts'
 import { ASK_SPANS } from '../shared/core/ask.ts'
 import { RECALL_WEEKS, STALE_BATCH } from '../modules/notes/review.ts'
-import { EVERY_NAMES, RARE_STEP, RARE_WEEKDAYS, REPEAT_EVERY } from '../modules/notes/repeat.ts'
+import { AHEAD_TITLE, FREE } from '../modules/notes/labels.ts'
+import { AHEAD_DAYS, EVERY_NAMES, RARE_STEP, RARE_WEEKDAYS, REPEAT_EVERY } from '../modules/notes/repeat.ts'
 import { REPEAT_LABEL, REPEATS_TITLE } from '../modules/notes/Repeat.tsx'
 import { DAY_WINDOW } from '../modules/time/day.ts'
 import {
@@ -160,6 +161,14 @@ export function Help() {
           сегодня или обратно в неразобранное. Молча ничего не пропадает. Передумал — ↷ в строке пункта:
           на завтра, на любой день или обратно в неразобранное. Порядок пунктов — «↑ Выше» и «↓ Ниже» в карточке
           пункта.
+        </p>
+        <p>
+          «{AHEAD_TITLE}» на экране {quoted(names.today)} — ближайшие {days(AHEAD_DAYS)}, с завтрашнего: дела и повторы
+          каждого и сколько на него намечено; «{FREE}» — ничего. «+» у дня ставит дело сразу на него. ↻ — повтор: до
+          своего дня это не пункт, отметить, пропустить или перенести его заранее нельзя, тап ведёт к нему в
+          «{REPEATS_TITLE}». Повтор на каждый из этих дней — одной строкой сверху, но в сумме каждого дня он есть. Дело
+          на несколько дней стоит в своём первом дне и в сумму не входит. Дальше — только дни, на которые что-то
+          поставлено вами.
         </p>
         <p>
           Дело на несколько дней — «По какой день» в карточке пункта или прямо в карточке дела на «Заметках»,

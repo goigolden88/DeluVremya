@@ -8,6 +8,7 @@ import { notesLink, stateParts } from './feed.ts'
 import { goalIdOf, inboxOf, isUnsorted, tasksOfGoal } from './inbox.ts'
 import { dayPlan, mainOf, overdue } from './plan.ts'
 import {
+  AHEAD_DAYS,
   draftOfRule,
   dueOccurrences,
   editPattern,
@@ -30,6 +31,7 @@ import {
   stopPattern,
   toggleWeekday,
   toPattern,
+  weekAhead,
   weekdayOf,
 } from './repeat.ts'
 
@@ -209,6 +211,114 @@ describe('пункты дня', () => {
     expect(patternOf(made, [daily, made])).toBe(daily)
     expect(patternOf(made, [{ ...daily, deleted: true }, made])).toBeNull()
     expect(patternOf(note('x'), [daily])).toBeNull()
+  })
+})
+
+describe('«Впереди» — неделя по дням, с повторами — Р-121', () => {
+  const FROM = '2026-10-01'
+  /** Дни, под которыми стоит строка повтора. */
+  const shown = (notes: readonly Note[], today: string = TODAY) =>
+    weekAhead(notes, today)
+      .days.filter(({ repeats }) => repeats.length > 0)
+      .map(({ day }) => day)
+  const at = (notes: readonly Note[], day: string) => weekAhead(notes, TODAY).days.find((each) => each.day === day)
+  const nothing = { minutes: 0, estimated: 0, total: 0, spans: 0 }
+
+  it('пустая база — семь пустых дней с завтрашнего, через границу месяца', () => {
+    const week = weekAhead([], TODAY)
+    expect(week.daily).toEqual([])
+    expect(week.later).toEqual([])
+    expect(week.days.map(({ day }) => day)).toEqual([
+      '2026-10-26',
+      '2026-10-27',
+      '2026-10-28',
+      '2026-10-29',
+      '2026-10-30',
+      '2026-10-31',
+      '2026-11-01',
+    ])
+    expect(week.days.every(({ notes, repeats }) => notes.length + repeats.length === 0)).toBe(true)
+    expect(week.days.map(({ load }) => load)).toEqual(Array.from({ length: AHEAD_DAYS }, () => nothing))
+  })
+
+  it('недельный — в своих днях, как пункт дня', () => {
+    const weekly = pattern({ from: FROM, every: 'week', weekdays: [1, 3] }, { estMin: 20 })
+    expect(shown([weekly])).toEqual(['2026-10-26', '2026-10-28'])
+    expect(at([weekly], '2026-10-28')?.repeats).toEqual([occurrence(weekly, '2026-10-28')])
+  })
+
+  it('месячный: 31-е в коротком месяце — последний день; каждые N дней — через границу года', () => {
+    expect(shown([pattern({ from: FROM, every: 'month', monthDay: 31 })], '2026-11-25')).toEqual(['2026-11-30'])
+    expect(shown([pattern({ from: FROM, every: 'month', monthDay: 1 })], '2026-12-28')).toEqual(['2027-01-01'])
+    expect(shown([pattern({ from: '2026-12-30', every: 'days', step: 3 })], '2026-12-28')).toEqual(['2026-12-30', '2027-01-02'])
+  })
+
+  it('на все семь дней — одной строкой, а в сумме каждого дня', () => {
+    const daily = pattern({ from: FROM, every: 'days', step: 1 }, { estMin: 15 })
+    const everyWeekday = pattern({ from: FROM, every: 'week', weekdays: [1, 2, 3, 4, 5, 6, 7] }, { id: '01Q' })
+    const week = weekAhead([daily, everyWeekday], TODAY)
+    expect(week.daily.map((each) => each.id).sort()).toEqual(['01P', '01Q'])
+    expect(shown([daily, everyWeekday])).toEqual([])
+    expect(week.days.every(({ load }) => load.minutes === 15 && load.estimated === 1 && load.total === 2)).toBe(true)
+  })
+
+  it('«до» или начало посреди недели — не каждый день: строками в своих днях', () => {
+    const until = pattern({ from: FROM, until: '2026-10-27', every: 'days', step: 1 })
+    expect(weekAhead([until], TODAY).daily).toEqual([])
+    expect(shown([until])).toEqual(['2026-10-26', '2026-10-27'])
+    const from = pattern({ from: '2026-10-31', every: 'days', step: 1 })
+    expect(weekAhead([from], TODAY).daily).toEqual([])
+    expect(shown([from])).toEqual(['2026-10-31', '2026-11-01'])
+  })
+
+  it('«до» прошло, ещё не начался, правило не читается, остановлен — строки нет', () => {
+    expect(shown([pattern({ from: FROM, until: TODAY, every: 'days', step: 1 })])).toEqual([])
+    expect(shown([pattern({ from: '2026-11-02', every: 'days', step: 1 })])).toEqual([])
+    expect(shown([pattern({ from: FROM, every: 'week', weekdays: [] })])).toEqual([])
+    expect(shown([pattern({ from: FROM, every: 'days', step: 2 }, { deleted: true })])).toEqual([])
+  })
+
+  it('пункт этого дня уже есть — перенесён, сделан, удалён — второй строки нет', () => {
+    const weekly = pattern({ from: FROM, every: 'week', weekdays: [1, 3] }, { estMin: 20 })
+    const item = occurrence(weekly, '2026-10-28')
+    expect(shown([weekly, item])).toEqual(['2026-10-26'])
+    expect(at([weekly, item], '2026-10-28')?.load).toEqual({ minutes: 20, estimated: 1, total: 1, spans: 0 })
+    expect(shown([weekly, { ...item, plannedFor: '2026-10-29' }])).toEqual(['2026-10-26'])
+    expect(shown([weekly, { ...item, status: 'done', doneOn: TODAY }])).toEqual(['2026-10-26'])
+    expect(shown([weekly, { ...item, deleted: true }])).toEqual(['2026-10-26'])
+  })
+
+  it('пункт другого дня перенесён сюда — второй строки нет', () => {
+    const weekly = pattern({ from: FROM, every: 'week', weekdays: [1, 7] })
+    const moved = { ...occurrence(weekly, TODAY), plannedFor: '2026-10-26' }
+    expect(shown([weekly, moved])).toEqual(['2026-11-01'])
+    expect(at([weekly, moved], '2026-10-26')?.notes).toEqual([moved])
+    expect(shown([weekly, { ...moved, status: 'done', doneOn: TODAY }])).toEqual(['2026-11-01'])
+    // Удалённый пункт дня не держит.
+    expect(shown([weekly, { ...moved, deleted: true }])).toEqual(['2026-10-26', '2026-11-01'])
+  })
+
+  it('сумма дня: с оценками и без, дело на период — только в первом дне и не в сумме', () => {
+    const day = '2026-10-27'
+    const notes = [
+      note('a', { plannedFor: day, estMin: 90 }),
+      note('b', { plannedFor: day }),
+      note('c', { plannedFor: day, plannedTo: '2026-10-29', estMin: 600 }),
+      note('d', { plannedFor: day, status: 'done', doneOn: TODAY, estMin: 30 }),
+      pattern({ from: FROM, every: 'week', weekdays: [2] }, { estMin: 45 }),
+    ]
+    expect(at(notes, day)?.notes.map(({ id }) => id)).toEqual(['a', 'b', 'c'])
+    expect(at(notes, day)?.load).toEqual({ minutes: 135, estimated: 2, total: 3, spans: 1 })
+    expect(at(notes, '2026-10-28')?.load).toEqual(nothing)
+  })
+
+  it('дальше недели — только дни, поставленные рукой', () => {
+    const far = note('far', { plannedFor: '2026-11-02' })
+    const near = note('near', { plannedFor: '2026-11-01' })
+    const weekly = pattern({ from: FROM, every: 'week', weekdays: [1] })
+    const week = weekAhead([far, near, weekly], TODAY)
+    expect(week.later).toEqual([{ day: '2026-11-02', notes: [far] }])
+    expect(week.days.at(-1)?.notes).toEqual([near])
   })
 })
 

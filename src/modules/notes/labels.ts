@@ -20,7 +20,8 @@ import { quoted } from '../../ui/screenNames.ts'
 import type { GoalMove } from './goalPeriod.ts'
 import { ageDays, type GoalProgress } from './inbox.ts'
 import type { PlanFact, Repeat } from './period.ts'
-import { spanEnd, type Realism } from './plan.ts'
+import { spanEnd, type PlanLoad, type Realism } from './plan.ts'
+import { WEEKDAY_NAMES, weekdayOf, type WeekAhead } from './repeat.ts'
 
 /** Вид записи на переключателе и в карточке (Р-13, Р-31). */
 export const KIND_NAMES: Record<NoteKind, string> = {
@@ -207,6 +208,42 @@ export function dayText(day: string, today: DateStr): string {
   if (diff === -1) return 'вчера'
   if (diff === 1) return 'завтра'
   return formatDateLong(day)
+}
+
+/** День недели «Впереди» — с названием: «завтра, чт», «25 декабря 2026, пт» (Р-121). */
+export function aheadDayText(day: DateStr, today: DateStr): string {
+  return `${dayText(day, today)}, ${WEEKDAY_NAMES[weekdayOf(day) - 1] ?? ''}`
+}
+
+/** День или неделя, где ничего не намечено. */
+export const FREE = 'свободно'
+
+/**
+ * Сколько намечено на день впереди (Р-121): «3 дела · 2 ч 15 мин, без оценки — 1».
+ * Дела на период в сумму не входят, как в реализме, — названы отдельно.
+ */
+export function aheadLoadText(load: PlanLoad): string {
+  const parts: string[] = []
+  if (load.total > 0) {
+    const bare = load.total - load.estimated
+    parts.push(tasksText(load.total))
+    if (load.estimated === 0) parts.push('без оценки')
+    else parts.push(durationText(load.minutes) + (bare > 0 ? `, без оценки — ${bare}` : ''))
+  }
+  if (load.spans > 0) parts.push(`${tasksText(load.spans)} на период`)
+  return parts.length > 0 ? parts.join(' · ') : FREE
+}
+
+/**
+ * Итог блока «Впереди» — виден и у свёрнутого: «завтра 3 · за неделю 9».
+ * Неделя пуста, а дальше дела есть — сказано и то и другое.
+ */
+export function aheadSummary(ahead: WeekAhead): string {
+  const counts = ahead.days.map(({ load }) => load.total + load.spans)
+  const week = counts.reduce((sum, count) => sum + count, 0)
+  if (week > 0) return `завтра ${counts[0] || FREE} · за неделю ${week}`
+  const later = ahead.later.reduce((sum, group) => sum + group.notes.length, 0)
+  return later > 0 ? `неделя свободна · дальше ${later}` : FREE
 }
 
 /** Над хвостом прошлых дней: сколько ждут решения (Р-34). */

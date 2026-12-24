@@ -68,6 +68,8 @@ const SCREENS = [
   // после чужих экранов, см. `draftScreen`.
   { name: 'today-draft', route: '/', draft: 'links' },
   { name: 'time-draft', route: '/time', draft: 'written' },
+  // «Впереди» (Р-121): свои дела на неделю — потому последним, см. `aheadScreen`.
+  { name: 'today-ahead', route: '/', ahead: true },
 ]
 
 /** Где искать ссылку на замысел: экраны, которые называют замыслы по имени. */
@@ -538,6 +540,52 @@ async function draftScreen({ name, route, draft }) {
   for (const part of ['из них по черновику', 'Записано по черновику']) if (!text.includes(part)) problem(`нет «${part}»`)
 }
 
+/**
+ * «Впереди» (Р-121): неделя с делами, повторами, делом на период, свободными
+ * днями и днём дальше недели; у свободного дня раскрыто «+». Прочие блоки
+ * свёрнуты — снимок про этот. Сверх общего замера — высота под палец.
+ */
+async function aheadScreen({ name, route }) {
+  place = name
+  await resize(WIDTHS[1])
+  const task = (id, text, plannedFor, more = {}) => ({
+    id, updatedAt: '2026-10-15T08:00:00.000Z', text, kind: 'task', capturedOn: '2026-10-15', plannedFor, status: 'open', ...more,
+  })
+  const notes = [
+    task('01SHOTSA1', 'Забрать документы из многофункционального центра', '2026-10-16', { estMin: 90 }),
+    task('01SHOTSA2', 'Купить корм', '2026-10-16'),
+    task('01SHOTSA3', 'Собрать отчёт за квартал', '2026-10-19', { estMin: 135 }),
+    task('01SHOTSA4', 'Подготовить поездку', '2026-10-19', { plannedTo: '2026-10-21', estMin: 300 }),
+    task('01SHOTSA5', 'Продлить страховку', '2026-11-05', { estMin: 30 }),
+  ]
+  await run(`new Promise((done, fail) => {
+    const request = indexedDB.open('deluvremya-demo')
+    request.onerror = () => fail(request.error)
+    request.onsuccess = () => {
+      const tx = request.result.transaction('notes', 'readwrite')
+      for (const each of ${JSON.stringify(notes)}) tx.objectStore('notes').put(each)
+      tx.oncomplete = () => { request.result.close(); done(true) }
+      tx.onerror = () => fail(tx.error)
+    }
+  })`)
+  await go('/help')
+  await go(route)
+  await run(`[...document.querySelectorAll('.fold__btn')].forEach((el) => {
+    if ((el.textContent.trim() === 'Впереди') !== (el.getAttribute('aria-expanded') === 'true')) el.click()
+  })`)
+  await quiet()
+  // Второй день — суббота, дел на неё нет.
+  await run(`document.querySelectorAll('.ahead__day')[1]?.querySelector('.icon-btn')?.click()`)
+  await quiet()
+  const block = `document.querySelector('.ahead__day')?.closest('section')`
+  const text = await run(`(${block}?.innerText ?? '').replace(/\\u00A0/g, ' ')`)
+  for (const part of ['Каждый день:', 'Полить цветы', 'дело на период', 'без оценки — ', '5 ноября 2026']) {
+    if (!text.includes(part)) problem(`нет «${part}»`)
+  }
+  await pass(name, 'open')
+  await touchable(name, '.ahead__day button, .ahead__day a, .ahead__day input, .ahead__daily a')
+}
+
 async function go(route) {
   await run(`location.hash = ${JSON.stringify(route)}`)
   await quiet()
@@ -707,8 +755,8 @@ async function scenario(url) {
   const goal = chosen.some(({ route }) => route === null) ? await findGoal() : null
 
   for (const view of VIEWS) {
-    for (const { name, route, bell, fold, done, draft } of chosen) {
-      if (bell || done || draft || (fold && view === 'all')) continue
+    for (const { name, route, bell, fold, done, draft, ahead } of chosen) {
+      if (bell || done || draft || ahead || (fold && view === 'all')) continue
       place = `${name}, ${view}`
       await resize(WIDTHS[1])
       await go(route ?? goal)
@@ -730,6 +778,7 @@ async function scenario(url) {
   if (marks.length > 0) await addPreviousTime()
   for (const each of marks) await doneScreen(each)
   for (const each of chosen) if (each.draft) await draftScreen(each)
+  for (const each of chosen) if (each.ahead) await aheadScreen(each)
 }
 
 // ─── Прогон ────────────────────────────────────────────────────────────────

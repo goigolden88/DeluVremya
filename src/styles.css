@@ -764,6 +764,83 @@ span.plan-item__text {
   margin: 4px 0 10px;
 }
 
+/* Впереди (Р-121): неделя по дням. День и сколько намечено — рядом, на узком
+   телефоне сумма уходит под день; «+» стоит у правого края всегда. */
+.ahead__day {
+  padding: 4px 0 8px;
+}
+
+.ahead__later {
+  margin-top: 16px;
+}
+
+.ahead__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+}
+
+.ahead__title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  font-size: 13px;
+}
+
+.ahead__title .unit__name {
+  margin: 0;
+  color: var(--text);
+}
+
+.ahead__add {
+  margin-top: 8px;
+}
+
+/* Строка повтора — ссылка на него, а не кнопка карточки: пункта ещё нет. */
+.ahead__repeat {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: inherit;
+  text-decoration: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.ahead__repeat > [role='img'],
+.ahead__daily [role='img'] {
+  flex: none;
+  color: var(--accent);
+}
+
+.ahead__repeat-text {
+  min-width: 0;
+}
+
+.ahead__daily {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 8px;
+  font-size: 15px;
+}
+
+.ahead__daily-item {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Под палец: названия короткие, а строка — 44 пикселя. */
+.ahead__daily-item a {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  min-height: 44px;
+}
+
 /* Итоги и история (Р-71): каждая ссылка — своя карточка, видно, что это
    разные экраны. */
 .link-cards {

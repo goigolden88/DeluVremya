@@ -6,9 +6,7 @@ import { Fold } from '../../shared/ui/Fold.tsx'
 import { useFold } from '../../shared/ui/useFold.ts'
 import { inboxOf } from './inbox.ts'
 import {
-  AHEAD_TITLE,
   ageText,
-  dayText,
   DONE_OFF_PLAN_TITLE,
   FROM_UNSORTED_TITLE,
   MAIN_TITLE,
@@ -22,7 +20,6 @@ import {
   TO_UNSORTED,
 } from './labels.ts'
 import {
-  ahead,
   dayPlan,
   doneOffPlan,
   makeMain,
@@ -34,6 +31,7 @@ import {
   withoutMain,
   withPlan,
 } from './plan.ts'
+import { PlanAhead } from './PlanAhead.tsx'
 import { PlanRow } from './PlanItem.tsx'
 import { PlanTemplates } from './PlanTemplates.tsx'
 import { dueOccurrences, missedOccurrences, patternOf } from './repeat.ts'
@@ -48,7 +46,7 @@ function describe(error: unknown): string {
 
 /**
  * План дня на «Сегодня» (Р-33): хвост прошлых дней, главное, пункты,
- * реализм, дела из неразобранного, будущие пункты, сделанное вне плана.
+ * реализм, дела из неразобранного, неделя впереди (Р-121), сделанное вне плана.
  *
  * `left` — сколько минут осталось от окна дня. Окно — дело учёта времени,
  * а модули друг о друге не знают: число передаёт экран (Р-35).
@@ -98,8 +96,6 @@ export function PlanDay({
   const all = read.notes
   const plan = dayPlan(all, today)
   const tail = overdue(all, today)
-  const later = ahead(all, today)
-  const laterCount = later.reduce((sum, group) => sum + group.notes.length, 0)
   const offPlan = doneOffPlan(all, today)
   const tasks = inboxOf(all).filter((note) => note.kind === 'task')
   const verdict = realism(plan.all, left)
@@ -307,20 +303,11 @@ export function PlanDay({
         </Fold>
       )}
 
-      {later.length > 0 && (
-        <Fold id="today:ahead" title={AHEAD_TITLE} summary={laterCount} folded>
-          {later.map((group) => (
-            <div key={group.day} className="month-group">
-              <h3 className="unit__name">{dayText(group.day, today)}</h3>
-              <ul className="plain">
-                {group.notes.map((note) => (
-                  <PlanRow key={note.id} {...common(note)} below={undefined} move />
-                ))}
-              </ul>
-            </div>
-          ))}
-        </Fold>
-      )}
+      <PlanAhead
+        notes={all}
+        today={today}
+        row={(note) => <PlanRow key={note.id} {...common(note)} below={undefined} move />}
+      />
 
       {offPlan.length > 0 && (
         <Fold id={OFF_PLAN_FOLD} title={DONE_OFF_PLAN_TITLE} summary={offPlan.length} folded>
