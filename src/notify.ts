@@ -16,7 +16,9 @@
 
 import { db, sync } from './app/core.ts'
 import type { Review, TimeBlock } from './app/model.ts'
-import { lastEntry, unfilledNotice, type Notice } from './modules/time/remind.ts'
+import { NO_MEASURE, type MeasureSettings } from './modules/time/measure.ts'
+import { readMeasure } from './modules/time/measureStore.ts'
+import { lastEntry, remindsOn, silenceFrom, unfilledNotice, type Notice } from './modules/time/remind.ts'
 import { zvonok } from './push.ts'
 import { dueWeek, reviewNotice } from './screens/review.ts'
 import { weekPeriod, type DateStr } from './shared/core/dates.ts'
@@ -52,25 +54,35 @@ function weekHasTime(blocks: readonly TimeBlock[], day: DateStr): boolean {
 /**
  * Темы на день. Замолчать после трёх пустых дней решает ядро — по `lastEntry`;
  * здесь — только прощальная фраза. Звонок зовёт это и на две недели вперёд.
+ *
+ * Неделя-замер (Р-123) касается только темы о дне: с неё счёт пустых дней
+ * начинается заново, и напоминание может быть только в её дни. Зов к обзору
+ * о замере не знает.
  */
 export function topicsOn(
-  { blocks, reviews, screen }: { blocks: readonly TimeBlock[]; reviews: readonly Review[]; screen: string },
+  {
+    blocks,
+    reviews,
+    screen,
+    measure = NO_MEASURE,
+  }: { blocks: readonly TimeBlock[]; reviews: readonly Review[]; screen: string; measure?: MeasureSettings },
   day: DateStr,
 ): Topic[] {
   const last = lastEntry(blocks, day)
-  const say = (notice: Notice | null): Notice | null =>
-    notice && stillAsking(day, last) === 'last' ? { ...notice, body: `${notice.body} ${LAST_CALL}` } : notice
+  const since = silenceFrom(last, measure, day)
+  const say = (notice: Notice | null, from: DateStr | null): Notice | null =>
+    notice && stillAsking(day, from) === 'last' ? { ...notice, body: `${notice.body} ${LAST_CALL}` } : notice
   return [
     {
-      notice: say(unfilledNotice(blocks, day, screen)),
+      notice: remindsOn(measure, day) ? say(unfilledNotice(blocks, day, screen), since) : null,
       tag: DAY_TOPIC,
       target: '/time',
       loudKey: DAY_KEYS.loud,
       quietKey: DAY_KEYS.quiet,
-      lastEntry: last,
+      lastEntry: since,
     },
     {
-      notice: weekHasTime(blocks, day) ? say(reviewNotice(reviews, day)) : null,
+      notice: weekHasTime(blocks, day) ? say(reviewNotice(reviews, day), last) : null,
       tag: REVIEW_TOPIC,
       target: '/review',
       loudKey: REVIEW_KEYS.loud,
@@ -85,13 +97,18 @@ export const reminders = createReminders(
   {
     async topics(day) {
       // Экран в тексте — своим именем этого устройства (Р-26).
-      const [names, blocks, reviews] = await Promise.all([readScreenNames(), db.getAll('time'), db.getAll('reviews')])
-      return topicsOn({ blocks, reviews, screen: names.time }, day)
+      const [names, blocks, reviews, measure] = await Promise.all([
+        readScreenNames(),
+        db.getAll('time'),
+        db.getAll('reviews'),
+        readMeasure(),
+      ])
+      return topicsOn({ blocks, reviews, screen: names.time, measure }, day)
     },
     idle: {
       title: 'Напоминать не о чем',
       body:
-        'За сегодня время учтено или учёт давно на паузе, обзор недели не ждёт. ' +
+        'За сегодня время учтено, учёт давно на паузе или напоминания ждут замера; обзор недели не ждёт. ' +
         'Уведомление пришло, чтобы было видно: они доходят.',
       tag: DAY_TOPIC,
       target: '/time',

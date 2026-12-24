@@ -264,7 +264,12 @@ function baseDates(base: Period, period: Period): string {
   return same ? text.slice(0, -` ${year}`.length) : text
 }
 
-/** Почему сравнили не с соседним: «без учёта», «неполная», «особая». */
+/** «2–8 ноября», «28 декабря»; год — только если он не нынешний. */
+export function shortDates(period: Period, today: DateStr): string {
+  return baseDates(period, { from: today, to: today })
+}
+
+/** Почему сравнили не с соседним:«без учёта», «неполная», «особая». */
 function skippedText(kind: SpanKind, skipped: PeriodSummary): string {
   if (skipped.elapsedDays === 0) return WORDS[kind].special
   if (skipped.days > 0) return WORDS[kind].partial

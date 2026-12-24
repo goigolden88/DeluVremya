@@ -1400,6 +1400,8 @@ async function scenario() {
 
   await shiftsScenario()
 
+  await measureScenario()
+
   await stageSixScenario()
 
   await polishScenario()
@@ -2914,6 +2916,86 @@ async function shiftsScenario() {
   await send('Emulation.setScrollbarsHidden', { hidden: false })
   await send('Emulation.clearDeviceMetricsOverride')
   await store(false)
+  await go('/')
+}
+
+/**
+ * Неделя-замер (Р-123): блок внизу «Учёта» — начать, увидеть дату, отменить;
+ * в понедельник замер идёт сразу, и вместо «Отменить» — «Закончить раньше».
+ * Дальше понедельник кладётся прямо в настройки: идущий замер — строкой на
+ * «Сегодня», закончившийся две недели назад — карточкой, «Понятно» убирает её
+ * насовсем, а кривая настройка экран не роняет.
+ */
+async function measureScenario() {
+  const isMonday = new Date().getDay() === 1
+  const monday = -((new Date().getDay() + 6) % 7)
+  const [, month, date] = localDay(monday + (isMonday ? 0 : 7)).split('-').map(Number)
+  const months = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря']
+  const start = `${date} ${months[month - 1]}`
+  const block = () =>
+    run(`[...document.querySelectorAll('.fold__btn')].find((el) => el.textContent.trim() === 'Неделя-замер')?.closest('section')?.innerText ?? ''`)
+  const press = async (label) => {
+    await act(`window.confirm = () => true; byText('button', ${JSON.stringify(label)})?.click()`)
+    await sleep(700)
+  }
+  const store = (value) => run(`new Promise((done, fail) => {
+    const request = indexedDB.open('deluvremya')
+    request.onerror = () => fail(request.error)
+    request.onsuccess = () => {
+      const tx = request.result.transaction('settings', 'readwrite')
+      tx.objectStore('settings').put({ key: 'measureWeek', value: ${JSON.stringify(value)} })
+      tx.oncomplete = () => { request.result.close(); done(true) }
+      tx.onerror = () => fail(tx.error)
+    }
+  })`)
+
+  await go('/time')
+  const folded = await block()
+  await unfold('Неделя-замер')
+  const before = await block()
+  await press('Начать замер')
+  const started = await block()
+  await press(isMonday ? 'Закончить раньше' : 'Отменить')
+  const cancelled = await block()
+  check(
+    'неделя-замер: свёрнута внизу «Учёта»; начать — дата названа, отменить — снова можно начать — Р-123',
+    folded !== '' &&
+      !has(folded, 'Начать замер') &&
+      has(before, isMonday ? `Начнётся сегодня, ${start}` : `Начнётся в понедельник, ${start}`) &&
+      has(started, isMonday ? 'Неделя-замер: день 1 из 7' : `Замер начнётся в понедельник, ${start}`) &&
+      !has(started, 'Начать замер') &&
+      has(cancelled, 'Начать замер') &&
+      has(cancelled, isMonday ? 'Замер закончен' : 'Замер отменён'),
+    `«${line(before, 'Начнётся')}» → «${line(started, isMonday ? 'день' : 'Замер начнётся')}» → «${line(cancelled, 'Замер')}»`,
+  )
+
+  await store({ from: localDay(monday), last: null })
+  await go('/')
+  const running = await screen()
+  await store({ from: localDay(monday - 21), last: null })
+  await go('/time')
+  await go('/')
+  const over = await screen()
+  await press('Понятно')
+  const closed = await screen()
+  await go('/time')
+  await go('/')
+  const later = await screen()
+  await store({ from: 'позавчера', last: 7 })
+  await go('/time')
+  const crooked = await block()
+  check(
+    'замер на «Сегодня»: идёт — строкой, закончился — карточкой до «Понятно»; кривая настройка — замера нет — Р-123',
+    has(running, `Неделя-замер: день ${1 - monday} из 7 · записано дней — `) &&
+      !has(running, 'Понятно') &&
+      /Замер готов: учёт в|Запис.+: для вывода мало/i.test(over.replace(/ /g, ' ')) &&
+      !has(over, 'Неделя-замер: день') &&
+      !has(closed, 'Неделя-замер') &&
+      !has(later, 'Неделя-замер') &&
+      has(crooked, 'Начать замер'),
+    `«${line(running, 'Неделя-замер')}»; «${line(over, 'для вывода мало') || line(over, 'Замер готов')}»`,
+  )
+  await store(null)
   await go('/')
 }
 

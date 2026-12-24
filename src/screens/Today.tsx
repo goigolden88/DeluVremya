@@ -15,6 +15,7 @@ import { patternIdOf, repeatRef } from '../modules/notes/repeat.ts'
 import { windowLeft } from '../modules/time/day.ts'
 import { DoneToTime } from '../modules/time/DoneToTime.tsx'
 import type { DoneThing } from '../modules/time/fromPlan.ts'
+import { MeasureCard, MeasureLine } from '../modules/time/Measure.tsx'
 import { dayWindow } from '../modules/time/sleep.ts'
 import { useSleep } from '../modules/time/useSleep.ts'
 import { SpecialToday } from '../modules/time/Special.tsx'
@@ -108,6 +109,9 @@ export function Today() {
         </section>
       )}
 
+      {/* Неделя-замер закончилась (Р-123): зов к её обзору — этот, второго рядом нет. */}
+      <MeasureCard today={day} />
+
       {/* В воскресенье и понедельник, пока обзор недели не проведён (Р-41). */}
       <ReviewCall today={day} />
 
@@ -125,6 +129,9 @@ export function Today() {
           />
         )}
       />
+
+      {/* Идёт неделя-замер — строкой над учётом (Р-123). */}
+      <MeasureLine today={day} />
 
       {/* Учёт времени: кнопки и итог дня. Список блоков — на экране учёта. */}
       <Fold id="today:time" title={names.time}>

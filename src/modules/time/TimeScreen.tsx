@@ -4,6 +4,7 @@ import { useToday } from '../../shared/ui/useToday.ts'
 import { useScreenNames } from '../../ui/useScreenNames.ts'
 import { viewedDay } from './day.ts'
 import { windowNote } from './labels.ts'
+import { MeasureBlock } from './Measure.tsx'
 import { dayWindow } from './sleep.ts'
 import { SpecialDay } from './Special.tsx'
 import { TimeDay } from './TimeDay.tsx'
@@ -87,6 +88,9 @@ export function TimeScreen() {
 
       {/* Нормы — про идущую неделю: на прошлом дне они сбивали бы с толку. */}
       {isToday && <WeekProgress today={today} />}
+
+      {/* Неделя-замер (Р-123) — запасной ход, свёрнутым внизу; тоже про сейчас. */}
+      {isToday && <MeasureBlock today={today} />}
 
       <p className="muted">{windowNote(dayWindow(sleep.records, day))}</p>
     </>
