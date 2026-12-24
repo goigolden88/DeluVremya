@@ -1043,6 +1043,23 @@ span.plan-item__text {
   padding-block: 4px;
 }
 
+/* «Вопрос недели» на «Сегодня» (Р-128): текст записи крупнее подписи над ним. */
+.stuck__text {
+  margin: 4px 0 12px;
+  font-size: 17px;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+
+.stuck__done {
+  align-items: center;
+}
+
+.stuck .link-btn {
+  min-height: 44px;
+  min-width: 44px;
+}
+
 /* «Мысль из прошлого» на «Сегодня» (Р-126): тап по всей строке — карточка. */
 .past {
   display: flex;

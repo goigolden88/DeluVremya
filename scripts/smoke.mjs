@@ -1390,11 +1390,17 @@ async function scenario() {
 
   await notesScenario()
 
+  // Импорт заметок принёс дело с мартовской датой: «Вопрос недели» (Р-128) спросил бы
+  // о нём посреди чужих сценариев. На эту неделю он уже отвечен; своё — в `stuckScenario`.
+  await stuckMemory({ week: thisMonday(), id: 'прогон', answered: true, asked: [] })
+
   await syncScenario()
 
   await planScenario()
 
   await reviewScenario()
+
+  await stuckScenario()
 
   await pastScenario()
 
@@ -2581,6 +2587,176 @@ async function reviewScenario() {
     has(quiet, 'Напоминать не о чем — пришло пустое уведомление'),
     line(quiet, 'Напомина'),
   )
+}
+
+/** Понедельник этой недели. */
+function thisMonday() {
+  return localDay(-((new Date().getDay() + 6) % 7))
+}
+
+/** Кладёт память «Вопроса недели» прямо в настройки; экран прочтёт её, когда откроется заново. */
+function stuckMemory(value) {
+  return run(`new Promise((done, fail) => {
+    const request = indexedDB.open('deluvremya')
+    request.onerror = () => fail(request.error)
+    request.onsuccess = () => {
+      const tx = request.result.transaction('settings', 'readwrite')
+      tx.objectStore('settings').put({ key: 'stuckQuestion', value: ${JSON.stringify(value)} })
+      tx.oncomplete = () => { request.result.close(); done(true) }
+      tx.onerror = () => fail(tx.error)
+    }
+  })`)
+}
+
+/**
+ * «Вопрос недели» (Р-128): самое давнее дело — вопросом на «Сегодня»,
+ * «Когда-нибудь» и «Отменить», «Пусть лежит» — и до конца недели тихо;
+ * после правки записи в плане «Отменить» нет; «Удалить» — без окна «точно?»
+ * и возвращается; замысел — «Открыть замысел» тоже ответ. Идёт после обзора:
+ * он проведён, и вопрос не молчит ни в какой день недели. Свои записи — прямо
+ * в базу, старше всего остального, и в конце убираются; вопрос этой недели
+ * остаётся отвеченным — дальше он никому не мешает.
+ */
+async function stuckScenario() {
+  const TASK = 'Отдать старый велосипед'
+  const GOAL = 'Собрать домашний архив'
+  const own = [
+    { id: '01SMOKESTUCKTASK', text: TASK, kind: 'task', capturedOn: localDay(-800) },
+    { id: '01SMOKESTUCKGOAL', text: `${GOAL}\nЧтобы фотографии не терялись`, kind: 'goal', capturedOn: localDay(-900) },
+  ].map((note) => ({ ...note, updatedAt: '2024-01-15T10:00:00.000Z', plannedFor: null, status: 'open' }))
+  const inBase = (body) => run(`new Promise((done, fail) => {
+    const request = indexedDB.open('deluvremya')
+    request.onerror = () => fail(request.error)
+    request.onsuccess = () => {
+      const tx = request.result.transaction(['notes', 'dirty'], 'readwrite')
+      ${body}
+      tx.oncomplete = () => { request.result.close(); done(true) }
+      tx.onerror = () => fail(tx.error)
+    }
+  })`)
+  const write = (note) => inBase(`tx.objectStore('notes').put(${JSON.stringify(note)})`)
+  const card = () => run(`document.querySelector('.stuck')?.innerText ?? ''`)
+  const reopen = async () => {
+    await go('/settings')
+    await go('/')
+    await waitFor(hasOnPage('Итоги и история'))
+    await sleep(500)
+  }
+  // Полсекунды после ответа касаний не слушают: второе касание двойного — не «Отменить».
+  const press = async (label) => {
+    await act(`
+      const button = [...document.querySelectorAll('.stuck button, .stuck a')].find((el) => el.textContent.trim() === ${JSON.stringify(label)});
+      button?.click();
+    `)
+    await sleep(900)
+  }
+
+  const [task, goal] = own
+  await write(task)
+  await stuckMemory(null)
+  await reopen()
+  const asked = await card()
+  const place = await run(`(() => {
+    const at = (el) => el?.getBoundingClientRect().top ?? NaN
+    return at(document.querySelector('.stuck')) > at(document.querySelector('.plan__add'))
+      && at(document.querySelector('.stuck')) < at([...document.querySelectorAll('.fold__btn')].find((el) => el.textContent.trim() === 'Учёт'))
+  })()`)
+  check(
+    '«Вопрос недели» — под планом: самое давнее дело, сколько лежит и четыре ответа — Р-128',
+    has(asked, 'Вопрос недели') &&
+      has(asked, 'Лежит 2 года') &&
+      has(asked, TASK) &&
+      ['На сегодня', 'Когда-нибудь', 'Удалить', 'Пусть лежит'].every((label) => has(asked, label)) &&
+      place === true,
+    asked.replace(/\s+/g, ' '),
+  )
+
+  await press('Когда-нибудь')
+  const later = await card()
+  await press('Отменить')
+  const back = await card()
+  check(
+    'вопрос недели: «Когда-нибудь» — строкой с «Отменить»; «Отменить» возвращает и дело, и вопрос — Р-128',
+    has(later, 'Отложено в «Когда-нибудь»') && has(later, 'Отменить') && !has(later, TASK) && has(back, TASK) && has(back, 'Лежит 2 года'),
+    `«${later.replace(/\s+/g, ' ')}» → «${back.replace(/\s+/g, ' ')}»`,
+  )
+
+  // Двойное касание: второе приходится на вставшую на место кнопок «Отменить».
+  await act(`
+    const button = [...document.querySelectorAll('.stuck button')].find((el) => el.textContent.trim() === 'Удалить');
+    window.confirm = () => { throw new Error('окна «точно?» быть не должно') };
+    button?.click();
+  `)
+  await waitFor(`[...document.querySelectorAll('.stuck button')].some((el) => el.textContent.trim() === 'Отменить')`)
+  await act(`
+    const button = [...document.querySelectorAll('.stuck button')].find((el) => el.textContent.trim() === 'Отменить');
+    button?.click();
+  `)
+  await sleep(900)
+  const removed = await card()
+  await press('Отменить')
+  const restored = await card()
+  check(
+    'вопрос недели: «Удалить» — без окна «точно?», второе касание двойного не отменяет, «Отменить» возвращает — Р-128',
+    has(removed, 'Удалено') && has(removed, 'Отменить') && has(restored, TASK),
+    `«${removed.replace(/\s+/g, ' ')}» → «${restored.replace(/\s+/g, ' ')}»`,
+  )
+
+  await press('Пусть лежит')
+  const left = await card()
+  await reopen()
+  const quiet = await card()
+  check(
+    'вопрос недели: «Пусть лежит» — и при повторном открытии до следующей недели тихо — Р-128',
+    has(left, 'Оставлено как есть') && has(left, 'Отменить') && quiet === '',
+    `«${left.replace(/\s+/g, ' ')}» → «${quiet}»`,
+  )
+
+  // ─ Дело поставлено на сегодня и тут же отмечено в плане: «Отменить» стёрло бы отметку.
+  await stuckMemory(null)
+  await reopen()
+  await press('На сегодня')
+  const planned = await card()
+  await act(`
+    const row = [...document.querySelectorAll('li.plan-item')].find((el) => el.querySelector('.plan-item__text')?.textContent.trim() === ${JSON.stringify(TASK)});
+    row?.querySelector('.check-btn')?.click();
+  `)
+  await sleep(900)
+  const marked = await card()
+  check(
+    'вопрос недели: дело после ответа отметили в плане — «Отменить» пропадает — Р-128',
+    has(planned, 'Поставлено на сегодня') && has(planned, 'Отменить') && has(marked, 'Поставлено на сегодня') && !has(marked, 'Отменить'),
+    `«${planned.replace(/\s+/g, ' ')}» → «${marked.replace(/\s+/g, ' ')}»`,
+  )
+
+  // ─ Замысел: название — первой строкой; «Открыть замысел» — тоже ответ.
+  await write(goal)
+  await stuckMemory({ week: 'позавчера', id: 7 })
+  await reopen()
+  const still = await card()
+  await press('Открыть замысел')
+  const hash = await run('location.hash')
+  await go('/')
+  await sleep(500)
+  const opened = await card()
+  check(
+    'вопрос недели о замысле: последнее движение, без «Когда-нибудь» и «Удалить»; открыл — ответил; кривая настройка — как пустая — Р-128',
+    has(still, 'последнее движение — ') &&
+      has(still, GOAL) &&
+      !has(still, 'Чтобы фотографии') &&
+      has(still, 'Достигнут') &&
+      has(still, 'Пусть лежит') &&
+      !has(still, 'Когда-нибудь') &&
+      !has(still, 'Удалить') &&
+      hash === `#/goal/${goal.id}` &&
+      opened === '',
+    `«${still.replace(/\s+/g, ' ')}»; ${hash}; «${opened}»`,
+  )
+
+  await inBase(
+    own.map(({ id }) => `tx.objectStore('notes').delete('${id}'); tx.objectStore('dirty').delete(['notes', '${id}']);`).join('\n'),
+  )
+  await reload(hasOnPage('Итоги и история'))
 }
 
 /**
