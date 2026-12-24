@@ -172,9 +172,9 @@ export function previousLabel(minutes: number): string {
   return `в прошлый раз ${formatMinutes(minutes)}`
 }
 
-/** По этой категории за день время уже есть — вдруг записано таймером. */
-export function alreadyLine(minutes: number): string {
-  return `За сегодня уже ${formatMinutes(minutes)}`
+/** По этой категории за день записи время уже есть — вдруг записано таймером. */
+export function alreadyLine(minutes: number, day: DateStr, today: DateStr): string {
+  return `${day === today ? 'За сегодня' : 'За этот день'} уже ${formatMinutes(minutes)}`
 }
 
 /** Галочку сняли, а блок остался. */
