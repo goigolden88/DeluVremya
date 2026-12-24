@@ -1422,7 +1422,14 @@ async function scenario() {
 
   await productivityScenario()
 
+  // Сосед остаётся в общей базе и на время демо: там блока быть не должно.
+  await nearbyScenario()
+
   await demoScenario()
+
+  await neighbour(null)
+  await reload(hasOnPage('Итоги и история'))
+  check('соседа нет — нет и блока «Рядом» — Р-127', !(await run(`document.querySelector('.nearby') !== null`)))
 
   // ─ Service worker: без него нет ни офлайна, ни автообновления.
   const worker = await run(`Promise.race([
@@ -4200,6 +4207,118 @@ async function polishScenario() {
 }
 
 /**
+ * Строка соседа в общей базе `nearby` (Я-58 «FamilyCore»): кладёт её другое
+ * приложение семьи, здесь — прогон. `null` — убрать. Открывается, как
+ * `openShared` ядра: без номера версии, хранилище — только свежей базе.
+ */
+async function neighbour(value) {
+  await run(`new Promise((done, fail) => {
+    const request = indexedDB.open('nearby')
+    request.onupgradeneeded = () => request.result.createObjectStore('apps', { keyPath: 'key' })
+    request.onerror = () => fail(request.error)
+    request.onsuccess = () => {
+      const tx = request.result.transaction('apps', 'readwrite')
+      const value = ${JSON.stringify(value)}
+      if (value) tx.objectStore('apps').put({ key: 'zloty', value })
+      else tx.objectStore('apps').delete('zloty')
+      tx.oncomplete = () => { request.result.close(); done(true) }
+      tx.onerror = () => fail(tx.error)
+    }
+  })`)
+}
+
+/**
+ * «Рядом» (Р-127, Я-58 «FamilyCore»): повод соседа — строкой под учётом, над
+ * «Итогами и историей»; ведёт на его экран; на узком телефоне не вылезает
+ * и под палец; выключатель в «Настройках» прячет блок и помнится. Соседа
+ * за собой не убирает — см. вызов.
+ */
+async function nearbyScenario() {
+  const today = localDay()
+  await neighbour({
+    name: 'Злотые',
+    path: '/Zloty/',
+    computedOn: today,
+    attention: [{ label: 'Регулярные не внесены', count: 1, day: today, link: '/entries' }],
+  })
+  await send('Emulation.setDeviceMetricsOverride', { width: NARROW_WIDTH, height: 700, deviceScaleFactor: 1, mobile: false })
+  await send('Emulation.setScrollbarsHidden', { hidden: true })
+  await go('/')
+  await reload(`document.querySelector('.nearby__row')`)
+  const seen = JSON.parse(
+    (await run(`JSON.stringify((() => {
+      const rows = [...document.querySelectorAll('.nearby__row')]
+      const box = rows[0]?.getBoundingClientRect()
+      return {
+        rows: rows.map((el) => el.innerText.replace(/\\s+/g, ' ').trim()),
+        href: rows[0]?.getAttribute('href') ?? '',
+        // Блоки экрана сверху вниз — по первому заголовку; вложенные не в счёт.
+        titles: [...document.querySelectorAll('section.block')]
+          .filter((el) => !el.parentElement.closest('section.block'))
+          .map((el) => (el.querySelector('.fold__btn') ?? el.querySelector('h2'))?.textContent.trim() ?? ''),
+        height: box ? Math.round(box.height) : 0,
+        inside: Boolean(box) && box.left >= 0 && box.right <= innerWidth,
+        wide: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      }
+    })())`)) ?? '{}',
+  )
+  check(
+    '«Рядом»: повод соседа одной строкой, ведёт на его экран — Р-127',
+    seen.rows?.length === 1 && has(seen.rows[0], 'Злотые: регулярные не внесены · 1') && seen.href === '/Zloty/#/entries',
+    `${seen.rows?.join(' | ')}; ${seen.href}`,
+  )
+  const place = seen.titles?.indexOf('Рядом') ?? -1
+  check(
+    '«Рядом» — сразу под учётом и над «Итогами и историей» — Р-127',
+    place > 0 && seen.titles[place - 1] === 'Учёт' && seen.titles[place + 1] === 'Итоги и история',
+    seen.titles?.join(' · '),
+  )
+  check(
+    `«Рядом» на ${NARROW_WIDTH} px: прокрутки вбок нет, строка под палец — Р-127`,
+    seen.wide === 0 && seen.inside && seen.height >= 44,
+    `вбок ${seen.wide} px, высота ${seen.height} px`,
+  )
+  await send('Emulation.setScrollbarsHidden', { hidden: false })
+  await send('Emulation.clearDeviceMetricsOverride')
+
+  const box = `[...document.querySelectorAll('label.check')].find((el) => el.textContent.includes('соседних приложениях'))?.querySelector('input')`
+  const toggle = async () => {
+    await go('/settings')
+    await unfold('Рядом')
+    await waitFor(box, 5000)
+    await run(`${box}?.click()`)
+    await sleep(400)
+  }
+  const onToday = () => run(`document.querySelector('.nearby') !== null`)
+  await go('/settings')
+  const sections = await run(`JSON.stringify([...document.querySelectorAll('.fold__btn')].map((el) => [el.textContent.trim(), el.getAttribute('aria-expanded')]))`)
+  const list = JSON.parse(sections ?? '[]')
+  const own = list.findIndex(([title]) => title === 'Рядом')
+  check(
+    '«Настройки»: «Рядом» свёрнут, сразу за «Напоминаниями» — Р-127',
+    own > 0 && list[own][1] === 'false' && list[own - 1][0] === 'Напоминания',
+    list.map(([title]) => title).join(' · '),
+  )
+  await toggle()
+  await go('/')
+  await reload(hasOnPage('Итоги и история'))
+  // Соседи читаются после первой отрисовки: без паузы «блока нет» прошло бы зря.
+  await sleep(700)
+  const off = await onToday()
+  await go('/settings')
+  await reload(box)
+  const offAfter = await run(`${box}?.checked ?? null`)
+  await toggle()
+  await go('/')
+  const on = await waitFor(`document.querySelector('.nearby')`, 5000)
+  check(
+    'выключатель «Рядом» прячет блок и помнится после перезапуска; включили — блок снова на месте — Р-127',
+    off === false && offAfter === false && on,
+    `выключен: блок ${off}, галочка после перезапуска ${offAfter}; включён: ${on}`,
+  )
+}
+
+/**
  * Демо-данные (Я-44, Я-45 «FamilyCore»): вход из настроек на устройстве
  * с настоящими записями и токеном; в демо — полоса, выдуманный план,
  * своих записей не видно, синхронизации нет и в сеть не идёт ни один
@@ -4227,6 +4346,8 @@ async function demoScenario() {
     has(inDemo, bar) && has(inDemo, 'Дописать отчёт по проекту') && !has(inDemo, 'Порядок один'),
     line(inDemo, 'Демо'),
   )
+  // Сосед в общей базе лежит — его положил `nearbyScenario`.
+  check('в демо «Рядом» нет, хоть сосед и зовёт — Р-127', !(await run(`document.querySelector('.nearby') !== null`)))
 
   // «Спросить ИИ» — на выдуманных данных: и в сеть не ходит, это ловит проверка ниже.
   await askScenario()
@@ -4243,8 +4364,8 @@ async function demoScenario() {
   await go('/settings')
   const settings = await screen()
   check(
-    'в демо «Синхронизации» в настройках нет, «Демо-данные» — с выходом',
-    !has(settings, 'Синхронизация') && has(settings, 'Выйти из демо'),
+    'в демо «Синхронизации» и «Рядом» в настройках нет, «Демо-данные» — с выходом',
+    !has(settings, 'Синхронизация') && !has(settings, 'Рядом') && has(settings, 'Выйти из демо'),
     line(settings, 'демо'),
   )
 
@@ -4280,7 +4401,8 @@ const NARROW_WIDTH = 320
  * первым, перед «?» и ⚙; на узком телефоне значки и заголовок в одну
  * строку, вбок не прокручивается. Тап — `#/ai`: оба вопроса, чипы периода
  * и пять чипов разделов; «Собираю записи…» сменяется размером текста,
- * «Скопировать» активна. Идёт в демо: данные выдуманные, но есть.
+ * «Скопировать» активна. Второй вопрос ставит свой период и разделы (Р-127).
+ * Идёт в демо: данные выдуманные, но есть.
  */
 async function askScenario() {
   await send('Emulation.setDeviceMetricsOverride', { width: NARROW_WIDTH, height: 700, deviceScaleFactor: 1, mobile: false })
@@ -4348,6 +4470,24 @@ async function askScenario() {
     `${line(ask, 'знак')}; кнопка ${copy}`,
   )
   check('«Спросить ИИ»: прокрутки вбок нет', askWide === 0, `${askWide} px`)
+
+  // Период и разделы ставятся под вопрос (Р-127).
+  const pressed = async () =>
+    JSON.parse(
+      (await run(`JSON.stringify([...document.querySelectorAll('[aria-label="Период"] .chip--on, [aria-label="Разделы"] .chip--on')]
+        .map((el) => el.textContent.trim()))`)) ?? '[]',
+    )
+  const first = await pressed()
+  await act(`byText('button.chip', 'Задуманное и сделанное')?.click()`)
+  await sleep(400)
+  const second = await pressed()
+  check(
+    '«Спросить ИИ»: итог — неделя и все разделы, «Задуманное и сделанное» — «Месяц» и три из пяти — Р-127',
+    JSON.stringify(first) ===
+      JSON.stringify(['7 дней', 'Заметки и план', 'Учёт времени', 'Обзоры недели', 'Особые дни', 'Продуктивность']) &&
+      JSON.stringify(second) === JSON.stringify(['Месяц', 'Заметки и план', 'Учёт времени', 'Обзоры недели']),
+    `${first.join(', ')} → ${second.join(', ')}`,
+  )
 
   await send('Emulation.setScrollbarsHidden', { hidden: false })
   await send('Emulation.clearDeviceMetricsOverride')

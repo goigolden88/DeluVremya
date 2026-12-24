@@ -1,6 +1,8 @@
 import { days, plural, timeSpan } from '../shared/core/dates.ts'
 import { QUIET_MS, RETRY_MS } from '../shared/core/sync.ts'
-import { ASK_SPANS } from '../shared/core/ask.ts'
+import { ASK_SPANS, askChoice, askSpans, type AskQuestion } from '../shared/core/ask.ts'
+import { NEARBY_DAYS, NEARBY_LIMIT } from '../shared/core/nearby.ts'
+import { MANY_CHANGES } from '../shared/screens/changes.ts'
 import { PAST_DAYS, PAST_WEEKS, RECALL_WEEKS, STALE_BATCH } from '../modules/notes/review.ts'
 import { AHEAD_TITLE, FREE, PAST_TITLE, pastAgo, pastWeeksText } from '../modules/notes/labels.ts'
 import { AHEAD_DAYS, EVERY_NAMES, RARE_STEP, RARE_WEEKDAYS, REPEAT_EVERY } from '../modules/notes/repeat.ts'
@@ -44,11 +46,21 @@ import { useToday } from '../shared/ui/useToday.ts'
 import { quoted } from '../ui/screenNames.ts'
 import { WARN_DAYS } from '../shared/ui/SyncSettings.tsx'
 import { useScreenNames } from '../ui/useScreenNames.ts'
+import { ASK_QUESTIONS, ASK_SECTIONS } from './ask.ts'
 import { MONTH_LOOKBACK_DAYS } from './period.ts'
 import { DEFAULT_THRESHOLDS, REVIEW_MINUTES } from './review.ts'
 
 /** Подпись методики, чьё поле заполняют руками: прогноз по темпу туда не идёт (Р-124). */
 const FORECAST_LABEL = methodById('forecast')?.label
+
+/** «Месяц: Заметки и план, Учёт времени» — что вопрос ИИ ставит сам; словами экрана (Р-127). */
+function askScope({ id }: AskQuestion): string {
+  const { span, sections } = askChoice(ASK_QUESTIONS, id, ASK_SECTIONS, { span: null, sections: null })
+  const period = askSpans(ASK_QUESTIONS).find((each) => each.span === span)?.label
+  const all = sections.length === ASK_SECTIONS.length
+  const labels = ASK_SECTIONS.filter((each) => sections.includes(each.id)).map((each) => `«${each.label}»`)
+  return `«${period}» и ${all ? 'все разделы' : labels.join(', ')}`
+}
 
 /** «4 недели», «13 недель» — после «назад» и «за». */
 function weeks(count: number): string {
@@ -103,6 +115,14 @@ export function Help() {
           </li>
         </ul>
         <p>Любой блок сворачивается тапом по заголовку, и устройство это помнит.</p>
+        <p>
+          «Рядом» на экране {quoted(names.today)}, под учётом, — что ждёт в других приложениях семьи на этом
+          устройстве: невнесённое, просроченное. Одно приложение — одна строка, строк — не больше {NEARBY_LIMIT}; зовут
+          больше — они сменяются по дням. Тап открывает соседа на нужном экране. Сведениям соседа больше{' '}
+          {NEARBY_DAYS} {plural(NEARBY_DAYS, ['дня', 'дней', 'дней'])} — он молчит: о нынешних днях он не знает.
+          Никто не зовёт — нет и блока. Поводы остаются на устройстве, в сеть блок ничего не отправляет. На iPhone его
+          нет: у каждого приложения там своё хранилище. Убрать — «Настройки» → «Рядом».
+        </p>
         <p>
           Посмотреть приложение на выдуманных записях — «Настройки» → «Демо-данные» → «Открыть демо». Ваши
           записи остаются как есть и вернутся при выходе, синхронизация на паузе; всё, что записано в демо,
@@ -422,8 +442,13 @@ export function Help() {
         <p>
           Вход — значок с искрами в шапке экрана {quoted(names.today)}, рядом с шестерёнкой. Вопрос — готовый
           или свой; период — {ASK_SPANS.map((each) => `«${each.label}»`).join(', ')}, последние дни до
-          сегодня включительно; разделы записей — чипами, по умолчанию все. Записи — та же выгрузка markdown,
+          сегодня включительно; разделы записей — чипами. Записи — та же выгрузка markdown,
           что в «Настройках», за выбранный период; итог месяца в учёте — только по дням периода.
+        </p>
+        <p>
+          Период и разделы ставятся сами — под вопрос:{' '}
+          {ASK_QUESTIONS.map((each) => `«${each.label}» — ${askScope(each)}`).join('; ')}. Поменять можно и то и другое:
+          выбранное вами остаётся и при смене вопроса, а «Выбрать подходящее» вернёт то, что к нему подходит.
         </p>
         <p>
           «Скопировать» кладёт вопрос с записями в буфер — вставьте в беседу с ИИ. «Поделиться файлом» отдаёт
@@ -517,6 +542,10 @@ export function Help() {
           побеждает более поздняя.
         </p>
         <p>
+          Напоминания включены — телефон обменивается и с закрытым приложением: перед напоминанием и когда его будит
+          браузер. Когда разбудить, браузер решает сам — точного часа нет.
+        </p>
+        <p>
           «Другое устройство или окно отправляло в то же время» — не ошибка: приложение повторит само через{' '}
           {timeSpan(RETRY_MS)}.
         </p>
@@ -598,7 +627,8 @@ export function Help() {
           версия».
         </p>
         <p>
-          Что поменялось, покажет «Что нового» на главном экране. Весь список и какая сборка стоит —
+          Что поменялось, покажет «Что нового» на главном экране; непрочитанных обновлений {MANY_CHANGES} и больше —
+          одной строкой, список откроет «Показать». Весь список и какая сборка стоит —
           «Настройки» → «О приложении».
         </p>
       </Fold>

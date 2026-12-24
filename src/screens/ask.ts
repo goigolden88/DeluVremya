@@ -9,6 +9,7 @@
  * Знает все виды записей через реестр — потому в `screens/`, а не в модуле.
  */
 
+import type { RecordKind } from '../app/model.ts'
 import type { AskQuestion } from '../shared/core/ask.ts'
 import { formatPeriod, type DateStr, type Period } from '../shared/core/dates.ts'
 import type { AskSection } from '../shared/screens/AskAi.tsx'
@@ -17,6 +18,9 @@ import { KIND_ORDER, KINDS, markdownExport, type Data } from '../registry.ts'
 /**
  * Готовые вопросы — первым тот, ради которого учёт ведётся. Цифр в текстах
  * нет: период называет шапка ядра. «Свой вопрос» ядро добавляет само.
+ *
+ * `span` и `sections` — период и разделы, которые вопрос ставит сам (Р-127,
+ * Я-60 «FamilyCore»): за неделю не видно, что застряло. Нет — неделя и все.
  */
 export const ASK_QUESTIONS: readonly AskQuestion[] = [
   {
@@ -28,6 +32,8 @@ export const ASK_QUESTIONS: readonly AskQuestion[] = [
     id: 'plan',
     label: 'Задуманное и сделанное',
     text: 'Посмотри мои заметки, дела и замыслы за период рядом с учётом времени: что из задуманного движется, что застряло и почему так может быть. Что стоит бросить, а что — сделать первым на следующей неделе?',
+    span: 'month',
+    sections: ['note', 'time', 'review'] satisfies RecordKind[],
   },
 ]
 
