@@ -60,6 +60,10 @@ const SCREENS = [
   { name: 'settings-bell', route: '/settings', bell: true },
   { name: 'help', route: '/help' },
   { name: 'ai', route: '/ai' },
+  // Прогноз, дело в план и минуты в учёт (Р-124): после чужих экранов, см. `workScreen`.
+  { name: 'productivity-forecast', route: '/productivity', work: 'forecast' },
+  { name: 'productivity-planned', route: '/productivity', work: 'planned' },
+  { name: 'productivity-time', route: '/productivity', work: 'time' },
   // «Сегодня» сразу после галочки (Р-119) — последними: свои записи и отметки
   // чужих экранов не трогают, см. `doneScreen`.
   { name: 'today-done', route: '/', done: 'Разобрать почту' },
@@ -482,6 +486,51 @@ async function doneScreen({ name, done, pick }) {
   await touchable(name, '.done-time button, .done-time select')
 }
 
+/**
+ * «Продуктивность» с введённым объёмом (Р-124). `forecast` — прогноз по всем
+ * сложностям и кнопка, `planned` — дело уже в плане, `time` — законченная
+ * запись предлагает учёт. Поставленное дело за собой убирает: на «Сегодня»
+ * соседних снимков его быть не должно.
+ */
+async function workScreen({ name, route, work }) {
+  place = name
+  await resize(WIDTHS[1])
+  await go('/help')
+  await go(route)
+  const type = (field, value) =>
+    run(`(() => {
+      const input = document.querySelector('input[name=${field}]')
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(value)})
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })()`)
+  const expectText = async (parts) => {
+    const text = await run(`document.querySelector('#root').innerText.replace(/\\u00A0/g, ' ')`)
+    for (const part of parts) if (!text.includes(part)) problem(`нет «${part}»`)
+  }
+  await type('work-amount', '3 000')
+  await quiet()
+  if (work === 'forecast') {
+    await expectText(['по 5 последним, по всем сложностям', 'В план на сегодня'])
+    await pass(name, 'open', [320])
+    await touchable(name, '.work-forecast button')
+  }
+  if (work === 'planned') {
+    await press('.work-forecast button', 'В план на сегодня')
+    await expectText(['В плане на сегодня: Статья, 3 000 знаков'])
+    await pass(name, 'open', [320])
+    await touchable(name, '.work-forecast button')
+    await press('.work-forecast button', 'Отменить')
+    if (await run(`document.querySelector('.work-forecast .link-btn') !== null`)) problem('дело из плана не убралось')
+  }
+  if (work === 'time') {
+    await type('work-minutes', '95')
+    await press('button[type=submit]', 'Записать')
+    await expectText(['Записать и в учёт: Статья, 3 000 знаков', 'в какую категорию'])
+    await pass(name, 'open', [320])
+    await touchable(name, '.done-time button, .done-time select')
+  }
+}
+
 /** Нажимаемое ниже пальца — на всех ширинах, на открытом экране. */
 async function touchable(name, selector) {
   for (const size of WIDTHS) {
@@ -862,8 +911,8 @@ async function scenario(url) {
   const goal = chosen.some(({ route }) => route === null) ? await findGoal() : null
 
   for (const view of VIEWS) {
-    for (const { name, route, bell, fold, done, draft, ahead, shifts, measure } of chosen) {
-      if (bell || done || draft || ahead || shifts || measure !== undefined || (fold && view === 'all')) continue
+    for (const { name, route, bell, fold, work, done, draft, ahead, shifts, measure } of chosen) {
+      if (bell || work || done || draft || ahead || shifts || measure !== undefined || (fold && view === 'all')) continue
       place = `${name}, ${view}`
       await resize(WIDTHS[1])
       await go(route ?? goal)
@@ -881,6 +930,7 @@ async function scenario(url) {
     }
   }
 
+  for (const each of chosen) if (each.work) await workScreen(each)
   const marks = chosen.filter(({ done }) => done)
   if (marks.length > 0) await addPreviousTime()
   for (const each of marks) await doneScreen(each)
