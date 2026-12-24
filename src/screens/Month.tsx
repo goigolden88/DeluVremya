@@ -4,6 +4,8 @@ import { GoalsPeriod } from '../modules/notes/GoalsPeriod.tsx'
 import { PlanPeriod } from '../modules/notes/PlanPeriod.tsx'
 import { MonthDays } from '../modules/time/MonthDays.tsx'
 import { PeriodNorms, PeriodTime } from '../modules/time/Period.tsx'
+import { shiftTableNote } from '../modules/time/shifts.ts'
+import { Shifts, useShifts } from '../modules/time/Shifts.tsx'
 import { useScreenNames } from '../ui/useScreenNames.ts'
 import { useToday } from '../shared/ui/useToday.ts'
 import { monthChoices, monthLabel, monthTitle, runningText, viewedMonth } from './period.ts'
@@ -15,7 +17,7 @@ const dayHref = (day: string) => `#/time?day=${day}`
 /**
  * Итоги месяца — экран `#/month?m=` (Р-54). Читает оба модуля и потому живёт
  * в `screens/` (Р-10). Записи о проведении нет: месяц читают, а решения
- * принимает обзор недели. Время против прошлого месяца блоками «По дням»
+ * принимает обзор недели. Первым — «Что изменилось» словами (Р-122). Время против прошлого месяца блоками «По дням»
  * (Р-92), «Доли» и «Таблица» (Р-95), нормы по неделям месяца, план против факта (Р-55),
  * движение замыслов (Р-104).
  */
@@ -27,6 +29,7 @@ export function Month() {
   const period = monthPeriod(month)
   const previous = addMonths(month, -1)
   const running = runningText(period, today, 'Месяц')
+  const shifts = useShifts('month', period.from, today)
   const choices = monthChoices(useRecordDates(), today, month)
 
   return (
@@ -72,6 +75,9 @@ export function Month() {
         {running && <p className="muted">{running}</p>}
       </header>
 
+      {/* Вывод раньше таблицы: что изменилось — словами (Р-122). */}
+      <Shifts state={shifts} />
+
       <section className="block">
         <h2>Время месяца</h2>
         <PeriodTime
@@ -79,6 +85,7 @@ export function Month() {
           today={today}
           scope="month"
           compare={{ period: monthPeriod(previous), label: monthLabel(previous), own: monthLabel(month) }}
+          note={shiftTableNote(shifts.report)}
           chart={<MonthDays month={month} today={today} dayHref={dayHref} />}
         />
       </section>

@@ -2,7 +2,8 @@ import { weekPeriod, weekStart, type DateStr } from '../../shared/core/dates.ts'
 import { Fold } from '../../shared/ui/Fold.tsx'
 import { quoted } from '../../ui/screenNames.ts'
 import { useScreenNames } from '../../ui/useScreenNames.ts'
-import { backgroundText, checkText, historyText, progressLead, SPECIAL_WEEK, specialWeekText } from './labels.ts'
+import { Amount } from './Amount.tsx'
+import { backgroundText, checkText, historyText, nameCellClass, progressLead, SPECIAL_WEEK, specialWeekText } from './labels.ts'
 import { weekNorms, weekProgress } from './period.ts'
 import { ready, Unready } from './Period.tsx'
 import { specialsIn } from './specials.ts'
@@ -36,12 +37,14 @@ export function WeekProgress({ today }: { today: DateStr }) {
     <Fold id="time:week" title="Неделя" summary={judged ? `выполнено ${done} из ${rows.length}` : SPECIAL_WEEK} folded>
       <p className="muted">{progressLead(weekStart(today))}</p>
       {!judged && <p>{specialWeekText(special)}</p>}
-      <table className="stats">
+      <table className="stats stats--wrap">
         <tbody>
           {rows.map((row) => (
             <tr key={row.category.id}>
-              <td>{row.category.name}</td>
-              <td className="num">{row.checks.map((check) => checkText(check, judged)).join(' · ')}</td>
+              <td className={nameCellClass(row.category.name)}>{row.category.name}</td>
+              <td className="num">
+                <Amount text={row.checks.map((check) => checkText(check, judged)).join(' · ')} />
+              </td>
             </tr>
           ))}
         </tbody>

@@ -77,6 +77,42 @@
   padding-left: 12px;
 }
 
+/* Время и нормы на телефоне: название переносится по слову, время — между
+   «1 ч» и «30 мин», и только когда строкой не влезает. */
+.stats--wrap .num {
+  white-space: normal;
+  padding-left: 8px;
+}
+
+.stats.stats--wrap td.stats__sub {
+  padding-left: 12px;
+}
+
+/* Название с очень длинным словом. Место ему — всё, что останется от двух
+   столбцов времени: слово цело от 360 px, а на 320 px рвётся, но таблица
+   не вылезает за экран. */
+.stats--wrap td.stats__long {
+  min-width: min(12rem, 100vw - 11.5rem);
+  hyphens: auto;
+  overflow-wrap: anywhere;
+}
+
+.amount {
+  white-space: nowrap;
+}
+
+/* Фразы «Что изменилось» (Р-122): вывод виднее своего основания. */
+.shifts {
+  margin-bottom: 8px;
+}
+
+.shifts li,
+.shift-first {
+  font-size: 17px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
 .facts {
   display: grid;
   grid-template-columns: auto 1fr;

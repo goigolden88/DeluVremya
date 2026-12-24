@@ -70,6 +70,12 @@ const SCREENS = [
   { name: 'time-draft', route: '/time', draft: 'written' },
   // «Впереди» (Р-121): свои дела на неделю — потому последним, см. `aheadScreen`.
   { name: 'today-ahead', route: '/', ahead: true },
+  // «Что изменилось» (Р-122): свой учёт за два месяца и воскресные часы —
+  // потому после всех, см. `shiftsScreen`.
+  { name: 'shifts-today', route: '/', shifts: ['Обзор недели ждёт', 'раньше не было'] },
+  { name: 'shifts-review', route: '/review', shifts: ['По сравнению с прошлой неделей', 'раньше не было'] },
+  { name: 'shifts-month', route: '/month?m=2026-09', shifts: ['Прошлый месяц без учёта — сравнение с 1–31 июля', 'в таблице — прошлый месяц'] },
+  { name: 'shifts-time', route: '/time', shifts: ['Профессиональная переподготовка'] },
 ]
 
 /** Где искать ссылку на замысел: экраны, которые называют замыслы по имени. */
@@ -98,22 +104,12 @@ const LABEL = 'надпись шире места'
  * Строка — экран, вид, ширины, что не так и текст элемента, как в выводе.
  * Починили — строка убирается: команда сама скажет, что нарушения больше нет.
  *
- * Причина у всех — таблицы шире телефона. «Заметки» — последняя вкладка: панель
+ * Причина у всех — таблицы года шире телефона. «Заметки» — последняя вкладка: панель
  * растягивается вслед за страницей. Снято на Linux: на другой системе шрифт
  * другой ширины, и набор может отличаться.
  */
-const WEEK_TABLE = 'Неделя Прошлая неделя Движение 5 ч 4 ч Зарядка 1 ч 30 мин 1 '
 const MONTHS_TABLE = 'Учтено Дней с учётом Январь — 0 из 31 Февраль — 0 из 28 Март'
 const KNOWN = [
-  { name: 'review', view: 'open', widths: [320], kind: SCROLL, text: 'страница' },
-  { name: 'review', view: 'open', widths: [320], kind: EDGE, text: WEEK_TABLE },
-  { name: 'review', view: 'open', widths: [320], kind: EDGE, text: 'Заметки' },
-  { name: 'review', view: 'all', widths: [320], kind: SCROLL, text: 'страница' },
-  { name: 'review', view: 'all', widths: [320], kind: EDGE, text: WEEK_TABLE },
-  { name: 'review', view: 'all', widths: [320], kind: EDGE, text: 'Заметки' },
-  { name: 'time', view: 'all', widths: [320], kind: SCROLL, text: 'страница' },
-  { name: 'time', view: 'all', widths: [320], kind: EDGE, text: 'Чтение 2 из 4 дней · 1 ч 15 мин из 3 ч' },
-  { name: 'time', view: 'all', widths: [320], kind: EDGE, text: 'Заметки' },
   { name: 'year', view: 'all', widths: [320, 360], kind: SCROLL, text: 'страница' },
   { name: 'year', view: 'all', widths: [320, 360], kind: EDGE, text: MONTHS_TABLE },
   { name: 'year', view: 'all', widths: [320], kind: EDGE, text: 'Движение 10 ч 15 мин Зарядка 3 ч 15 мин Прогулка 7 ч Развити' },
@@ -529,7 +525,7 @@ async function draftScreen({ name, route, draft }) {
     return
   }
   await go(route)
-  // Раскрытая «Неделя» шире узкого телефона — это её нарушение, оно в KNOWN у `time`.
+  // «Неделя» раскрыта прошлыми экранами — снимок не про неё.
   await run(`[...document.querySelectorAll('.fold__btn[aria-expanded="true"]')]
     .find((el) => el.textContent.trim() === 'Неделя')?.click()`)
   await touchable(name, '.draft button')
@@ -584,6 +580,71 @@ async function aheadScreen({ name, route }) {
   }
   await pass(name, 'open')
   await touchable(name, '.ahead__day button, .ahead__day a, .ahead__day input, .ahead__daily a')
+}
+
+/** Воскресенье той же недели: обзор ждёт, и вывод уже есть. */
+const SHIFTS_NOW = '2026-10-18T19:00:00+03:00'
+
+/**
+ * Учёт для «Что изменилось» (Р-122): июль и сентябрь — полные, август пуст;
+ * на неделе снимка — новая категория и самая длинная из настоящих, с нормой
+ * и временем в две цифры часов: на ней и меряются таблицы.
+ */
+async function addShiftTime() {
+  const updatedAt = '2026-10-15T08:00:00.000Z'
+  const long = {
+    id: '01SHOTSSTUDY', updatedAt, order: 90, kind: 'useful', group: 'Развитие',
+    name: 'Профессиональная переподготовка', norm: { minDays: 5, minMinutes: 750, since: '2026-07-01' },
+  }
+  const games = { id: '01SHOTSGAMES', updatedAt, order: 91, kind: 'neutral', group: 'Отдых', name: 'Настолки' }
+  const time = []
+  const fill = (from, to, categoryId, minutes) => {
+    for (let day = new Date(`${from}T00:00:00Z`); day <= new Date(`${to}T00:00:00Z`); day.setUTCDate(day.getUTCDate() + 1)) {
+      const date = day.toISOString().slice(0, 10)
+      time.push({ id: `01SHOTS${categoryId.slice(-5)}${date}`, updatedAt, date, categoryId, minutes })
+    }
+  }
+  fill('2026-07-01', '2026-07-31', long.id, 95)
+  fill('2026-09-01', '2026-09-30', long.id, 215)
+  fill('2026-10-05', '2026-10-11', long.id, 185)
+  fill('2026-10-12', '2026-10-18', long.id, 95)
+  fill('2026-09-05', '2026-09-08', games.id, 150)
+  fill('2026-10-16', '2026-10-17', games.id, 105)
+  await run(`new Promise((done, fail) => {
+    const request = indexedDB.open('deluvremya-demo')
+    request.onerror = () => fail(request.error)
+    request.onsuccess = () => {
+      const tx = request.result.transaction(['categories', 'time'], 'readwrite')
+      for (const each of ${JSON.stringify([long, games])}) tx.objectStore('categories').put(each)
+      for (const each of ${JSON.stringify(time)}) tx.objectStore('time').put(each)
+      tx.oncomplete = () => { request.result.close(); done(true) }
+      tx.onerror = () => fail(tx.error)
+    }
+  })`)
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: `Date.now = () => ${Date.parse(SHIFTS_NOW)};
+    globalThis.Date = new Proxy(Date, {
+      construct: (target, args) => (args.length === 0 ? new target(${Date.parse(SHIFTS_NOW)}) : new target(...args)),
+    })` })
+  await send('Page.reload')
+  await sleep(1000)
+  await quiet()
+}
+
+/** Экран с выводом: слова на месте, таблицы раскрыты — их ширина и меряется. */
+async function shiftsScreen({ name, route, shifts }) {
+  place = name
+  await resize(WIDTHS[1])
+  await go('/help')
+  await go(route)
+  for (const title of ['Таблица', 'Неделя']) {
+    await run(`[...document.querySelectorAll('.fold__btn[aria-expanded="false"]')]
+      .find((el) => el.textContent.trim() === '${title}')?.click()`)
+    await quiet()
+  }
+  const text = await run(`document.querySelector('#root').innerText.replace(/\\u00A0/g, ' ')`)
+  for (const part of shifts) if (!text.includes(part)) problem(`нет «${part}»`)
+  // Уже всего таблицам на 320 px — и глазам нужна она.
+  await pass(name, 'open', [320])
 }
 
 async function go(route) {
@@ -711,8 +772,8 @@ async function shoot(size, file) {
 const violations = []
 let shots = 0
 
-/** Замер экрана на всех ширинах и снимки там, где они нужны. */
-async function pass(name, view) {
+/** Замер экрана на всех ширинах и снимки там, где они нужны; `also` — ширины снимков сверх обычных. */
+async function pass(name, view, also = []) {
   for (const size of WIDTHS) {
     place = `${name}, ${view}, ${size.width} px`
     await resize(size)
@@ -720,7 +781,7 @@ async function pass(name, view) {
     for (const each of JSON.parse(await run(measure(size.width)))) {
       violations.push({ name, view, width: size.width, ...each })
     }
-    if (size.shot.includes(view)) {
+    if (size.shot.includes(view) || also.includes(size.width)) {
       await shoot(size, `${name}-${view}-${size.width}.png`)
       shots += 1
     }
@@ -755,8 +816,8 @@ async function scenario(url) {
   const goal = chosen.some(({ route }) => route === null) ? await findGoal() : null
 
   for (const view of VIEWS) {
-    for (const { name, route, bell, fold, done, draft, ahead } of chosen) {
-      if (bell || done || draft || ahead || (fold && view === 'all')) continue
+    for (const { name, route, bell, fold, done, draft, ahead, shifts } of chosen) {
+      if (bell || done || draft || ahead || shifts || (fold && view === 'all')) continue
       place = `${name}, ${view}`
       await resize(WIDTHS[1])
       await go(route ?? goal)
@@ -779,6 +840,9 @@ async function scenario(url) {
   for (const each of marks) await doneScreen(each)
   for (const each of chosen) if (each.draft) await draftScreen(each)
   for (const each of chosen) if (each.ahead) await aheadScreen(each)
+  const shifted = chosen.filter(({ shifts }) => shifts)
+  if (shifted.length > 0) await addShiftTime()
+  for (const each of shifted) await shiftsScreen(each)
 }
 
 // ─── Прогон ────────────────────────────────────────────────────────────────
