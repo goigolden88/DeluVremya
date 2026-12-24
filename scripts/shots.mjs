@@ -66,10 +66,13 @@ const SCREENS = [
   { name: 'productivity-time', route: '/productivity', work: 'time' },
   // Запись за вчера, а время за тот день уже есть (Р-125).
   { name: 'productivity-past', route: '/productivity', work: 'past' },
+  // «Та же работа?» (Р-129) с длинным видом работы: под записью и ниже — под делом, см. `putSameWork`.
+  { name: 'productivity-same', route: '/productivity', work: 'same' },
   // «Сегодня» сразу после галочки (Р-119) — последними: свои записи и отметки
   // чужих экранов не трогают, см. `doneScreen`.
   { name: 'today-done', route: '/', done: 'Разобрать почту' },
   { name: 'today-done-first', route: '/', done: 'Пробежка, три километра', pick: 'Чтение' },
+  { name: 'today-done-same', route: '/', done: 'Редактура научно-популярных статей для университетского сборника, 3 000 знаков с пробелами', same: true },
   // Черновик дня (Р-120): вчера не записано ничего; записан целиком — тоже
   // после чужих экранов, см. `draftScreen`.
   { name: 'today-draft', route: '/', draft: 'links' },
@@ -463,13 +466,59 @@ async function addPreviousTime() {
   })`)
 }
 
+/** Вид работы с длинным названием — для вопроса «Та же работа?» (Р-129). */
+const SAME_KIND = {
+  id: '01SHOTSKIND', updatedAt: '2026-10-14T08:00:00.000Z', order: 99,
+  name: 'Редактура научно-популярных статей для университетского сборника', unit: 'знаков с пробелами',
+}
+
+/**
+ * Блок той же работы с другой стороны (Р-129): `side` — чей он, `note` или
+ * `work`; для блока записи ставится и само дело. `drop` убирает блок и дело:
+ * черновику дня и учёту следующих снимков они ни к чему.
+ */
+async function putSameWork(side, drop = false) {
+  const updatedAt = '2026-10-15T08:00:00.000Z'
+  const text = `${SAME_KIND.name}, 3 000 ${SAME_KIND.unit}`
+  const category = { id: '01SHOTSWORK', updatedAt, order: 98, kind: 'useful', name: 'Работа с текстами' }
+  const block = {
+    id: '01SHOTSSAME', updatedAt, date: '2026-10-15', categoryId: category.id, minutes: 100, note: text,
+    refs: [`${side}:01SHOTSOTHER`, `workKind:${SAME_KIND.id}`],
+  }
+  const deal = {
+    id: '01SHOTSDEAL', updatedAt, text, kind: 'task', capturedOn: '2026-10-15', plannedFor: '2026-10-15', status: 'open',
+    estMin: 95, refs: [`workKind:${SAME_KIND.id}`],
+  }
+  await run(`new Promise((done, fail) => {
+    const request = indexedDB.open('deluvremya-demo')
+    request.onerror = () => fail(request.error)
+    request.onsuccess = () => {
+      const tx = request.result.transaction(['workKinds', 'categories', 'time', 'notes'], 'readwrite')
+      if (${drop}) {
+        tx.objectStore('time').delete(${JSON.stringify(block.id)})
+        tx.objectStore('notes').delete(${JSON.stringify(deal.id)})
+        tx.objectStore('categories').delete(${JSON.stringify(category.id)})
+      } else {
+        tx.objectStore('workKinds').put(${JSON.stringify(SAME_KIND)})
+        tx.objectStore('categories').put(${JSON.stringify(category)})
+        tx.objectStore('time').put(${JSON.stringify(block)})
+        if (${side === 'work'}) tx.objectStore('notes').put(${JSON.stringify(deal)})
+      }
+      tx.oncomplete = () => { request.result.close(); done(true) }
+      tx.onerror = () => fail(tx.error)
+    }
+  })`)
+}
+
 /**
  * «Сегодня» сразу после галочки (Р-119): под делом — запись времени. С прошлым
- * разом — обе кнопки, `pick` — первый раз и выбранная категория. Сверх общего
- * замера — высота под палец у всего, что в строке нажимается.
+ * разом — обе кнопки, `pick` — первый раз и выбранная категория, `same` —
+ * вопрос «Та же работа?» (Р-129). Сверх общего замера — высота под палец
+ * у всего, что в строке нажимается.
  */
-async function doneScreen({ name, done, pick }) {
+async function doneScreen({ name, done, pick, same }) {
   place = name
+  if (same) await putSameWork('work')
   await resize(WIDTHS[1])
   await go('/help')
   await go('/')
@@ -482,8 +531,10 @@ async function doneScreen({ name, done, pick }) {
   await quiet()
   if (pick) await pickCategory(pick)
   if (!(await run(`Boolean(document.querySelector('.done-time .preset'))`))) problem('кнопки записи нет')
-  await pass(name, 'open')
+  if (same && !(await run(`document.querySelector('.done-time').innerText.includes('Та же работа?')`))) problem('вопроса «Та же работа?» нет')
+  await pass(name, 'open', same ? [320] : [])
   await touchable(name, '.done-time button, .done-time select')
+  if (same) await putSameWork('work', true)
 }
 
 /** Выбирает категорию в предложении записать время. */
@@ -501,11 +552,13 @@ async function pickCategory(name) {
 /**
  * «Продуктивность» с введённым объёмом (Р-124). `forecast` — прогноз по всем
  * сложностям и кнопка, `planned` — дело уже в плане, `time` — законченная
- * запись предлагает учёт, `past` — она же за вчера (Р-125). Поставленное дело за собой убирает: на «Сегодня»
+ * запись предлагает учёт, `past` — она же за вчера (Р-125), `same` — та же
+ * работа уже записана из плана (Р-129). Поставленное дело за собой убирает: на «Сегодня»
  * соседних снимков его быть не должно.
  */
 async function workScreen({ name, route, work }) {
   place = name
+  if (work === 'same') await putSameWork('note')
   await resize(WIDTHS[1])
   await go('/help')
   await go(route)
@@ -549,6 +602,21 @@ async function workScreen({ name, route, work }) {
     await expectText(['За этот день уже'])
     await pass(name, 'open')
     await touchable(name, '.done-time button, .done-time select')
+  }
+  if (work === 'same') {
+    await run(`(() => {
+      const select = document.querySelector('select[name=work-kind]')
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, ${JSON.stringify(SAME_KIND.id)})
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })()`)
+    await quiet()
+    await type('work-amount', '3 200')
+    await type('work-minutes', '90')
+    await press('button[type=submit]', 'Записать')
+    await expectText(['Из плана уже записано:', 'Та же — исправить на 1 ч 30 мин', 'Другая — записать 1 ч 30 мин'])
+    await pass(name, 'open', [320])
+    await touchable(name, '.done-time button')
+    await putSameWork('note', true)
   }
 }
 

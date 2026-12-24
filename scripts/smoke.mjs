@@ -4796,6 +4796,7 @@ async function productivityScenario() {
   check('продуктивность: прокрутки вбок нет', kindsWide === 0 && paceWide === 0, `виды ${kindsWide}, темп ${paceWide}`)
 
   await workLinksScenario()
+  await sameWorkScenario()
 }
 
 /**
@@ -4980,6 +4981,204 @@ async function workLinksScenario() {
     has(past, 'За этот день уже') && !has(past, 'За сегодня') && pastLeft === 0,
     `${past}; осталось блоков ${pastLeft}`,
   )
+}
+
+/**
+ * Одна работа — один блок учёта (Р-129), в обоих порядках. Сначала план:
+ * запись о работе спрашивает «Та же работа?», «Та же» исправляет минуты
+ * блока, «Отменить» возвращает прежние; снятая у дела галочка и «Убрать»
+ * отвязывают дело, а блок остаётся. Сначала «Продуктивность»: дело
+ * спрашивает о том же, минуты записи не меняются. Идёт следом за
+ * `workLinksScenario`; дела и блоки за собой убирает.
+ */
+async function sameWorkScenario() {
+  const flat = (text) => text.replace(/\s+/g, ' ')
+  const offer = async () => flat(await run(`document.querySelector('.done-time')?.innerText ?? ''`))
+  const press = async (label) => {
+    // Двойное касание: второе не должно ни писать ещё раз, ни попасть в соседнюю кнопку.
+    await act(`const button = startsWith('.done-time button', ${JSON.stringify(label)}); button?.click(); button?.click()`)
+    await sleep(900)
+  }
+  const type = async (amount, minutes = '') => {
+    await act(`
+      set(document.querySelector('input[name=work-amount]'), ${JSON.stringify(amount)});
+      set(document.querySelector('input[name=work-minutes]'), ${JSON.stringify(minutes)});
+    `)
+    await sleep(300)
+  }
+  const saveWork = async (amount, minutes) => {
+    await go('/productivity')
+    await type(amount, minutes)
+    await act(`byText('button', 'Записать')?.click()`)
+    await waitFor(`document.querySelector('.done-time')`, 5000)
+    await sleep(700)
+    return offer()
+  }
+  const planWork = async (amount) => {
+    await go('/productivity')
+    await type(amount)
+    await act(`byText('.work-forecast button', 'В план на сегодня')?.click()`)
+    await waitFor(`document.querySelector('.work-forecast .link-btn')`, 5000)
+    await go('/')
+    await waitFor(item(amount), 5000)
+  }
+  const item = (amount) =>
+    `[...document.querySelectorAll('li.plan-item')].find((el) => el.querySelector('button.plan-item__text')?.textContent.replace(/\\s/g, ' ').trim() === 'Статья, ${amount} знаков')`
+  const tick = async (amount) => {
+    await act(`const row = ${item(amount)}; row?.querySelector('.check-btn')?.click()`)
+    await sleep(900)
+    return offer()
+  }
+  const removeDeal = async (amount) => {
+    await act(`const row = ${item(amount)}; row?.querySelector('button.plan-item__text')?.click()`)
+    await sleep(400)
+    await act(`
+      window.confirm = () => true;
+      [...(${item(amount)}?.querySelectorAll('.plan-card button') ?? [])].find((el) => el.textContent.trim() === 'Удалить')?.click();
+    `)
+    await sleep(700)
+  }
+  /** Живые блоки «Статьи» за сегодня: заметка, минуты и чьи они — «note», «work». */
+  const blocks = async () =>
+    JSON.parse(
+      (await run(`new Promise((done, fail) => {
+        const request = indexedDB.open('deluvremya')
+        request.onerror = () => fail(request.error)
+        request.onsuccess = () => {
+          const all = request.result.transaction('time').objectStore('time').getAll()
+          all.onsuccess = () => {
+            request.result.close()
+            done(JSON.stringify(all.result
+              .filter((each) => !each.deleted && each.date === ${JSON.stringify(localDay(0))} && (each.note ?? '').startsWith('Статья, '))
+              .map((each) => ({
+                note: each.note.replace(/\\s/g, ' '),
+                minutes: each.minutes,
+                of: (each.refs ?? []).map((ref) => ref.split(':')[0]).filter((kind) => kind !== 'workKind').sort().join('+'),
+              }))))
+          }
+          all.onerror = () => fail(all.error)
+        }
+      })`)) ?? '[]',
+    )
+  const show = (list) => list.map(({ note, minutes, of }) => `${note} ${minutes} мин (${of})`).join('; ') || 'блоков нет'
+  const only = (list, minutes, of) => list.length === 1 && list[0].minutes === minutes && list[0].of === of
+
+  // ─ Сначала план: оценка в учёте, потом — запись о работе с точными минутами.
+  await planWork('50')
+  await tick('50')
+  await waitFor(`document.querySelector('.done-time select')`, 5000)
+  await run(`(() => {
+    const select = document.querySelector('.done-time select')
+    const option = [...(select?.options ?? [])].find((each) => each.textContent.trim() === 'Прогулка')
+    if (!option) return
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, option.value)
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+  })()`)
+  await sleep(400)
+  await press('Записать')
+  const estimated = await blocks()
+  const estimate = estimated[0]?.minutes ?? 0
+  const asked = await saveWork('52', '90')
+  const untouched = await blocks()
+  check(
+    'дело плана уже в учёте, внесли ту же работу — «Та же работа?», само ничего не меняется, объём другой — Р-129',
+    only(estimated, estimate, 'note') &&
+      estimate !== 90 &&
+      only(untouched, estimate, 'note') &&
+      has(asked, 'Из плана уже записано: Статья, 50 знаков') &&
+      has(asked, 'Та же работа?') &&
+      has(asked, 'Та же — исправить на 1 ч 30 мин') &&
+      has(asked, 'Другая — записать 1 ч 30 мин') &&
+      has(asked, 'Не надо') &&
+      !has(asked, 'в прошлый раз'),
+    `${asked}; ${show(untouched)}`,
+  )
+
+  await press('Та же')
+  const same = await blocks()
+  const joinedLine = await offer()
+  await press('Отменить')
+  const undone = await blocks()
+  const askedAgain = await offer()
+  await press('Та же')
+  const again = await blocks()
+  check(
+    '«Та же» — блок один, минуты из записи; «Отменить» возвращает прежние, а не удаляет — Р-129',
+    only(same, 90, 'note+work') &&
+      has(joinedLine, 'вместе с делом из плана') &&
+      only(undone, estimate, 'note') &&
+      has(askedAgain, 'Та же работа?') &&
+      only(again, 90, 'note+work'),
+    `${show(same)} → ${show(undone)} → ${show(again)}; ${joinedLine}`,
+  )
+
+  // ─ Галочку сняли: «Убрать» отвязывает дело, время остаётся у записи о работе.
+  await go('/')
+  const kept = await tick('50')
+  await press('Убрать')
+  const released = await blocks()
+  const unlinked = await offer()
+  await press('Отменить')
+  const relinked = await blocks()
+  await press('Убрать')
+  await go('/time')
+  await unfold('Блоки дня')
+  const inDay = await run(`[...document.querySelectorAll('.tblock__note')].filter((el) => el.textContent.startsWith('Статья, ')).length`)
+  const left = await blocks()
+  check(
+    'снята галочка у дела: «Убрать» оставляет общий блок в дне, «Отменить» возвращает связь — Р-129',
+    has(kept, 'это время и записи о работе') &&
+      only(released, 90, 'work') &&
+      has(unlinked, 'время осталось у записи о работе') &&
+      only(relinked, 90, 'note+work') &&
+      only(left, 90, 'work') &&
+      inDay === 1,
+    `${kept} → ${unlinked}; ${show(released)} → ${show(relinked)} → ${show(left)}; в «Блоках дня» ${inDay}`,
+  )
+  await go('/')
+  await removeDeal('50')
+
+  // ─ Сначала «Продуктивность»: дело узнаёт её блок, минуты остаются точными.
+  const known = await saveWork('53', '80')
+  await press('Записать')
+  await planWork('54')
+  const underDeal = await tick('54')
+  await press('Та же')
+  const second = (await blocks()).filter(({ note }) => note !== 'Статья, 50 знаков')
+  check(
+    'сначала запись о работе, потом галочка: тот же вопрос под делом, «Та же» — блок один, минуты записи — Р-129',
+    has(known, 'Записать 1 ч 20 мин в «Прогулка»') &&
+      has(underDeal, 'Из «Продуктивности» уже записано: Статья, 53 знаков — 1 ч 20 мин') &&
+      !has(underDeal, 'исправить') &&
+      only(second, 80, 'note+work'),
+    `${underDeal}; ${show(second)}`,
+  )
+
+  // ─ «Отменить» у дела снимает только его ссылку; «Другая» — второй блок.
+  await press('Отменить')
+  const without = (await blocks()).filter(({ note }) => note !== 'Статья, 50 знаков')
+  await press('Другая')
+  const both = (await blocks()).filter(({ note }) => note !== 'Статья, 50 знаков')
+  await press('Отменить')
+  const dropped = (await blocks()).filter(({ note }) => note !== 'Статья, 50 знаков')
+  check(
+    '«Отменить» у дела оставляет блок записи; «Другая» пишет второй, и он убирается целиком — Р-129',
+    only(without, 80, 'work') && both.length === 2 && both.some(({ of }) => of === 'note') && only(dropped, 80, 'work'),
+    `${show(without)} → ${show(both)} → ${show(dropped)}`,
+  )
+  await removeDeal('54')
+
+  // Уборка: у обоих блоков осталась одна ссылка — «Отменить» под записью их убирает.
+  await go('/productivity')
+  for (const amount of ['52', '53']) {
+    await act(`const row = [...document.querySelectorAll('button.work-entry')].find((el) => el.textContent.replace(/\\s/g, ' ').includes('${amount} знаков')); row?.click()`)
+    await sleep(400)
+    await act(`byText('button', 'Сохранить')?.click()`)
+    await sleep(900)
+    await press('Отменить')
+  }
+  const cleaned = await blocks()
+  check('ссылка одна — «Отменить» под записью убирает блок целиком — Р-129', cleaned.length === 0, show(cleaned))
 }
 
 /**
