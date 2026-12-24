@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom'
 import { formatDateLong, type DateStr } from '../shared/core/dates.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
 import { IosNote } from '../shared/ui/Install.tsx'
+import { Nearby } from '../shared/ui/Nearby.tsx'
 import { syncDot } from '../shared/ui/syncDot.ts'
 import { useNow } from '../shared/ui/useNow.ts'
 import { useSyncStatus } from '../shared/ui/useSync.ts'
@@ -55,7 +56,8 @@ function doneThing(note: Note, today: DateStr): DoneThing {
  * Главный экран «Сегодня»: что я делаю сегодня (Р-33) — план дня с главным
  * делом и реализмом, под ним своя мысль из прошлого, если есть (Р-126),
  * и учёт времени кнопками и итогом. Время целиком —
- * таймер, «задним числом», блоки, прошлые дни — на экране учёта.
+ * таймер, «задним числом», блоки, прошлые дни — на экране учёта. Ниже —
+ * кто зовёт из соседних приложений (Р-127).
  *
  * Здесь встречаются два модуля: план — заметок, окно дня — учёта. Друг
  * о друге они не знают, остаток окна передаёт в план этот экран (Р-35),
@@ -150,6 +152,9 @@ export function Today() {
           <Link to="/time">Все блоки дня →</Link>
         </p>
       </Fold>
+
+      {/* Кто зовёт из соседних приложений (Р-127): после своего плана и учёта. */}
+      <Nearby />
 
       {/* Обзор, итоги, лента и продуктивность — не вкладки: их открывают не каждый день (Р-41, Р-54, Р-62, Р-112).
           Каждый — своей карточкой, чтобы было видно, что это разные экраны (Р-71). */}

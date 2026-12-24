@@ -16,6 +16,7 @@ import { canShareFiles, deliver, type Via } from '../shared/ui/deliver.ts'
 import { DemoSettings } from '../shared/ui/Demo.tsx'
 import { Fold } from '../shared/ui/Fold.tsx'
 import { InstallNote } from '../shared/ui/Install.tsx'
+import { NearbySetting } from '../shared/ui/Nearby.tsx'
 import { ReminderSettings } from '../shared/ui/ReminderSettings.tsx'
 import { ReportBug } from '../shared/ui/Report.tsx'
 import { SyncSettings } from '../shared/ui/SyncSettings.tsx'
@@ -102,6 +103,17 @@ export function Settings() {
       <DataTransfer onChanged={load} />
 
       <ReminderSettings reminders={reminders} about={REMINDER_ABOUT} />
+
+      {/* «Рядом» на «Сегодня» (Р-127). В демо блока нет — нет и выключателя. */}
+      {!db.demo && (
+        <Fold id="settings:nearby" title="Рядом" folded>
+          <NearbySetting />
+          <p className="muted">
+            Показ — только на этом устройстве. Соседи видят от «Делу Время» один повод — «обзор недели не
+            проведён» — без дел, мыслей и часов.
+          </p>
+        </Fold>
+      )}
 
       <ReviewSection />
 

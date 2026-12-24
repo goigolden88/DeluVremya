@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { askPeriod } from '../shared/core/ask.ts'
+import { ASK_SPANS, askChoice, askPeriod, askSpans } from '../shared/core/ask.ts'
 import { SYNCED_STORES } from '../app/model.ts'
 import { KIND_ORDER, KINDS, type Data } from '../registry.ts'
 import { ASK_QUESTIONS, ASK_SECTIONS, ASK_UNKNOWN, askMarkdown } from './ask.ts'
@@ -65,6 +65,21 @@ describe('вопросы и разделы «Спросить ИИ»', () => {
       expect(each.label).not.toMatch(/\d/)
     }
     expect(ASK_UNKNOWN).not.toMatch(/\d/)
+  })
+
+  it('период и разделы — под вопрос: итог — неделя и всё, задуманное — месяц и три раздела (Р-127)', () => {
+    const choice = (id: string) => askChoice(ASK_QUESTIONS, id, ASK_SECTIONS, { span: null, sections: null })
+    expect(choice('time')).toEqual({ span: 'week', sections: KIND_ORDER, fits: null })
+    expect(choice('plan')).toEqual({ span: 'month', sections: ['note', 'time', 'review'], fits: null })
+  })
+
+  it('каждый названный вопросом раздел есть в списке, «Всё время» никто не просит', () => {
+    const known = ASK_SECTIONS.map((each) => each.id)
+    for (const each of ASK_QUESTIONS) {
+      for (const section of each.sections ?? []) expect(known).toContain(section)
+      expect(each.span).not.toBe('all')
+    }
+    expect(askSpans(ASK_QUESTIONS)).toEqual(ASK_SPANS)
   })
 
   it('разделы — все виды записей в порядке реестра', () => {
