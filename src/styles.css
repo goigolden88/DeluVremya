@@ -1173,6 +1173,35 @@ button.share {
   min-width: 0;
 }
 
+/* Прогноз и «В план на сегодня», отклик и «Отменить» (Р-124): строкой,
+   на узком экране кнопка уходит под текст. */
+.work-forecast {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.work-forecast p {
+  margin: 0;
+}
+
+.work-forecast__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.work-forecast__row > span {
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.work-forecast .link-btn {
+  min-height: 44px;
+  min-width: 44px;
+}
+
 /* Запись, вид, напарник — строкой-кнопкой: тап раскрывает правку. */
 .work-entry {
   display: flex;

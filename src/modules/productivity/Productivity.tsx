@@ -1,20 +1,22 @@
-import { useState } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { db } from '../../app/core.ts'
 import type { Partner, WorkEntry, WorkKind } from '../../app/model.ts'
-import { formatDate, plural } from '../../shared/core/dates.ts'
+import { formatDate, plural, type DateStr } from '../../shared/core/dates.ts'
 import { Fold } from '../../shared/ui/Fold.tsx'
 import { useToday } from '../../shared/ui/useToday.ts'
 import { methodsOf } from './methods.ts'
-import { PACE_WINDOW } from './pace.ts'
+import { minutesText, PACE_WINDOW } from './pace.ts'
 import {
   DEFAULT_UNIT,
   draftOf,
   draftProblem,
+  draftText,
   ENTRIES_SHOWN,
   entryFromDraft,
   entryTempo,
   entryTitle,
+  finishedWork,
   kindOf,
   liveEntries,
   liveKinds,
@@ -23,7 +25,10 @@ import {
   methodsText,
   paceReport,
   WORK_LABEL,
+  workForecast,
+  type FinishedWork,
   type WorkDraft,
+  type WorkForecast,
 } from './work.ts'
 import { useWork } from './useWork.ts'
 
@@ -32,19 +37,48 @@ function describe(error: unknown): string {
 }
 
 /**
+ * Сколько после нажатия не слушать касаний, мс: на месте кнопки встаёт
+ * другая, и второе касание двойного попало бы уже в неё.
+ */
+const SETTLE_MS = 500
+
+/** Поставить дело в план на сегодня; вернувшееся действие его убирает. */
+type PlanWork = (text: string, minutes: number, today: DateStr) => Promise<() => Promise<void>>
+
+type Planner = {
+  plan: PlanWork
+  /** Дольше стольких минут дело на один день не встаёт. */
+  planLimit: number
+}
+
+/**
  * «Продуктивность» `#/productivity` (Р-112): записать сделанное, темп по виду
  * работы и человеку, последние записи с правкой. Виды работ и напарники —
  * на своём экране, `#/productivity/kinds`.
+ *
+ * Про план и учёт времени модуль не знает: `plan` ставит дело, `account`
+ * рисует запись времени под законченной работой — их даёт экран (Р-124).
  */
-export function Productivity() {
+export function Productivity({
+  plan,
+  planLimit,
+  account,
+}: Planner & { account: (work: FinishedWork, onClose: () => void) => ReactNode }) {
   const work = useWork()
   const day = useToday()
+  /**
+   * Последняя сохранённая запись и где под ней предлагать учёт. Только id:
+   * правка или удаление записи видны предложению сразу.
+   */
+  const [saved, setSaved] = useState<{ id: string; at: 'form' | 'list' } | null>(null)
 
   if (work.status === 'failed') return <p className="error">Продуктивность не прочиталась: {work.error}</p>
   if (work.status !== 'ready') return null
 
   const kinds = liveKinds(work.kinds)
   const entries = liveEntries(work.entries)
+  const finished = saved && finishedWork(entries.find((entry) => entry.id === saved.id), work.kinds, day)
+  const offer = finished && account(finished, () => setSaved(null))
 
   return (
     <>
@@ -64,7 +98,15 @@ export function Productivity() {
         </section>
       ) : (
         <Fold id="productivity:add" title="Новая запись">
-          <WorkForm day={day} kinds={work.kinds} partners={work.partners} />
+          <WorkForm
+            day={day}
+            kinds={work.kinds}
+            partners={work.partners}
+            entries={entries}
+            planner={{ plan, planLimit }}
+            onSaved={(id) => setSaved({ id, at: 'form' })}
+          />
+          {saved?.at === 'form' && offer}
         </Fold>
       )}
 
@@ -77,7 +119,15 @@ export function Productivity() {
         title="Записи"
         summary={entries.length > ENTRIES_SHOWN ? `последние ${ENTRIES_SHOWN} из ${entries.length}` : String(entries.length)}
       >
-        <EntryList day={day} kinds={work.kinds} partners={work.partners} entries={entries} />
+        <EntryList
+          day={day}
+          kinds={work.kinds}
+          partners={work.partners}
+          entries={entries}
+          planner={{ plan, planLimit }}
+          onSaved={(id) => setSaved({ id, at: 'list' })}
+          offer={saved?.at === 'list' && offer ? { id: saved.id, content: offer } : null}
+        />
       </Fold>
     </>
   )
@@ -136,11 +186,18 @@ function EntryList({
   kinds,
   partners,
   entries,
+  planner,
+  onSaved,
+  offer,
 }: {
   day: string
   kinds: WorkKind[]
   partners: Partner[]
   entries: WorkEntry[]
+  planner: Planner
+  onSaved: (id: string) => void
+  /** Запись времени в учёт — под исправленной записью. */
+  offer: { id: string; content: ReactNode } | null
 }) {
   const [open, setOpen] = useState<string | null>(null)
   const [done, setDone] = useState('')
@@ -149,6 +206,8 @@ function EntryList({
   return (
     <>
       {done && <p className="muted added">{done}</p>}
+      {/* День исправили на давний — среди последних записи уже нет. */}
+      {offer && !shown.some((entry) => entry.id === offer.id) && offer.content}
       {entries.length > ENTRIES_SHOWN && (
         <p className="muted">
           Показаны последние {ENTRIES_SHOWN} из {entries.length}; все — в ленте.
@@ -162,6 +221,9 @@ function EntryList({
                 day={day}
                 kinds={kinds}
                 partners={partners}
+                entries={entries}
+                planner={planner}
+                onSaved={onSaved}
                 existing={entry}
                 onDone={(line) => {
                   setOpen(null)
@@ -190,6 +252,7 @@ function EntryList({
                     .join(' · ')}
                 </span>
               </button>
+              {offer?.id === entry.id && offer.content}
             </li>
           ),
         )}
@@ -199,21 +262,116 @@ function EntryList({
 }
 
 /**
+ * Прогноз под объёмом и «В план на сегодня» (Р-124): дело с этой оценкой,
+ * без записи о работе — она появится, когда закончу. `text` — дело словами;
+ * null — делаю не я, и в мой план оно не идёт. Поставленное видно строкой
+ * с «Отменить», пока форму не сохранили, — даже если объём уже поменяли.
+ */
+function ForecastLine({
+  forecast,
+  text,
+  day,
+  planner,
+}: {
+  forecast: WorkForecast | null
+  text: string | null
+  day: DateStr
+  planner: Planner
+}) {
+  const [planned, setPlanned] = useState<{ text: string; minutes: number; undo: () => Promise<void> } | null>(null)
+  const [error, setError] = useState('')
+  const busy = useRef(false)
+  const settledAt = useRef(Number.NEGATIVE_INFINITY)
+
+  async function act(action: () => Promise<void>) {
+    if (busy.current || performance.now() - settledAt.current < SETTLE_MS) return
+    busy.current = true
+    setError('')
+    try {
+      await action()
+    } catch (failure) {
+      setError(describe(failure))
+    } finally {
+      busy.current = false
+      settledAt.current = performance.now()
+    }
+  }
+
+  const minutes = forecast?.minutes ?? null
+  const already = planned !== null && planned.text === text && planned.minutes === minutes
+  if (!forecast && !planned && !error) return null
+  return (
+    <div className="work-forecast">
+      {forecast && (
+        <div className="work-forecast__row">
+          <span>{forecast.line}</span>
+          {text !== null && minutes !== null && !already && minutes <= planner.planLimit && (
+            <button
+              type="button"
+              className="btn"
+              onClick={() =>
+                void act(async () => {
+                  const undo = await planner.plan(text, minutes, day)
+                  setPlanned({ text, minutes, undo })
+                })
+              }
+            >
+              В план на сегодня
+            </button>
+          )}
+        </div>
+      )}
+      {text !== null && minutes !== null && minutes > planner.planLimit && (
+        <p className="muted">Дольше суток — делом на один день не встанет.</p>
+      )}
+      {planned && (
+        <div className="work-forecast__row">
+          <span className="muted">
+            В плане на сегодня: {planned.text}, {minutesText(planned.minutes)}.
+          </span>
+          <button
+            type="button"
+            className="link-btn"
+            onClick={() =>
+              void act(async () => {
+                await planned.undo()
+                setPlanned(null)
+              })
+            }
+          >
+            Отменить
+          </button>
+        </div>
+      )}
+      {error && <p className="error">Не записалось: {error}</p>}
+    </div>
+  )
+}
+
+/**
  * Форма записи: день, вид, кто, поля включённых у вида методик, объём,
  * минуты. Объём и минуты можно оставить пустыми — работа не закончена,
  * допишутся тапом по записи. Новая запись после сохранения — форма снова
- * пустая, вид и кто остаются.
+ * пустая, вид и кто остаются. Объём есть, минут нет — под ними прогноз
+ * и «В план на сегодня» (Р-124).
  */
 function WorkForm({
   day,
   kinds,
   partners,
+  entries,
+  planner,
+  onSaved,
   existing,
   onDone,
 }: {
   day: string
   kinds: WorkKind[]
   partners: Partner[]
+  /** Живые записи: по ним прогноз. */
+  entries: WorkEntry[]
+  planner: Planner
+  onSaved: (id: string) => void
   existing?: WorkEntry
   /** Только у правки: строка о сделанном, пустая — отменено. */
   onDone?: (line: string) => void
@@ -222,7 +380,9 @@ function WorkForm({
   const [problem, setProblem] = useState('')
   const [saved, setSaved] = useState('')
   const [busy, setBusy] = useState(false)
-  const set = (patch: Partial<WorkDraft>) => {
+  /** Сколько раз форма сохранена: отклик «В плане на сегодня» — про прошлую работу, у новой он чистый. */
+  const [round, setRound] = useState(0)
+  const set =(patch: Partial<WorkDraft>) => {
     setDraft((current) => ({ ...current, ...patch }))
     setSaved('')
   }
@@ -246,6 +406,7 @@ function WorkForm({
       else {
         setSaved(line)
         setDraft((current) => draftOf(current.date, kinds, undefined, current))
+        setRound((current) => current + 1)
       }
     } catch (failure) {
       setProblem(`Не записалось: ${describe(failure)}`)
@@ -255,13 +416,14 @@ function WorkForm({
   }
 
   function save() {
-    const found = draftProblem(draft, kind)
+    const found = draftProblem(draft, kind, day, existing)
     if (found || !kind) {
       setProblem(found ?? 'Нужен вид работы.')
       return
     }
     void run(async () => {
       const entry = await db.put('work', entryFromDraft(draft, kind, existing))
+      onSaved(entry.id)
       return `${existing ? 'Сохранено' : 'Записано'}: ${entryTitle(entry, kinds, partners)}.`
     })
   }
@@ -356,6 +518,14 @@ function WorkForm({
           />
         </label>
       </div>
+
+      <ForecastLine
+        key={round}
+        forecast={workForecast(draft, kind, entries)}
+        text={draft.partnerId === '' ? draftText(draft, kind) : null}
+        day={day}
+        planner={planner}
+      />
 
       {problem && <p className="error">{problem}</p>}
       {saved && <p className="muted added">{saved}</p>}

@@ -46,6 +46,15 @@ export function tempo(entries: readonly Finished[]): number | null {
   return minutes / amount
 }
 
+/** Разряды через пробел, в том числе неразрывный: «3 000», «1 500 000,5» — так пишет и само приложение. */
+const GROUPED = /^\d{1,3}(\s+\d{3})+([.,]\d+)?$/
+
+/** Число из поля: запятая — как точка, разряды — через пробел. Не число — NaN; пустое проверяет вызывающий. */
+export function typedNumber(input: string): number {
+  const text = input.trim()
+  return Number((GROUPED.test(text) ? text.replace(/\s+/g, '') : text).replace(',', '.'))
+}
+
 /** Число по-русски: от десяти — целым, меньше — с одним знаком после запятой. */
 export function numberText(value: number): string {
   return new Intl.NumberFormat('ru-RU', { maximumFractionDigits: Math.abs(value) >= 10 ? 0 : 1 }).format(value)

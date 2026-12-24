@@ -15,13 +15,13 @@ import { Inbox } from './screens/Inbox.tsx'
 import { Month } from './screens/Month.tsx'
 import { Review } from './screens/Review.tsx'
 import { Settings } from './screens/Settings.tsx'
+import { Work } from './screens/Work.tsx'
 import { Year } from './screens/Year.tsx'
 import { Templates } from './modules/notes/Templates.tsx'
 import { Categories } from './modules/time/Categories.tsx'
 import { TimeScreen } from './modules/time/TimeScreen.tsx'
 import { watchMeasure } from './modules/time/measureStore.ts'
 import { watchCategoryMerges } from './modules/time/useCatalog.ts'
-import { Productivity } from './modules/productivity/Productivity.tsx'
 import { WorkKinds } from './modules/productivity/WorkKinds.tsx'
 
 /**
@@ -71,7 +71,7 @@ export function App() {
             {/* Лента (Р-62): не вкладка — её открывают не каждый день. */}
             <Route path="feed" element={<Feed />} />
             {/* Продуктивность (Р-112): не вкладка — карточкой в «Итогах и истории». */}
-            <Route path="productivity" element={<Productivity />} />
+            <Route path="productivity" element={<Work />} />
             <Route path="productivity/kinds" element={<WorkKinds />} />
             {/* Справка (Р-64): вход — «?» рядом с шестерёнкой на главном. */}
             <Route path="help" element={<Help />} />
