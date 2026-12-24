@@ -35,9 +35,9 @@ import { NORM_HISTORY_WEEKS, NORM_MIN_WEEKS } from '../modules/time/period.ts'
 import { DAY_TOPIC, REMIND_TIME } from '../notify.ts'
 import { DEFAULT_QUIET, TEST_SECONDS } from '../shared/bell.ts'
 import { DEFAULT_WINDOW, SILENT_AFTER } from '../shared/notify.ts'
-import { METHODS, NO_DATA } from '../modules/productivity/methods.ts'
-import { PACE_WINDOW } from '../modules/productivity/pace.ts'
-import { ENTRIES_SHOWN } from '../modules/productivity/work.ts'
+import { methodById, METHODS, NO_DATA } from '../modules/productivity/methods.ts'
+import { minutesText, PACE_WINDOW } from '../modules/productivity/pace.ts'
+import { ENTRIES_SHOWN, FORECAST_STEP } from '../modules/productivity/work.ts'
 import { STALE_DAYS as BACKUP_DAYS } from '../shared/ui/backup.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
 import { useToday } from '../shared/ui/useToday.ts'
@@ -46,6 +46,9 @@ import { WARN_DAYS } from '../shared/ui/SyncSettings.tsx'
 import { useScreenNames } from '../ui/useScreenNames.ts'
 import { MONTH_LOOKBACK_DAYS } from './period.ts'
 import { DEFAULT_THRESHOLDS, REVIEW_MINUTES } from './review.ts'
+
+/** Подпись методики, чьё поле заполняют руками: прогноз по темпу туда не идёт (Р-124). */
+const FORECAST_LABEL = methodById('forecast')?.label
 
 /** «4 недели», «13 недель» — после «назад» и «за». */
 function weeks(count: number): string {
@@ -431,8 +434,23 @@ export function Help() {
         <p>
           Сначала — вид работы: «Статья» в знаках, «Чтение» в страницах («Виды работ и напарники»). Запись — день,
           вид, кто делал, объём и минуты; единица подставляется от вида, «кто» без выбора — вы. Напарник — только
-          имя: доступа к приложению у него нет, записи за него ведёте вы. Минуты вводятся руками — с учётом
-          времени продуктивность не связана.
+          имя: доступа к приложению у него нет, записи за него ведёте вы. День — сегодняшний или прошлый: работа из
+          будущего не записывается.
+        </p>
+        <p>
+          Введён объём, а минут ещё нет — под ними прогноз: сколько это займёт по вашему темпу, по скольким последним
+          записям посчитано. Темп — тот же, что в блоке «Темп»: этого вида и этого человека, а выбрана сложность —
+          только этой сложности; не выбрана или такой ещё не было — «по всем сложностям». Округление — до{' '}
+          {minutesText(FORECAST_STEP)}. «В план на сегодня» ставит работу делом в план с этой оценкой; запись о работе при
+          этом не создаётся — она появится, когда внесёте её сами. В поле методики «{FORECAST_LABEL}» прогноз не
+          вписывается: там — ваша догадка, её и проверяет методика.
+        </p>
+        <p>
+          Записали законченную работу — «Записать и в учёт»: те же минуты уходят в учёт времени одним касанием, блоком
+          на день записи. Категорию спросит один раз на вид работы, дальше помнит; «в прошлый раз» рядом — сколько вышло
+          тогда. Само ничего не пишется: не нужно — «Не надо». «За сегодня уже» — в этой категории время за день уже
+          есть, возможно, вы записали его таймером. Исправили запись потом — второй блок не встанет, а минуты прежнего
+          правятся в «Блоках дня» на экране {quoted(names.time)}. Работа напарника в ваш учёт не идёт.
         </p>
         <p>
           Темп — сумма минут на сумму объёма: последние {PACE_WINDOW} законченных записей против {PACE_WINDOW}{' '}

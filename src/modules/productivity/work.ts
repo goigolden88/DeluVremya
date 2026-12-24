@@ -11,7 +11,19 @@ import { escapeMarkdown as md, type FeedItem } from '../../shared/core/feed.ts'
 import { ulid } from '../../shared/core/id.ts'
 import type { Partner, WorkEntry, WorkKind } from '../../app/model.ts'
 import { METHODS, methodsOf, methodValueText, parseMethodInput, readMethod, type Method } from './methods.ts'
-import { byTime, isFinished, minutesText, numberText, paceLine, tempo, tempoText, type Finished } from './pace.ts'
+import {
+  byLast,
+  byTime,
+  isFinished,
+  minutesText,
+  numberText,
+  paceLine,
+  tempo,
+  tempoText,
+  typedNumber,
+  windows,
+  type Finished,
+} from './pace.ts'
 
 /** Подпись вида записи: заголовок экрана, чип ленты, раздел выгрузки. */
 export const WORK_LABEL = 'Продуктивность'
@@ -151,17 +163,27 @@ export function draftOf(day: DateStr, kinds: readonly WorkKind[], existing?: Wor
   return { date: day, kindId, partnerId: last?.partnerId ?? '', amount: '', minutes: '', methods: {} }
 }
 
-/** Число больше нуля из ввода; запятая — как точка. Пусто — null, не число — undefined. */
+/** Число больше нуля из ввода, как его понимает `typedNumber`. Пусто — null, не число — undefined. */
 function parsePositive(input: string): number | null | undefined {
-  const text = input.trim()
-  if (text === '') return null
-  const value = Number(text.replace(',', '.'))
+  if (input.trim() === '') return null
+  const value = typedNumber(input)
   return Number.isFinite(value) && value > 0 ? value : undefined
 }
 
-/** Почему запись не сохраняется. Null — можно. */
-export function draftProblem(draft: WorkDraft, kind: WorkKind | undefined): string | null {
+/**
+ * Почему запись не сохраняется. Null — можно. День в будущем не записывается;
+ * `existing` — запись, где он уже стоит: с тем же днём она правится.
+ */
+export function draftProblem(
+  draft: WorkDraft,
+  kind: WorkKind | undefined,
+  today: DateStr,
+  existing?: WorkEntry,
+): string | null {
   if (!isDateStr(draft.date)) return 'Нужен день.'
+  if (draft.date > today && draft.date !== existing?.date) {
+    return 'Работа — про то, что было: день в будущем не записывается.'
+  }
   if (!kind || kind.deleted) return 'Нужен вид работы.'
   if (parsePositive(draft.amount) === undefined) return 'Объём — число больше нуля.'
   const minutes = parsePositive(draft.minutes)
@@ -203,6 +225,96 @@ export function entryFromDraft(draft: WorkDraft, kind: WorkKind, existing?: Work
   if (Object.keys(methods).length > 0) entry.methods = methods
   else delete entry.methods
   return entry
+}
+
+// ─── Прогноз, план и учёт (Р-124) ──────────────────────────────────────────
+
+/** До скольких минут округляется прогноз; меньше — «до» стольких. */
+export const FORECAST_STEP = 5
+
+/** Прогноза ещё нет: считать не по чему. */
+export const FORECAST_LATER = 'Прогноз появится после первой законченной записи'
+
+export type WorkForecast = {
+  /** Минуты, округлённые; null — законченных записей ещё нет. */
+  minutes: number | null
+  /** Строка с основанием. */
+  line: string
+}
+
+/**
+ * Сколько займёт введённый объём: по темпу того же вида и человека, на том же
+ * окне, что и блок «Темп». Выбрано значение делящей методики — по записям
+ * с ним; таких нет или не выбрано — по всем, и это названо. Null — объёма
+ * нет, он не число или минуты уже введены: говорить не о чем.
+ */
+export function workForecast(
+  draft: WorkDraft,
+  kind: WorkKind | undefined,
+  entries: readonly WorkEntry[],
+): WorkForecast | null {
+  const amount = parsePositive(draft.amount)
+  if (!kind || kind.deleted || typeof amount !== 'number' || draft.minutes.trim() !== '') return null
+
+  const finished = liveEntries(entries)
+    .filter((entry) => entry.kindId === kind.id && (entry.partnerId ?? '') === draft.partnerId)
+    .filter(isFinished)
+  const splitting = methodsOf(kind)
+    .filter((method) => method.splitsPace)
+    .map((method) => ({ method, value: parseMethodInput(method, draft.methods[method.id] ?? '') ?? null }))
+  const same = finished.filter((entry) =>
+    splitting.every(({ method, value }) => value === null || readMethod(method, entry) === value),
+  )
+  const { recent } = windows(same.length > 0 ? same : finished)
+  const pace = tempo(recent)
+  if (pace === null) return { minutes: null, line: FORECAST_LATER }
+
+  const undivided = splitting.flatMap(({ method, value }) =>
+    method.undivided !== undefined && (value === null || same.length === 0) ? [method.undivided] : [],
+  )
+  const raw = pace * amount
+  const minutes = Math.max(FORECAST_STEP, Math.round(raw / FORECAST_STEP) * FORECAST_STEP)
+  const about = `${raw < FORECAST_STEP ? 'До' : 'Около'} ${minutesText(minutes)}`
+  return { minutes, line: `${about} — ${[byLast(recent.length), ...undivided].join(', ')}` }
+}
+
+/** «Статья, 3 000 знаков» — работа одной строкой: дело плана и заметка блока учёта. */
+export function workText(kind: WorkKind | undefined, amount: number): string {
+  return `${kind?.name ?? UNKNOWN_KIND}, ${numberText(amount)} ${kind?.unit?.trim() || DEFAULT_UNIT}`
+}
+
+/** То же — из формы. Объём не введён или не число — null. */
+export function draftText(draft: WorkDraft, kind: WorkKind | undefined): string | null {
+  const amount = parsePositive(draft.amount)
+  return typeof amount === 'number' ? workText(kind, amount) : null
+}
+
+/** Законченная работа, время которой можно записать в учёт. */
+export type FinishedWork = {
+  /** Ссылка на запись — `work:<id>`. */
+  ref: string
+  /** Ссылка на вид работы — `workKind:<id>`: по ней учёт помнит категорию. */
+  kindRef: string
+  text: string
+  minutes: number
+  day: DateStr
+}
+
+/** Что из записи идёт в учёт времени. Null — не закончена, не моя, удалена или из будущего. */
+export function finishedWork(
+  entry: WorkEntry | undefined,
+  kinds: readonly WorkKind[],
+  today: DateStr,
+): FinishedWork | null {
+  if (!entry || entry.deleted || entry.partnerId || !isFinished(entry)) return null
+  if (!isDateStr(entry.date) || entry.date > today) return null
+  return {
+    ref: `work:${entry.id}`,
+    kindRef: `workKind:${entry.kindId}`,
+    text: workText(kindOf(kinds, entry.kindId), entry.amount),
+    minutes: entry.minutes,
+    day: entry.date,
+  }
 }
 
 // ─── Строка записи ─────────────────────────────────────────────────────────

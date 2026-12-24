@@ -5,14 +5,18 @@ import { isFinished, minutesText, PACE_WINDOW, paceLine, tempo, tempoText, windo
 import {
   draftOf,
   draftProblem,
+  draftText,
   entriesUsing,
   entryFromDraft,
+  finishedWork,
   kindFromForm,
   ME,
   nameProblem,
   paceReport,
   workFeed,
+  workForecast,
   workMarkdown,
+  type WorkDraft,
 } from './work.ts'
 
 const AT = '2026-10-16T10:00:00.000Z'
@@ -208,7 +212,7 @@ describe('форма записи', () => {
   it('объём и минуты необязательны: прогноз пишется до начала', () => {
     const kind = { ...READING, methods: ['forecast'] }
     const draft = { ...draftOf('2026-10-16', [kind]), methods: { forecast: '45' } }
-    expect(draftProblem(draft, kind)).toBeNull()
+    expect(draftProblem(draft, kind, '2026-10-16')).toBeNull()
     const saved = entryFromDraft(draft, kind)
     expect(saved).toMatchObject({ date: '2026-10-16', kindId: 'k2', methods: { forecast: 45 } })
     expect(saved.amount).toBeUndefined()
@@ -219,12 +223,44 @@ describe('форма записи', () => {
   it('кривой ввод называется', () => {
     const kind = { ...READING, methods: ['forecast'] }
     const draft = draftOf('2026-10-16', [kind])
-    expect(draftProblem({ ...draft, amount: '0' }, kind)).toBe('Объём — число больше нуля.')
-    expect(draftProblem({ ...draft, minutes: '1,5' }, kind)).toBe('Минуты — целое число больше нуля.')
-    expect(draftProblem({ ...draft, methods: { forecast: 'час' } }, kind)).toBe('Прогноз, минут: не то значение.')
-    expect(draftProblem({ ...draft, date: '' }, kind)).toBe('Нужен день.')
-    expect(draftProblem(draft, undefined)).toBe('Нужен вид работы.')
-    expect(draftProblem({ ...draft, amount: '2,5', minutes: '30' }, kind)).toBeNull()
+    const problem = (more: Partial<typeof draft>) => draftProblem({ ...draft, ...more }, kind, '2026-10-16')
+    expect(problem({ amount: '0' })).toBe('Объём — число больше нуля.')
+    expect(problem({ minutes: '1,5' })).toBe('Минуты — целое число больше нуля.')
+    expect(problem({ methods: { forecast: 'час' } })).toBe('Прогноз, минут: не то значение.')
+    expect(problem({ date: '' })).toBe('Нужен день.')
+    expect(draftProblem(draft, undefined, '2026-10-16')).toBe('Нужен вид работы.')
+    expect(problem({ amount: '2,5', minutes: '30' })).toBeNull()
+  })
+
+  it('разряды через пробел, обычный и неразрывный, — в объёме, минутах и прогнозе методики', () => {
+    const kind = { ...ARTICLE, methods: ['forecast'] }
+    const saved = (amount: string, minutes = '') =>
+      entryFromDraft({ ...draftOf('2026-10-16', [kind]), amount, minutes }, kind)
+    expect(saved('3 000').amount).toBe(3000)
+    expect(saved('3 000').amount).toBe(3000)
+    expect(saved('3 000').amount).toBe(3000)
+    expect(saved(' 3 000,5 ').amount).toBe(3000.5)
+    expect(saved('1 500 000').amount).toBe(1500000)
+    expect(saved('3 000', '1 200').minutes).toBe(1200)
+    expect(saved('3 000', '1 200').minutes).toBe(1200)
+    expect(parseMethodInput(METHODS[1] as (typeof METHODS)[number], '1 200')).toBe(1200)
+    // Пробел не на месте разрядов — опечатка, а не число.
+    for (const amount of ['3 0а', '3 0', '1 5', '3000 00']) {
+      expect(draftProblem({ ...draftOf('2026-10-16', [kind]), amount }, kind, '2026-10-16')).toBe('Объём — число больше нуля.')
+    }
+  })
+
+  it('день в будущем: новая не записывается, старая с таким днём правится', () => {
+    const refusal = 'Работа — про то, что было: день в будущем не записывается.'
+    const draft = draftOf('2026-10-17', [READING])
+    expect(draftProblem(draft, READING, '2026-10-16')).toBe(refusal)
+    expect(draftProblem(draft, READING, '2026-10-17')).toBeNull()
+
+    const old = entry({ date: '2026-10-20', amount: 10, minutes: 30 })
+    const edit = { ...draftOf('2026-10-16', [READING], old), minutes: '35' }
+    expect(draftProblem(edit, READING, '2026-10-16', old)).toBeNull()
+    expect(draftProblem({ ...edit, date: '2026-10-15' }, READING, '2026-10-16', old)).toBeNull()
+    expect(draftProblem({ ...edit, date: '2026-10-21' }, READING, '2026-10-16', old)).toBe(refusal)
   })
 
   it('правка при выключенной методике не стирает её значение; включили — всё на месте', () => {
@@ -243,6 +279,102 @@ describe('форма записи', () => {
     const saved = entryFromDraft({ ...draftOf('2026-10-16', [kind], before), methods: {}, partnerId: '' }, kind, before)
     expect(saved.methods).toBeUndefined()
     expect(saved.partnerId).toBeUndefined()
+  })
+})
+
+describe('прогноз по темпу (Р-124)', () => {
+  const HARD = { ...READING, methods: ['difficulty'] }
+  const ask = (amount: string, more: Partial<WorkDraft> = {}, kind: WorkKind = READING) => ({
+    ...draftOf('2026-10-16', [kind]),
+    amount,
+    ...more,
+  })
+
+  it('по пяти последним — на том же окне, что и темп; старые не в счёт', () => {
+    const entries = series([[500, 10], ...Array.from({ length: PACE_WINDOW }, (): [number, number] => [20, 10])])
+    expect(workForecast(ask('42'), READING, entries)).toEqual({ minutes: 85, line: 'Около 1 ч 25 мин — по 5 последним' })
+    expect(paceReport([READING], [], entries)[0]?.people[0]?.groups[0]?.line).toContain('2 мин / стр. по 5 последним')
+  })
+
+  it('записей меньше окна — основание говорит, сколько', () => {
+    expect(workForecast(ask('10'), READING, series([[20, 10], [40, 10]]))?.line).toBe('Около 30 мин — по 2 последним')
+    expect(workForecast(ask('10'), READING, series([[20, 10]]))?.line).toBe('Около 20 мин — по 1 последней')
+  })
+
+  it('выбрана сложность — по записям этой сложности', () => {
+    const entries = [
+      ...series([[10, 10]], { methods: { difficulty: 1 } }),
+      ...series([[60, 10]], { methods: { difficulty: 3 } }),
+    ]
+    expect(workForecast(ask('10', { methods: { difficulty: '3' } }, HARD), HARD, entries)?.line).toBe('Около 1 ч — по 1 последней')
+    // Такой ещё не было — по всем, и это сказано; сложность не выбрана — так же.
+    const all = { minutes: 35, line: 'Около 35 мин — по 2 последним, по всем сложностям' }
+    expect(workForecast(ask('10', { methods: { difficulty: '2' } }, HARD), HARD, entries)).toEqual(all)
+    expect(workForecast(ask('10', {}, HARD), HARD, entries)).toEqual(all)
+    // Методика у вида выключена — делить не по чему.
+    expect(workForecast(ask('10'), READING, entries)?.line).toBe('Около 35 мин — по 2 последним')
+  })
+
+  it('у напарника — по его записям, у меня — по моим', () => {
+    const entries = [...series([[20, 10]]), ...series([[50, 10]], { partnerId: 'p1' })]
+    expect(workForecast(ask('10', { partnerId: 'p1' }), READING, entries)?.minutes).toBe(50)
+    expect(workForecast(ask('10'), READING, entries)?.minutes).toBe(20)
+  })
+
+  it('законченных записей этого вида нет — прогноз появится позже', () => {
+    const later = { minutes: null, line: 'Прогноз появится после первой законченной записи' }
+    expect(workForecast(ask('10'), READING, [])).toEqual(later)
+    const others = [entry({ amount: 10 }), entry({ minutes: 10 }), entry({ kindId: 'k1', amount: 10, minutes: 10 })]
+    expect(workForecast(ask('10'), READING, others)).toEqual(later)
+  })
+
+  it('нет объёма, он кривой или минуты уже введены — говорить не о чем', () => {
+    const entries = series([[20, 10]])
+    expect(workForecast(ask(''), READING, entries)).toBeNull()
+    expect(workForecast(ask('3 0а'), READING, entries)).toBeNull()
+    expect(workForecast(ask('10', { minutes: '3' }), READING, entries)).toBeNull()
+    expect(workForecast(ask('10'), undefined, entries)).toBeNull()
+  })
+
+  it('округление — до пяти минут, меньше пяти — «до 5 мин»', () => {
+    const entries = series([[10, 10]])
+    const line = (amount: string) => workForecast(ask(amount), READING, entries)
+    expect(line('4,9')).toEqual({ minutes: 5, line: 'До 5 мин — по 1 последней' })
+    expect(line('5')?.line).toBe('Около 5 мин — по 1 последней')
+    expect(line('7,4')?.minutes).toBe(5)
+    expect(line('7,5')?.minutes).toBe(10)
+    expect(line('122')?.line).toBe('Около 2 ч — по 1 последней')
+  })
+
+  it('дело для плана — вид и объём; вида без единицы не бывает', () => {
+    expect(draftText(ask('3 000', {}, ARTICLE), ARTICLE)).toBe('Статья, 3 000 знаков')
+    expect(draftText(ask('2,5'), { ...READING, unit: '' })).toBe('Чтение, 2,5 ед.')
+    expect(draftText(ask(''), READING)).toBeNull()
+  })
+})
+
+describe('законченная запись — в учёт (Р-124)', () => {
+  const today = '2026-10-16'
+  const done = entry({ id: 'w9', kindId: 'k1', date: today, amount: 3000, minutes: 90 })
+
+  it('моя законченная: ссылки на запись и вид, минуты и день записи', () => {
+    expect(finishedWork(done, [ARTICLE], today)).toEqual({
+      ref: 'work:w9',
+      kindRef: 'workKind:k1',
+      text: 'Статья, 3 000 знаков',
+      minutes: 90,
+      day: today,
+    })
+    expect(finishedWork({ ...done, date: '2026-10-01' }, [ARTICLE], today)?.day).toBe('2026-10-01')
+  })
+
+  it('не закончена, напарника, из будущего, удалена — не предлагается', () => {
+    const { minutes: _minutes, ...open } = done
+    expect(finishedWork(open, [ARTICLE], today)).toBeNull()
+    expect(finishedWork({ ...done, partnerId: 'p1' }, [ARTICLE], today)).toBeNull()
+    expect(finishedWork({ ...done, date: '2026-10-17' }, [ARTICLE], today)).toBeNull()
+    expect(finishedWork({ ...done, deleted: true }, [ARTICLE], today)).toBeNull()
+    expect(finishedWork(undefined, [ARTICLE], today)).toBeNull()
   })
 })
 

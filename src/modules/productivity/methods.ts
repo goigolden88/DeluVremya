@@ -13,7 +13,7 @@
  */
 
 import type { WorkEntry, WorkKind } from '../../app/model.ts'
-import { byLast, byPrevious, byTime, minutesText, windows, type Finished } from './pace.ts'
+import { byLast, byPrevious, byTime, minutesText, typedNumber, windows, type Finished } from './pace.ts'
 
 /** Поле методики в форме записи. Значение — всегда одно число. */
 export type MethodField =
@@ -42,6 +42,8 @@ export type Method = {
    * у каждого значения — своя строка темпа.
    */
   splitsPace: boolean
+  /** Только у делящих: основание прогноза, посчитанного без деления (Р-124). */
+  undivided?: string
   /**
    * Свои итоги по законченным записям одного вида и человека — строкой
    * с основанием. Нет — итогов, кроме деления темпа, у методики нет.
@@ -67,6 +69,7 @@ const DIFFICULTY: Method = {
     ],
   },
   splitsPace: true,
+  undivided: 'по всем сложностям',
 }
 
 /** Прогноз и факт (из Personal Software Process): насколько факт расходится с прогнозом. */
@@ -125,7 +128,7 @@ export function methodValueText(method: Method, value: number | null): string {
 export function parseMethodInput(method: Method, input: string): number | null | undefined {
   const text = input.trim()
   if (text === '') return null
-  const value = Number(text.replace(',', '.'))
+  const value = typedNumber(text)
   const parsed = readMethod(method, { methods: { [method.id]: value } })
   return parsed ?? undefined
 }

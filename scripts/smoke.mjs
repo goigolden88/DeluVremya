@@ -4391,6 +4391,163 @@ async function productivityScenario() {
     `поле ${offField}; ${line(on, 'Прогноз и факт:')}`,
   )
   check('продуктивность: прокрутки вбок нет', kindsWide === 0 && paceWide === 0, `виды ${kindsWide}, темп ${paceWide}`)
+
+  await workLinksScenario()
+}
+
+/**
+ * Продуктивность, план и учёт (Р-124): объём — прогноз, «В план на сегодня» —
+ * дело с оценкой, двойное касание — одно; «Отменить» его убирает; законченная
+ * запись — в учёт: категория спрашивается один раз на вид работы, правка
+ * второй блок не ставит. Дело и блоки за собой убирает. Идёт следом за
+ * `productivityScenario`: темп пяти последних «Статей» — 2 мин на знак.
+ */
+async function workLinksScenario() {
+  const flat = (text) => text.replace(/\s+/g, ' ')
+  const forecast = async () => flat(await run(`document.querySelector('.work-forecast')?.innerText ?? ''`))
+  const offer = async () => flat(await run(`document.querySelector('.done-time')?.innerText ?? ''`))
+  const type = async (amount, minutes = '') => {
+    await act(`
+      set(document.querySelector('input[name=work-amount]'), ${JSON.stringify(amount)});
+      set(document.querySelector('input[name=work-minutes]'), ${JSON.stringify(minutes)});
+    `)
+    await sleep(300)
+  }
+  const save = async () => {
+    await act(`byText('button', 'Записать')?.click()`)
+    await sleep(900)
+  }
+  /** Живые записи хранилища с таким текстом: дела — по тексту, блоки — по заметке. */
+  const stored = (store, field, text) =>
+    run(`new Promise((done, fail) => {
+      const request = indexedDB.open('deluvremya')
+      request.onerror = () => fail(request.error)
+      request.onsuccess = () => {
+        const all = request.result.transaction(${JSON.stringify(store)}).objectStore(${JSON.stringify(store)}).getAll()
+        all.onsuccess = () => {
+          request.result.close()
+          done(all.result.filter((each) => !each.deleted && each[${JSON.stringify(field)}] === ${JSON.stringify(text)}).length)
+        }
+        all.onerror = () => fail(all.error)
+      }
+    })`)
+
+  await go('/productivity')
+  const count = () => run(`document.querySelectorAll('.work-entry').length`)
+  const before = await count()
+  await type('42')
+  const line42 = await forecast()
+  await type('42', '10')
+  const withMinutes = await forecast()
+  await type('42')
+  // Двойное касание, а следом — ещё одно, уже по «Отменить»: его строка сразу не слушает.
+  await act(`const button = byText('.work-forecast button', 'В план на сегодня'); button?.click(); button?.click()`)
+  await waitFor(`document.querySelector('.work-forecast .link-btn')`, 5000)
+  await act(`byText('.work-forecast button', 'Отменить')?.click()`)
+  await sleep(700)
+  const planned = await forecast()
+  const deals = await stored('notes', 'text', 'Статья, 42 знаков')
+  check(
+    'объём — прогноз с основанием, ввели минуты — его нет; «В план» дважды касанием — одно дело — Р-124',
+    has(line42, 'Около 1 ч 25 мин — по 5 последним') &&
+      withMinutes === '' &&
+      has(planned, 'В плане на сегодня: Статья, 42 знаков') &&
+      has(planned, 'Отменить') &&
+      deals === 1 &&
+      (await count()) === before,
+    `${line42}; с минутами «${withMinutes}»; ${planned}; дел ${deals}`,
+  )
+
+  await go('/')
+  const item = `[...document.querySelectorAll('li.plan-item')].find((el) => el.querySelector('button.plan-item__text')?.textContent.trim() === 'Статья, 42 знаков')`
+  await waitFor(item, 5000)
+  const onToday = flat(await run(`${item}?.innerText ?? ''`))
+  check('дело из прогноза — на «Сегодня», с его оценкой — Р-124', has(onToday, '1 ч 25 мин'), onToday)
+  await act(`const row = ${item}; row?.querySelector('button.plan-item__text')?.click()`)
+  await sleep(400)
+  await act(`
+    window.confirm = () => true;
+    [...(${item}?.querySelectorAll('.plan-card button') ?? [])].find((el) => el.textContent.trim() === 'Удалить')?.click();
+  `)
+  await sleep(700)
+
+  // «Отменить» — дела нет; день в будущем — отказ.
+  await go('/productivity')
+  await type('43')
+  await act(`byText('.work-forecast button', 'В план на сегодня')?.click()`)
+  await waitFor(`document.querySelector('.work-forecast .link-btn')`, 5000)
+  await sleep(700)
+  await act(`byText('.work-forecast button', 'Отменить')?.click()`)
+  await sleep(700)
+  const undone = await forecast()
+  const left = (await stored('notes', 'text', 'Статья, 42 знаков')) + (await stored('notes', 'text', 'Статья, 43 знаков'))
+  await act(`set(document.querySelector('input[name=work-date]'), ${JSON.stringify(localDay(1))})`)
+  await sleep(200)
+  await save()
+  const refused = await run(`document.querySelector('form.form .error')?.innerText ?? ''`)
+  await act(`set(document.querySelector('input[name=work-date]'), ${JSON.stringify(localDay(0))})`)
+  check(
+    '«Отменить» убирает дело, кнопка снова на месте; работа из будущего не записывается — Р-124',
+    has(undone, 'В план на сегодня') && !has(undone, 'Отменить') && left === 0 && has(refused, 'день в будущем не записывается'),
+    `${undone}; осталось дел ${left}; ${refused}`,
+  )
+
+  // Закончил: в первый раз — категория, во второй она уже известна.
+  await type('44', '90')
+  await save()
+  await waitFor(`document.querySelector('.done-time select')`, 5000)
+  const first = await offer()
+  await run(`(() => {
+    const select = document.querySelector('.done-time select')
+    const option = [...(select?.options ?? [])].find((each) => each.textContent.trim() === 'Прогулка')
+    if (!option) return
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, option.value)
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+  })()`)
+  await sleep(400)
+  const untouched = await stored('time', 'note', 'Статья, 44 знаков')
+  await act(`startsWith('.done-time button.preset', 'Записать 1 ч 30 мин')?.click()`)
+  await waitFor(`document.querySelector('.done-time__row')`, 5000)
+  const recorded = await offer()
+  await sleep(700)
+  // Правка той же записи: предложение — под ней, и блок уже есть.
+  const resave = async () => {
+    await act(`const row = [...document.querySelectorAll('button.work-entry')].find((el) => el.textContent.includes('44 знаков')); row?.click()`)
+    await sleep(400)
+    await act(`byText('button', 'Сохранить')?.click()`)
+    await sleep(900)
+    return has(await screen(), 'Сохранено: Статья: 44 знаков')
+  }
+  const resaved = await resave()
+  const edited = await offer()
+  const blocks = await stored('time', 'note', 'Статья, 44 знаков')
+  check(
+    'законченная запись — в учёт: само не пишется, касание — один блок; правка второго не ставит — Р-124',
+    has(first, 'Записать и в учёт: Статья, 44 знаков') &&
+      has(first, 'в какую категорию') &&
+      untouched === 0 &&
+      has(recorded, 'Записано: Прогулка') &&
+      resaved &&
+      has(edited, 'Записано: Прогулка') &&
+      blocks === 1,
+    `${first.slice(0, 80)} → ${recorded} → правка ${resaved}: ${edited}; блоков ${blocks}`,
+  )
+
+  await type('45', '95')
+  await save()
+  const second = await offer()
+  check(
+    'второй раз тот же вид работы — категория уже известна — Р-124',
+    has(second, 'Записать 1 ч 35 мин в «Прогулка»') && !has(second, 'в какую категорию'),
+    second,
+  )
+
+  // Уборка: блок — «Отменить» под исправленной записью.
+  await resave()
+  await act(`byText('.done-time button', 'Отменить')?.click()`)
+  await sleep(700)
+  const cleaned = await stored('time', 'note', 'Статья, 44 знаков')
+  check('«Отменить» под записью убирает блок — Р-124', cleaned === 0, `блоков ${cleaned}`)
 }
 
 /**
