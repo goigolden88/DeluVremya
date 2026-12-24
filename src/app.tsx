@@ -8,6 +8,7 @@ import { Layout, type Tab } from './shared/ui/Layout.tsx'
 import { useScreenNames } from './ui/useScreenNames.ts'
 import { Today } from './screens/Today.tsx'
 import { Ask } from './screens/Ask.tsx'
+import { dayReminderOn } from './screens/dayReminder.ts'
 import { Feed } from './screens/Feed.tsx'
 import { Goal } from './screens/Goal.tsx'
 import { Help } from './screens/Help.tsx'
@@ -59,7 +60,7 @@ export function App() {
             <Route path="goal/:id" element={<Goal />} />
             <Route path="settings" element={<Settings />} />
             {/* Цель ярлыка «Учесть время» (`?go=time`, Р-16): адрес не меняется. */}
-            <Route path="time" element={<TimeScreen />} />
+            <Route path="time" element={<TimeScreen reminds={dayReminderOn} />} />
             <Route path="time/categories" element={<Categories />} />
             <Route path="templates" element={<Templates />} />
             {/* Обзор недели (Р-41): неделя — в `?week=`, без него — неделя к обзору. */}

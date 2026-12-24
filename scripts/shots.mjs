@@ -58,6 +58,12 @@ const SCREENS = [
   { name: 'settings-deleted', route: '/settings', fold: 'Недавно удалённое' },
   // Не в демо: звонка там нет (Р-118) — см. `bellScreen`.
   { name: 'settings-bell', route: '/settings', bell: true },
+  // Отметка «Напоминать только в дни замера» (Р-123) — тоже со включённым
+  // звонком, см. `remindOnlyScreen`; `from` — понедельник замера, `press` — кнопка строки.
+  { name: 'settings-remind-only', route: '/settings', bell: true, remindOnly: { from: null, expect: 'О пустом дне сейчас молчит: стоит' } },
+  { name: 'settings-remind-waiting', route: '/settings', bell: true, remindOnly: { from: '2026-10-19', expect: 'напоминать начнёт с 19 октября' } },
+  { name: 'settings-remind-usual', route: '/settings', bell: true, remindOnly: { from: '2026-10-19', press: 'Напоминать как обычно', expect: 'Отметка снята, но о пустом дне молчит до первой записи или до начала замера, 19 октября' } },
+  { name: 'measure-remind-only', route: '/', bell: true, remindOnly: { from: '2026-10-05', expect: 'О пустом дне сейчас молчит: стоит' } },
   { name: 'help', route: '/help' },
   { name: 'ai', route: '/ai' },
   // Прогноз, дело в план и минуты в учёт (Р-124): после чужих экранов, см. `workScreen`.
@@ -370,6 +376,54 @@ async function bellScreen(url, name) {
     if (!text.includes(part)) problem(`нет «${part}»`)
   }
   await pass(name, 'open')
+  await send('Page.removeScriptToEvaluateOnNewDocument', { identifier })
+  await send('Browser.resetPermissions')
+}
+
+/**
+ * Строка об отметке «только в дни замера» (Р-123) — под свёрнутыми
+ * «Напоминаниями» и в карточке итога на «Сегодня». Видна лишь там, где
+ * напоминания включены, — потому в пустой базе с подставным звонком, как
+ * `bellScreen`. Сверх общего замера — высота под палец.
+ */
+async function remindOnlyScreen(url, { name, route, remindOnly: { from, press: label, expect } }) {
+  place = `${name}, подготовка`
+  const { identifier } = await send('Page.addScriptToEvaluateOnNewDocument', { source: FAKE_BELL })
+  await send('Browser.grantPermissions', { origin, permissions: ['notifications'] })
+  await send('Page.navigate', { url: `${url}#/` })
+  await quiet()
+  // После чужого снимка меняется один хеш — а подмена встаёт только с загрузкой.
+  await send('Page.reload')
+  await sleep(1000)
+  await quiet()
+  await run('navigator.serviceWorker.ready.then(() => true)')
+  await go('/settings')
+  const fold = (open) => run(`[...document.querySelectorAll('.fold__btn[aria-expanded="${!open}"]')]
+    .find((el) => el.textContent.trim() === 'Напоминания')?.click()`)
+  await fold(true)
+  await quiet()
+  // Включены предыдущим снимком — кнопки уже нет.
+  await run(`[...document.querySelectorAll('button')].find((el) => el.textContent.trim() === 'Включить напоминания')?.click()`)
+  await quiet()
+  await fold(false)
+  await run(`new Promise((done, fail) => {
+    const request = indexedDB.open('deluvremya')
+    request.onerror = () => fail(request.error)
+    request.onsuccess = () => {
+      const tx = request.result.transaction('settings', 'readwrite')
+      tx.objectStore('settings').put({ key: 'measureWeek', value: { from: ${JSON.stringify(from)}, last: null } })
+      tx.objectStore('settings').put({ key: 'measureRemindOnly', value: true })
+      tx.oncomplete = () => { request.result.close(); done(true) }
+      tx.onerror = () => fail(tx.error)
+    }
+  })`)
+  await go('/help')
+  await go(route)
+  if (label) await press('.remind-only button', label)
+  const text = await run(`(document.querySelector('.remind-only')?.innerText ?? '').replace(/\\u00A0/g, ' ')`)
+  if (!shown(text, expect)) problem(`нет «${expect}», строка: «${text}»`)
+  await pass(name, 'open', [320])
+  await touchable(name, '.remind-only button')
   await send('Page.removeScriptToEvaluateOnNewDocument', { identifier })
   await send('Browser.resetPermissions')
 }
@@ -1205,7 +1259,10 @@ async function scenario(url) {
   await send('Page.addScriptToEvaluateOnNewDocument', { source: FROZEN_CLOCK })
   await resize(WIDTHS[1])
 
-  for (const { name, bell } of chosen) if (bell) await bellScreen(url, name)
+  for (const each of chosen) {
+    if (each.remindOnly) await remindOnlyScreen(url, each)
+    else if (each.bell) await bellScreen(url, each.name)
+  }
   await resize(WIDTHS[1])
 
   await enterDemo(url)
