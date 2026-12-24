@@ -289,6 +289,18 @@ export function draftText(draft: WorkDraft, kind: WorkKind | undefined): string 
   return typeof amount === 'number' ? workText(kind, amount) : null
 }
 
+/** Ссылка на вид работы — в `refs` дела плана (Р-129) и блока учёта (Р-124). */
+const WORK_KIND_REF = 'workKind:'
+
+export function workKindRef(kindId: string): string {
+  return `${WORK_KIND_REF}${kindId}`
+}
+
+/** Ссылка на вид работы среди ссылок записи. Null — её нет. */
+export function workKindRefIn(refs: readonly string[] | undefined): string | null {
+  return refs?.find((ref) => ref.startsWith(WORK_KIND_REF)) ?? null
+}
+
 /** Законченная работа, время которой можно записать в учёт. */
 export type FinishedWork = {
   /** Ссылка на запись — `work:<id>`. */
@@ -310,7 +322,7 @@ export function finishedWork(
   if (!isDateStr(entry.date) || entry.date > today) return null
   return {
     ref: `work:${entry.id}`,
-    kindRef: `workKind:${entry.kindId}`,
+    kindRef: workKindRef(entry.kindId),
     text: workText(kindOf(kinds, entry.kindId), entry.amount),
     minutes: entry.minutes,
     day: entry.date,

@@ -15,6 +15,8 @@ import {
   paceReport,
   workFeed,
   workForecast,
+  workKindRef,
+  workKindRefIn,
   workMarkdown,
   type WorkDraft,
 } from './work.ts'
@@ -375,6 +377,13 @@ describe('законченная запись — в учёт (Р-124)', () => {
     expect(finishedWork({ ...done, date: '2026-10-17' }, [ARTICLE], today)).toBeNull()
     expect(finishedWork({ ...done, deleted: true }, [ARTICLE], today)).toBeNull()
     expect(finishedWork(undefined, [ARTICLE], today)).toBeNull()
+  })
+
+  it('ссылка на вид: у дела плана — та же строка, что у записи; среди чужих ссылок находится (Р-129)', () => {
+    expect(workKindRef('k1')).toBe(finishedWork(done, [ARTICLE], today)?.kindRef)
+    expect(workKindRefIn(['note:G1', 'work:w9', workKindRef('k1')])).toBe('workKind:k1')
+    expect(workKindRefIn(['note:G1', 'work:w9'])).toBeNull()
+    expect(workKindRefIn(undefined)).toBeNull()
   })
 })
 

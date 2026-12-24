@@ -15,6 +15,7 @@ import { PlanDay } from '../modules/notes/PlanDay.tsx'
 import { PastThought } from '../modules/notes/Recall.tsx'
 import { patternIdOf, repeatRef } from '../modules/notes/repeat.ts'
 import { StuckQuestion } from '../modules/notes/Stuck.tsx'
+import { workKindRefIn } from '../modules/productivity/work.ts'
 import { windowLeft } from '../modules/time/day.ts'
 import { DoneToTime } from '../modules/time/DoneToTime.tsx'
 import type { DoneThing } from '../modules/time/fromPlan.ts'
@@ -40,13 +41,14 @@ const MINUTE = 60 * 1000
 
 /**
  * Пункт плана — общим видом, который понимает учёт времени (Р-119): сам пункт,
- * его повтор, оценка и день, когда отмечено. У дела на период дня нет.
+ * его повтор, а у дела из «Продуктивности» — вид работы (Р-129), оценка
+ * и день, когда отмечено. Повтор главнее вида. У дела на период дня нет.
  */
 function doneThing(note: Note, today: DateStr): DoneThing {
   const patternId = patternIdOf(note)
   return {
     ref: noteRef(note.id),
-    memory: patternId === null ? null : repeatRef(patternId),
+    memory: patternId === null ? workKindRefIn(note.refs) : repeatRef(patternId),
     text: note.text,
     minutes: note.estMin ?? null,
     day: spanEnd(note) === null ? (note.doneOn ?? today) : null,

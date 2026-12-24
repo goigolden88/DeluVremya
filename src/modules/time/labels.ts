@@ -182,6 +182,45 @@ export function keptLine(minutes: number): string {
   return `В учёте осталось ${formatMinutes(minutes)}`
 }
 
+// ─── Одна работа — один блок (Р-129) ───────────────────────────────────────
+
+/**
+ * Вопрос вместо обычного предложения: «Из плана уже записано: Статья,
+ * 3 000 знаков — 1 ч 40 мин. Та же работа?» Под делом — то же про запись
+ * из «Продуктивности». `exact` — спрашивает запись о работе.
+ */
+export function sameLine(exact: boolean, name: string, minutes: number): string {
+  return `${exact ? 'Из плана' : 'Из «Продуктивности»'} уже записано: ${name} — ${formatMinutes(minutes)}. Та же работа?`
+}
+
+/** «Та же»; минуты у блока другие — сразу видно, какими станут. */
+export function sameButton(minutes: number, recorded: number): string {
+  return minutes === recorded ? 'Та же' : `Та же — исправить на ${formatMinutes(minutes)}`
+}
+
+/** «Другая»: второй блок. Категория ещё не известна — минут на кнопке нет, сначала выбор. */
+export function otherButton(minutes: number | null): string {
+  return minutes === null ? 'Другая' : `Другая — записать ${formatMinutes(minutes)}`
+}
+
+/** Блок общий с другой записью: «Отменить» рядом его не уберёт, а только отвяжет. */
+export function sharedNote(exact: boolean): string {
+  return exact ? 'вместе с делом из плана' : 'вместе с записью о работе'
+}
+
+/** Галочку сняли, а блок общий с записью о работе. */
+export function keptSharedLine(minutes: number): string {
+  return `${keptLine(minutes)} — это время и записи о работе`
+}
+
+/** «Убрать» у общего блока: снята только связь с делом. */
+export function unlinkedLine(name: string, minutes: number): string {
+  return `От дела отвязано: ${name} · ${formatMinutes(minutes)} — время осталось у записи о работе`
+}
+
+/** Пока экран показывал вопрос, блок убрали или уже связали. */
+export const SAME_GONE = 'этот блок уже изменился — посмотрите на предложение ещё раз'
+
 export const BLOCK_PROBLEMS:Record<BlockProblem, string> = {
   category: 'Не выбрана категория',
   minutes: PRESET_PROBLEMS.range,
