@@ -1,8 +1,8 @@
 import { days, plural, timeSpan } from '../shared/core/dates.ts'
 import { QUIET_MS, RETRY_MS } from '../shared/core/sync.ts'
 import { ASK_SPANS } from '../shared/core/ask.ts'
-import { RECALL_WEEKS, STALE_BATCH } from '../modules/notes/review.ts'
-import { AHEAD_TITLE, FREE } from '../modules/notes/labels.ts'
+import { PAST_DAYS, PAST_WEEKS, RECALL_WEEKS, STALE_BATCH } from '../modules/notes/review.ts'
+import { AHEAD_TITLE, FREE, PAST_TITLE, pastAgo, pastWeeksText } from '../modules/notes/labels.ts'
 import { AHEAD_DAYS, EVERY_NAMES, RARE_STEP, RARE_WEEKDAYS, REPEAT_EVERY } from '../modules/notes/repeat.ts'
 import { REPEAT_LABEL, REPEATS_TITLE } from '../modules/notes/Repeat.tsx'
 import { DAY_WINDOW } from '../modules/time/day.ts'
@@ -128,7 +128,8 @@ export function Help() {
           у повтора он убирает повтор целиком. Выбор после записи снимается, как и вид.
         </p>
         <p>
-          Дело ждёт в неразобранном, пока его не поставят в план. Мысль вернётся в обзоре недели.
+          Дело ждёт в неразобранном, пока его не поставят в план. Мысль вернётся в обзоре недели, а через{' '}
+          {pastWeeksText()} — и на экране {quoted(names.today)}, блоком «{PAST_TITLE}».
           Замысел — большая цель без конкретного шага: дела и мысли относятся к нему в своей карточке.
           У замысла свой экран — «Открыть замысел» в его карточке: первая строка текста — название,
           дальше — видение, ниже — его дела и мысли по датам и кнопки «Добавить дело» и «Добавить мысль».
@@ -186,6 +187,12 @@ export function Help() {
         <p>
           Сразу под заголовком плана — влезает ли намеченное в остаток дня. Считается по оценкам пунктов против окна дня,
           сегодня — {todayWindow}. Работу и дорогу стоит вписать пунктами с оценкой — иначе сравнивать не с чем.
+        </p>
+        <p>
+          «{PAST_TITLE}» под планом — ваша мысль, записанная {PAST_WEEKS.map(pastAgo).join(', ')}: приходит в тот
+          же день недели через {pastWeeksText()} и держится {days(PAST_DAYS)}. Под ней — когда записана; тап открывает её
+          карточку, если она ещё в неразобранном. Подошло несколько — «Ещё» показывает следующую. Нет подходящей
+          мысли — нет и блока; без даты мысль сюда не приходит.
         </p>
         <p>
           Шаблон дня — «Сохранить план как шаблон», дальше одним тапом. То, что в этот день уже стоит,

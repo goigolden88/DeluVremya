@@ -27,6 +27,7 @@ import type {
   WorkEntry,
   WorkKind,
 } from '../app/model.ts'
+import { PAST_WEEKS } from '../modules/notes/review.ts'
 import { initialCategories, initialPresets, type SeedCategory } from '../modules/time/categories.ts'
 import { STARTER } from '../modules/time/starter.ts'
 
@@ -61,6 +62,12 @@ const WEEK: Readonly<Record<string, readonly number[]>> = {
   Прогулка: [0, 30, 0, 30, 0, 90, 60],
   Прочее: [60, 45, 30, 60, 30, 0, 0],
 }
+
+/** Мысли из прошлого — по срокам `PAST_WEEKS`: первая записана месяц назад, вторая — три. */
+const PAST_TEXTS: readonly string[] = [
+  'Утром, пока дома тихо, за час успеваю больше, чем вечером за три',
+  'Лучшие разговоры с отцом — в дороге. Позвать его в поездку на дачу, а не звонить на бегу',
+]
 
 export function demo(day: DateStr): DemoData {
   const at = `${day}T08:00:00.000Z`
@@ -108,6 +115,12 @@ export function demo(day: DateStr): DemoData {
     task('Подарок маме на день рождения', null, { capturedOn: yesterday }),
     { ...task('Читать перед сном вместо сериалов — засыпаю быстрее', null), kind: 'thought', capturedOn: day },
     task('Разобрать на гитаре новую песню', null, { status: 'someday', capturedOn: addDays(day, -10) }),
+    // Записанное месяц и три месяца назад — «Мысль из прошлого» на «Сегодня» и возврат в обзоре (Р-126).
+    ...PAST_TEXTS.map((text, i) => ({
+      ...task(text, null),
+      kind: 'thought' as const,
+      capturedOn: addDays(day, -7 * (PAST_WEEKS[i] ?? 0)),
+    })),
   ]
 
   const time: TimeBlock[] = []
