@@ -7,6 +7,8 @@ import { syncDot } from '../shared/ui/syncDot.ts'
 import { useNow } from '../shared/ui/useNow.ts'
 import { useSyncStatus } from '../shared/ui/useSync.ts'
 import { useToday } from '../shared/ui/useToday.ts'
+import { Card } from '../ui/card.ts'
+import { useHeldDay } from '../ui/heldDay.ts'
 import { useScreenNames } from '../ui/useScreenNames.ts'
 import { noteRef } from '../modules/notes/inbox.ts'
 import { shortText } from '../modules/notes/labels.ts'
@@ -71,6 +73,8 @@ export function Today() {
   const first = useFirstRun(OWN_STORES)
   const news = useWhatsNew(first, CHANGES)
   const day = useToday()
+  // День одного блока учёта: набрали отбой до полуночи — ждёт прежний; остальное — по `day`.
+  const held = useHeldDay(day)
   const now = useNow(MINUTE)
   // Окно дня — из распорядка и отметки сна (Р-94).
   const sleep = useSleep()
@@ -157,7 +161,11 @@ export function Today() {
 
       {/* Учёт времени: кнопки и итог дня. Список блоков — на экране учёта. */}
       <Fold id="today:time" title={names.time}>
-        <TimeDay day={day} compact />
+        {/* Полночь ждёт набранного только здесь (Р-136): `Card` — вокруг одного учёта.
+            Ключ — день, как на «Учёте»: «Отменить» и форма подъёма — про свой день. */}
+        <Card cards={held.inside}>
+          <TimeDay key={held.day} day={held.day} today={day} compact />
+        </Card>
         <p>
           <Link to="/time">Все блоки дня →</Link>
         </p>

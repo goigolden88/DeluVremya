@@ -257,7 +257,7 @@ export function savedLine(name: string, minutes: number, date: DateStr, today: D
     : `Записано на ${formatDateLong(date)}: ${name}, ${formatMinutes(minutes)}`
 }
 
-/** Под шапкой «Учёта»: полночь прошла, а экран ждёт набранного (Р-133). */
+/** Под шапкой «Учёта» и в блоке учёта на «Сегодня»: полночь прошла, а набранное ждёт (Р-133, Р-136). */
 export const DAY_HELD = 'Наступил новый день — экран перейдёт на него после записи.'
 
 /**
