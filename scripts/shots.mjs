@@ -893,7 +893,9 @@ async function stuckScreen({ name, route, stuck }) {
 /**
  * «Впереди» (Р-121): неделя с делами, повторами, делом на период, свободными
  * днями и днём дальше недели; у свободного дня раскрыто «+». Прочие блоки
- * свёрнуты — снимок про этот. Сверх общего замера — высота под палец.
+ * свёрнуты — снимок про этот. Второй ежедневный — с оценкой, а сегодняшний
+ * пункт недельного перенесён на его же понедельник: там две строки (Р-130).
+ * Сверх общего замера — высота под палец.
  */
 async function aheadScreen({ name, route }) {
   place = name
@@ -907,6 +909,8 @@ async function aheadScreen({ name, route }) {
     task('01SHOTSA3', 'Собрать отчёт за квартал', '2026-10-19', { estMin: 135 }),
     task('01SHOTSA4', 'Подготовить поездку', '2026-10-19', { plannedTo: '2026-10-21', estMin: 300 }),
     task('01SHOTSA5', 'Продлить страховку', '2026-11-05', { estMin: 30 }),
+    task('01SHOTSA6', 'Почта', null, { estMin: 45, repeat: { from: '2026-10-16', every: 'days', step: 1 } }),
+    task('01SHOTSWEEKLY:2026-10-15', 'Полить цветы', '2026-10-19', { refs: ['repeat:01SHOTSWEEKLY'] }),
   ]
   await run(`new Promise((done, fail) => {
     const request = indexedDB.open('deluvremya-demo')
@@ -929,9 +933,12 @@ async function aheadScreen({ name, route }) {
   await quiet()
   const block = `document.querySelector('.ahead__day')?.closest('section')`
   const text = await run(`(${block}?.innerText ?? '').replace(/\\u00A0/g, ' ')`)
-  for (const part of ['Каждый день:', 'Полить цветы', 'дело на период', 'без оценки — ', '5 ноября 2026']) {
+  for (const part of ['Каждый день:', '45 мин, без оценки — 1', 'Полить цветы', 'дело на период', 'свободно', '5 ноября 2026']) {
     if (!text.includes(part)) problem(`нет «${part}»`)
   }
+  // Понедельник — четвёртый день: перенесённый пункт повтора и свой, оба.
+  const monday = await run(`document.querySelectorAll('.ahead__day')[3]?.innerText ?? ''`)
+  if (monday.split('Полить цветы').length !== 3) problem('в понедельнике «Полить цветы» не двумя строками')
   await pass(name, 'open')
   await touchable(name, '.ahead__day button, .ahead__day a, .ahead__day input, .ahead__daily a')
 }

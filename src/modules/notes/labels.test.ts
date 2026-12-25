@@ -6,6 +6,7 @@ import {
   AGE_WEEKS_FROM,
   AGE_YEARS_FROM,
   ageText,
+  aheadDailyText,
   aheadDayText,
   aheadLoadText,
   aheadSummary,
@@ -146,8 +147,9 @@ describe('подписи', () => {
 
 describe('«Впереди» — Р-121', () => {
   const load = (minutes: number, estimated: number, total: number, spans = 0): PlanLoad => ({ minutes, estimated, total, spans })
-  const week = (counts: number[], later = 0): WeekAhead => ({
-    daily: [],
+  const week = (counts: number[], later = 0, dailyLoad: PlanLoad = load(0, 0, 0)): WeekAhead => ({
+    daily: Array.from({ length: dailyLoad.total }, () => ({}) as Note),
+    dailyLoad,
     days: counts.map((total) => ({ day: '2026-12-24', notes: [], repeats: [], load: load(0, 0, total) })),
     later: later > 0 ? [{ day: '2027-02-01', notes: Array.from({ length: later }, () => ({}) as Note) }] : [],
   })
@@ -171,6 +173,21 @@ describe('«Впереди» — Р-121', () => {
     expect(aheadSummary(week([0, 2]))).toBe('завтра свободно · за неделю 2')
     expect(aheadSummary(week([0, 0], 2))).toBe('неделя свободна · дальше 2')
     expect(aheadSummary(week([0, 0]))).toBe('свободно')
+  })
+
+  it('ежедневные — своим временем: с оценкой, у части, ни у одного — Р-130', () => {
+    expect(aheadDailyText(week([], 0, load(45, 2, 2)))).toBe('45 мин')
+    expect(aheadDailyText(week([], 0, load(45, 1, 2)))).toBe('45 мин, без оценки — 1')
+    expect(aheadDailyText(week([], 0, load(0, 0, 2)))).toBeNull()
+    expect(aheadDailyText(week([]))).toBeNull()
+  })
+
+  it('свёрнутый блок ежедневные не считает; впереди одни они — так и сказано — Р-130', () => {
+    const daily = load(45, 2, 2)
+    expect(aheadSummary(week([1, 0, 4], 0, daily))).toBe('завтра 1 · за неделю 5')
+    expect(aheadSummary(week([0, 3], 0, daily))).toBe('завтра свободно · за неделю 3')
+    expect(aheadSummary(week([0, 0], 0, daily))).toBe('свободно, кроме ежедневных')
+    expect(aheadSummary(week([0, 0], 2, daily))).toBe('неделя свободна · дальше 2')
   })
 })
 

@@ -221,8 +221,20 @@ export function aheadDayText(day: DateStr, today: DateStr): string {
   return `${dayText(day, today)}, ${WEEKDAY_NAMES[weekdayOf(day) - 1] ?? ''}`
 }
 
-/** День или неделя, где ничего не намечено. */
+/** День или неделя, где ничего не намечено — сверх ежедневных повторов (Р-130). */
 export const FREE = 'свободно'
+
+/** Сумма оценок с основанием: «45 мин, без оценки — 1». Null — оценки нет ни у одного. */
+function estimatesText(load: PlanLoad): string | null {
+  if (load.estimated === 0) return null
+  const bare = load.total - load.estimated
+  return durationText(load.minutes) + (bare > 0 ? `, без оценки — ${bare}` : '')
+}
+
+/** Сколько занимают ежедневные — в строке «Каждый день» (Р-130). Null — сказать нечего. */
+export function aheadDailyText(ahead: WeekAhead): string | null {
+  return estimatesText(ahead.dailyLoad)
+}
 
 /**
  * Сколько намечено на день впереди (Р-121): «3 дела · 2 ч 15 мин, без оценки — 1».
@@ -230,26 +242,23 @@ export const FREE = 'свободно'
  */
 export function aheadLoadText(load: PlanLoad): string {
   const parts: string[] = []
-  if (load.total > 0) {
-    const bare = load.total - load.estimated
-    parts.push(tasksText(load.total))
-    if (load.estimated === 0) parts.push('без оценки')
-    else parts.push(durationText(load.minutes) + (bare > 0 ? `, без оценки — ${bare}` : ''))
-  }
+  if (load.total > 0) parts.push(tasksText(load.total), estimatesText(load) ?? 'без оценки')
   if (load.spans > 0) parts.push(`${tasksText(load.spans)} на период`)
   return parts.length > 0 ? parts.join(' · ') : FREE
 }
 
 /**
  * Итог блока «Впереди» — виден и у свёрнутого: «завтра 3 · за неделю 9».
- * Неделя пуста, а дальше дела есть — сказано и то и другое.
+ * Неделя пуста, а дальше дела есть — сказано и то и другое. Ежедневные
+ * в счёт не идут; впереди только они — так и сказано (Р-130).
  */
 export function aheadSummary(ahead: WeekAhead): string {
   const counts = ahead.days.map(({ load }) => load.total + load.spans)
   const week = counts.reduce((sum, count) => sum + count, 0)
   if (week > 0) return `завтра ${counts[0] || FREE} · за неделю ${week}`
   const later = ahead.later.reduce((sum, group) => sum + group.notes.length, 0)
-  return later > 0 ? `неделя свободна · дальше ${later}` : FREE
+  if (later > 0) return `неделя свободна · дальше ${later}`
+  return ahead.daily.length > 0 ? `${FREE}, кроме ежедневных` : FREE
 }
 
 /** Над хвостом прошлых дней: сколько ждут решения (Р-34). */

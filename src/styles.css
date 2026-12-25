@@ -893,6 +893,8 @@ span.plan-item__text {
   flex-wrap: wrap;
   align-items: center;
   gap: 0 8px;
+  /* Время, ушедшее на свою строку, не липнет к первому дню. */
+  padding-bottom: 8px;
   font-size: 15px;
 }
 

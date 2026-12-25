@@ -4,7 +4,16 @@ import type { DateStr } from '../../shared/core/dates.ts'
 import { db } from '../../app/core.ts'
 import type { Note } from '../../app/model.ts'
 import { Fold } from '../../shared/ui/Fold.tsx'
-import { AHEAD_TITLE, aheadDayText, aheadLoadText, aheadSummary, dayText, durationText, firstLine } from './labels.ts'
+import {
+  AHEAD_TITLE,
+  aheadDailyText,
+  aheadDayText,
+  aheadLoadText,
+  aheadSummary,
+  dayText,
+  durationText,
+  firstLine,
+} from './labels.ts'
 import { planNote } from './plan.ts'
 import { patternLink } from './Repeat.tsx'
 import { patternIdOf, weekAhead } from './repeat.ts'
@@ -83,6 +92,7 @@ function RepeatRow({ item }: { item: Note }) {
 /**
  * «Впереди» (Р-37, Р-121): ближайшая неделя по дням — дела, повторы и сколько
  * намечено, — а дальше только дни, на которые что-то поставлено рукой.
+ * Ежедневные — одной строкой сверху, со своим временем: в счёте дней их нет (Р-130).
  * Повторы считаются по правилу, в базу отсюда пишется только дело из поля «+».
  *
  * `row` — строка дела: та же, что в плане дня, её состояние держит `PlanDay`.
@@ -99,6 +109,7 @@ export function PlanAhead({
   /** День, под которым раскрыто поле «+». */
   const [addTo, setAddTo] = useState<DateStr | null>(null)
   const week = weekAhead(notes, today)
+  const dailyTime = aheadDailyText(week)
 
   return (
     <Fold id="today:ahead" title={AHEAD_TITLE} summary={aheadSummary(week)} folded>
@@ -116,6 +127,7 @@ export function PlanAhead({
               {index < week.daily.length - 1 && ','}
             </span>
           ))}
+          {dailyTime !== null && <span className="muted">· {dailyTime}</span>}
         </div>
       )}
 
