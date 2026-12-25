@@ -4,7 +4,10 @@ import { db } from '../../app/core.ts'
 import type { Partner, WorkEntry, WorkKind } from '../../app/model.ts'
 import { formatDate, plural, type DateStr } from '../../shared/core/dates.ts'
 import { Fold } from '../../shared/ui/Fold.tsx'
+import { differs } from '../../shared/ui/leave.ts'
 import { useToday } from '../../shared/ui/useToday.ts'
+import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
+import { Card, useCards } from '../../ui/card.ts'
 import { methodsOf } from './methods.ts'
 import { minutesText, PACE_WINDOW } from './pace.ts'
 import {
@@ -204,6 +207,7 @@ function EntryList({
   offer: { id: string; content: ReactNode } | null
 }) {
   const [open, setOpen] = useState<string | null>(null)
+  const cards = useCards(() => setOpen(null))
   const [done, setDone] = useState('')
   if (entries.length === 0) return <p className="muted">Записей пока нет.</p>
   const shown = [...entries].reverse().slice(0, ENTRIES_SHOWN)
@@ -221,29 +225,33 @@ function EntryList({
         {shown.map((entry) =>
           open === entry.id ? (
             <li key={entry.id}>
-              <WorkForm
-                day={day}
-                kinds={kinds}
-                partners={partners}
-                entries={entries}
-                planner={planner}
-                onSaved={onSaved}
-                existing={entry}
-                onDone={(line) => {
-                  setOpen(null)
-                  setDone(line)
-                }}
-              />
+              <Card cards={cards}>
+                <WorkForm
+                  day={day}
+                  kinds={kinds}
+                  partners={partners}
+                  entries={entries}
+                  planner={planner}
+                  onSaved={onSaved}
+                  existing={entry}
+                  onDone={(line) => {
+                    setOpen(null)
+                    setDone(line)
+                  }}
+                />
+              </Card>
             </li>
           ) : (
             <li key={entry.id}>
               <button
                 type="button"
                 className="work-entry"
-                onClick={() => {
-                  setOpen(entry.id)
-                  setDone('')
-                }}
+                onClick={() =>
+                  cards.ask(() => {
+                    setOpen(entry.id)
+                    setDone('')
+                  })
+                }
               >
                 <span className="work-entry__title">{entryTitle(entry, kinds, partners)}</span>
                 <span className="muted">
@@ -383,6 +391,7 @@ function WorkForm({
   onDone?: (line: string) => void
 }) {
   const [draft, setDraft] = useState<WorkDraft>(() => draftOf(day, kinds, existing))
+  const [start] = useState(draft)
   const [problem, setProblem] = useState('')
   const [saved, setSaved] = useState('')
   const [busy, setBusy] = useState(false)
@@ -396,6 +405,10 @@ function WorkForm({
   const kind = kindOf(kinds, draft.kindId)
   const unit = kind?.unit ?? DEFAULT_UNIT
   const methods = methodsOf(kind)
+  // У новой записи вид, кто и день после сохранения остаются — набранным считается
+  // остальное, и только видимое: поле методики чужого вида с экрана ушло (Р-132).
+  const typed = [draft.amount, draft.minutes, ...methods.map((method) => draft.methods[method.id])]
+  useUnsaved(existing ? differs(start, draft) : differs([], typed))
   // Вид и напарник записи могли уйти в надгробие — остаются в выборе своей строкой.
   const kindOptions = liveKinds(kinds)
   if (kind && kind.deleted) kindOptions.push(kind)

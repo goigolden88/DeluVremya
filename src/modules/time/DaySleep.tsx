@@ -2,6 +2,9 @@ import { useState } from 'react'
 import { db } from '../../app/core.ts'
 import type { Sleep } from '../../app/model.ts'
 import type { DateStr } from '../../shared/core/dates.ts'
+import { differs } from '../../shared/ui/leave.ts'
+import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
+import { Card, useCards } from '../../ui/card.ts'
 import { daySleepLine, MARK_PROBLEMS, MARK_USUAL } from './labels.ts'
 import { checkMark, daySleep, markChange, usualChange, type MarkChange } from './sleep.ts'
 
@@ -19,6 +22,7 @@ function describe(error: unknown): string {
  */
 export function DaySleep({ records, day, today }: { records: Sleep[]; day: DateStr; today: DateStr }) {
   const [open, setOpen] = useState(false)
+  const cards = useCards(() => setOpen(false))
   const entry = daySleep(records, day)
   const line = daySleepLine(entry)
   const className = entry.source === 'mark' ? 'day-sleep' : 'day-sleep day-sleep--usual'
@@ -27,19 +31,26 @@ export function DaySleep({ records, day, today }: { records: Sleep[]; day: DateS
 
   return (
     <div className={className}>
-      <button type="button" className="plain-btn" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <button
+        type="button"
+        className="plain-btn"
+        aria-expanded={open}
+        onClick={() => cards.ask(() => setOpen(!open))}
+      >
         {line}
       </button>
       {/* Ключ — время дня: приехала запись с другого устройства — форма встаёт заново. */}
       {open && (
-        <MarkForm
-          key={`${entry.wake} ${entry.bed}`}
-          records={records}
-          day={day}
-          today={today}
-          initial={entry}
-          onDone={() => setOpen(false)}
-        />
+        <Card cards={cards}>
+          <MarkForm
+            key={`${entry.wake} ${entry.bed}`}
+            records={records}
+            day={day}
+            today={today}
+            initial={entry}
+            onDone={() => setOpen(false)}
+          />
+        </Card>
       )}
     </div>
   )
@@ -59,6 +70,8 @@ function MarkForm({
   onDone: () => void
 }) {
   const [draft, setDraft] = useState({ wake: initial.wake, bed: initial.bed })
+  const [start] = useState(draft)
+  useUnsaved(differs(start, draft))
   const [problem, setProblem] = useState('')
   const [busy, setBusy] = useState(false)
 

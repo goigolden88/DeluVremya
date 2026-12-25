@@ -4,6 +4,8 @@ import { db } from '../../app/core.ts'
 import { ulid } from '../../shared/core/id.ts'
 import type { Category, Preset } from '../../app/model.ts'
 import { Fold } from '../../shared/ui/Fold.tsx'
+import { differs } from '../../shared/ui/leave.ts'
+import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
 import type { TimeBlock } from '../../app/model.ts'
 import {
   activeCategories,
@@ -50,6 +52,7 @@ import { normInput, normSince, readNorm, withNorm, type NormInput } from './peri
 import { useToday } from '../../shared/ui/useToday.ts'
 import { useBlocks } from './useBlocks.ts'
 import { useCatalog } from './useCatalog.ts'
+import { Card, useCards, type Cards } from '../../ui/card.ts'
 import { quoted } from '../../ui/screenNames.ts'
 import { useScreenNames } from '../../ui/useScreenNames.ts'
 
@@ -88,6 +91,8 @@ export function Categories() {
   const time = useBlocks()
   const names = useScreenNames()
   const [open, setOpen] = useState<string | null>(null)
+  /** Набранное в раскрытой карточке (Р-132); «Новая категория» и имя группы — не в счёт. */
+  const cards = useCards(() => setOpen(null))
   const [error, setError] = useState('')
   const [params, setParams] = useSearchParams()
 
@@ -144,10 +149,18 @@ export function Categories() {
       open={open === category.id}
       first={index === 0}
       last={index === list.length - 1}
-      onToggle={() => setOpen(open === category.id ? null : category.id)}
+      cards={cards}
+      onToggle={() => cards.ask(() => setOpen(open === category.id ? null : category.id))}
       save={save}
     />
   )
+
+  /** Первая группа меняет раскладку экрана целиком, и раскрытая карточка создаётся заново. */
+  function restore(category: Category) {
+    const go = () => void save(() => db.put('categories', restoreCategory(catalog.categories, category)))
+    if (!grouped && category.group) cards.ask(go)
+    else go()
+  }
 
   return (
     <>
@@ -179,6 +192,7 @@ export function Categories() {
                   categories={catalog.categories}
                   first={index === 0}
                   last={index >= named - 1}
+                  cards={cards}
                   save={save}
                 />
                 <ul className="plain">
@@ -201,11 +215,7 @@ export function Categories() {
                   <li key={category.id} className="cat">
                     <div className="cat__head">
                       <span className="cat__name">{category.name}</span>
-                      <button
-                        type="button"
-                        className="link-btn"
-                        onClick={() => void save(() => db.put('categories', restoreCategory(catalog.categories, category)))}
-                      >
+                      <button type="button" className="link-btn" onClick={() => restore(category)}>
                         Вернуть
                       </button>
                     </div>
@@ -236,6 +246,7 @@ function CategoryRow({
   open,
   first,
   last,
+  cards,
   onToggle,
   save,
 }: {
@@ -246,37 +257,12 @@ function CategoryRow({
   open: boolean
   first: boolean
   last: boolean
+  /** Счёт набранного у списка, который держит открытую карточку (Р-132). */
+  cards: Cards
   onToggle: () => void
   save: Save
 }) {
-  const [name, setName] = useState(category.name)
-  const [minutes, setMinutes] = useState('')
-  const [problem, setProblem] = useState('')
   const own = presetsOf(presets, category.id)
-
-  function rename() {
-    const found = nameProblem(categories, name, category.id)
-    if (found) {
-      setProblem(NAME_PROBLEMS[found])
-      return
-    }
-    setProblem('')
-    if (name.trim() !== category.name) void save(() => db.put('categories', { ...category, name: name.trim() }))
-  }
-
-  function addPreset() {
-    const value = Number(minutes)
-    const found = presetProblem(presets, category.id, value)
-    if (found) {
-      setProblem(PRESET_PROBLEMS[found])
-      return
-    }
-    setProblem('')
-    void save(async () => {
-      await db.put('presets', createPreset(category.id, value))
-      setMinutes('')
-    })
-  }
 
   function move(step: -1 | 1) {
     void save(() => db.putMany('categories', moveInGroup(categories, category.id, step)))
@@ -310,99 +296,162 @@ function CategoryRow({
       </div>
 
       {open && (
-        <div className="cat__body">
-          <form
-            className="row"
-            onSubmit={(event) => {
-              event.preventDefault()
-              rename()
-            }}
-          >
-            <input name="name" aria-label="Название" value={name} onChange={(event) => setName(event.target.value)} />
-            <button type="submit" className="btn">
-              Переименовать
-            </button>
-          </form>
-
-          <GroupPicker category={category} categories={categories} save={save} />
-
-          <label className="field">
-            <span>Для обзора недели</span>
-            <select
-              name="kind"
-              value={category.kind}
-              onChange={(event) =>
-                void save(() => db.put('categories', { ...category, kind: event.target.value as CategoryKind }))
-              }
-            >
-              {KINDS.map((kind) => (
-                <option key={kind} value={kind}>
-                  {KIND_LABELS[kind]}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <NormForm category={category} save={save} />
-
-          {own.length > 0 && (
-            <div className="chips">
-              {own.map((each) => (
-                <button
-                  key={each.id}
-                  type="button"
-                  className="chip"
-                  aria-label={`Убрать кнопку ${presetLabel(each.minutes)}`}
-                  onClick={() => void save(() => db.remove('presets', each.id))}
-                >
-                  {presetLabel(each.minutes)} ✕
-                </button>
-              ))}
-            </div>
-          )}
-
-          {/* noValidate: пределы минут проверяет `presetProblem` и называет
-              причину; браузер перехватил бы её своей подсказкой. */}
-          <form
-            className="row"
-            noValidate
-            onSubmit={(event) => {
-              event.preventDefault()
-              addPreset()
-            }}
-          >
-            <input
-              name="minutes"
-              type="number"
-              inputMode="numeric"
-              min={1}
-              max={MINUTES_PER_DAY}
-              placeholder="минут"
-              aria-label="Минут на новой кнопке"
-              value={minutes}
-              onChange={(event) => setMinutes(event.target.value)}
-            />
-            <button type="submit" className="btn" disabled={!minutes}>
-              Добавить кнопку
-            </button>
-          </form>
-
-          {problem && <p className="error">{problem}</p>}
-
-          <div className="row row--wrap">
-            <button
-              type="button"
-              className="btn"
-              onClick={() => void save(() => db.put('categories', { ...category, archived: true }))}
-            >
-              В архив
-            </button>
-          </div>
-
-          <RemoveCategory category={category} categories={categories} presets={presets} blocks={blocks} save={save} />
-        </div>
+        <Card cards={cards}>
+          <CategoryCard
+            category={category}
+            categories={categories}
+            presets={presets}
+            blocks={blocks}
+            own={own}
+            cards={cards}
+            save={save}
+          />
+        </Card>
       )}
     </li>
+  )
+}
+
+/** Карточка категории: живёт, пока раскрыта, — закрыли, и набранное в ней не всплывёт (Р-132). */
+function CategoryCard({
+  category,
+  categories,
+  presets,
+  blocks,
+  own,
+  cards,
+  save,
+}: {
+  category: Category
+  categories: Category[]
+  presets: Preset[]
+  blocks: TimeBlock[]
+  /** Кнопки этой категории. */
+  own: Preset[]
+  cards: Cards
+  save: Save
+}) {
+  const [name, setName] = useState(category.name)
+  const [minutes, setMinutes] = useState('')
+  const [problem, setProblem] = useState('')
+  useUnsaved(differs(category.name, name) || differs('', minutes))
+
+  function rename() {
+    const found = nameProblem(categories, name, category.id)
+    if (found) {
+      setProblem(NAME_PROBLEMS[found])
+      return
+    }
+    setProblem('')
+    if (name.trim() !== category.name) void save(() => db.put('categories', { ...category, name: name.trim() }))
+  }
+
+  function addPreset() {
+    const value = Number(minutes)
+    const found = presetProblem(presets, category.id, value)
+    if (found) {
+      setProblem(PRESET_PROBLEMS[found])
+      return
+    }
+    setProblem('')
+    void save(async () => {
+      await db.put('presets', createPreset(category.id, value))
+      setMinutes('')
+    })
+  }
+
+  return (
+    <div className="cat__body">
+      <form
+        className="row"
+        onSubmit={(event) => {
+          event.preventDefault()
+          rename()
+        }}
+      >
+        <input name="name" aria-label="Название" value={name} onChange={(event) => setName(event.target.value)} />
+        <button type="submit" className="btn">
+          Переименовать
+        </button>
+      </form>
+
+      <GroupPicker category={category} categories={categories} cards={cards} save={save} />
+
+      <label className="field">
+        <span>Для обзора недели</span>
+        <select
+          name="kind"
+          value={category.kind}
+          onChange={(event) =>
+            void save(() => db.put('categories', { ...category, kind: event.target.value as CategoryKind }))
+          }
+        >
+          {KINDS.map((kind) => (
+            <option key={kind} value={kind}>
+              {KIND_LABELS[kind]}
+            </option>
+          ))}
+        </select>
+      </label>
+
+      <NormForm category={category} save={save} />
+
+      {own.length > 0 && (
+        <div className="chips">
+          {own.map((each) => (
+            <button
+              key={each.id}
+              type="button"
+              className="chip"
+              aria-label={`Убрать кнопку ${presetLabel(each.minutes)}`}
+              onClick={() => void save(() => db.remove('presets', each.id))}
+            >
+              {presetLabel(each.minutes)} ✕
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* noValidate: пределы минут проверяет `presetProblem` и называет
+          причину; браузер перехватил бы её своей подсказкой. */}
+      <form
+        className="row"
+        noValidate
+        onSubmit={(event) => {
+          event.preventDefault()
+          addPreset()
+        }}
+      >
+        <input
+          name="minutes"
+          type="number"
+          inputMode="numeric"
+          min={1}
+          max={MINUTES_PER_DAY}
+          placeholder="минут"
+          aria-label="Минут на новой кнопке"
+          value={minutes}
+          onChange={(event) => setMinutes(event.target.value)}
+        />
+        <button type="submit" className="btn" disabled={!minutes}>
+          Добавить кнопку
+        </button>
+      </form>
+
+      {problem && <p className="error">{problem}</p>}
+
+      <div className="row row--wrap">
+        <button
+          type="button"
+          className="btn"
+          onClick={() => cards.ask(() => void save(() => db.put('categories', { ...category, archived: true })))}
+        >
+          В архив
+        </button>
+      </div>
+
+      <RemoveCategory category={category} categories={categories} presets={presets} blocks={blocks} save={save} />
+    </div>
   )
 }
 
@@ -489,6 +538,7 @@ function NormForm({ category, save }: { category: Category; save: Save }) {
   const today = useToday()
   const [input, setInput] = useState<NormInput>(() => normInput(category.norm))
   const [problem, setProblem] = useState('')
+  useUnsaved(differs(normInput(category.norm), input))
   const since = category.norm ? normSince(category) : null
 
   function submit() {
@@ -498,7 +548,11 @@ function NormForm({ category, save }: { category: Category; save: Save }) {
       return
     }
     setProblem('')
-    void save(() => db.put('categories', withNorm(category, read.norm, today)))
+    void save(async () => {
+      await db.put('categories', withNorm(category, read.norm, today))
+      // Записанное пишется иначе, чем набрано: «1.5» — «1,5». Форма остаётся и сравнивает с ним.
+      setInput(normInput(read.norm ?? undefined))
+    })
   }
 
   const field = (key: keyof NormInput, label: string, mode: 'numeric' | 'decimal') => (
@@ -545,6 +599,7 @@ function NormForm({ category, save }: { category: Category; save: Save }) {
 function NewCategory({ categories, save }: { categories: Category[]; save: Save }) {
   const [name, setName] = useState('')
   const [problem, setProblem] = useState('')
+  useUnsaved(differs('', name))
 
   function add() {
     const found = nameProblem(categories, name)
@@ -585,12 +640,29 @@ function NewCategory({ categories, save }: { categories: Category[]; save: Save 
  * Группа категории (Р-81): чипами из тех, что есть, или новой; «Без группы» —
  * тоже чип. Категория встаёт в конец выбранной группы.
  */
-function GroupPicker({ category, categories, save }: { category: Category; categories: Category[]; save: Save }) {
+function GroupPicker({
+  category,
+  categories,
+  cards,
+  save,
+}: {
+  category: Category
+  categories: Category[]
+  cards: Cards
+  save: Save
+}) {
   const [fresh, setFresh] = useState('')
+  useUnsaved(differs('', fresh))
   const current = category.group?.trim() ? groupKey(category.group) : null
 
-  function choose(name: string | null) {
-    void save(() => db.putMany('categories', setGroup(categories, category.id, name)))
+  /** Другая группа — другой список: карточка создаётся заново, и набранное в ней — сначала вопрос. */
+  function choose(name: string | null, own = false) {
+    const go = () => {
+      void save(() => db.putMany('categories', setGroup(categories, category.id, name)))
+      if (own) setFresh('')
+    }
+    if ((name === null ? null : groupKey(name)) === current) go()
+    else cards.ask(go, own)
   }
 
   return (
@@ -621,9 +693,7 @@ function GroupPicker({ category, categories, save }: { category: Category; categ
         className="row"
         onSubmit={(event) => {
           event.preventDefault()
-          if (!fresh.trim()) return
-          choose(fresh)
-          setFresh('')
+          if (fresh.trim()) choose(fresh, true)
         }}
       >
         <input
@@ -651,17 +721,21 @@ function GroupHead({
   categories,
   first,
   last,
+  cards,
   save,
 }: {
   group: Group<Category>
   categories: Category[]
   first: boolean
   last: boolean
+  /** Счёт набранного в карточках: с новым именем группы и без группы они создаются заново (Р-132). */
+  cards: Cards
   save: Save
 }) {
   const [renaming, setRenaming] = useState(false)
   const [name, setName] = useState(group.name ?? '')
   const [problem, setProblem] = useState('')
+  useUnsaved(renaming && differs(group.name, name))
   const key = group.key
   if (key === null) return <h2 className="cat-group__name">{NO_GROUP}</h2>
 
@@ -671,8 +745,10 @@ function GroupHead({
       return
     }
     setProblem('')
-    setRenaming(false)
-    void save(() => db.putMany('categories', renameGroup(categories, target, name)))
+    cards.ask(() => {
+      setRenaming(false)
+      void save(() => db.putMany('categories', renameGroup(categories, target, name)))
+    })
   }
 
   return (
@@ -705,7 +781,7 @@ function GroupHead({
         <button
           type="button"
           className="link-btn"
-          onClick={() => void save(() => db.putMany('categories', ungroup(categories, key)))}
+          onClick={() => cards.ask(() => void save(() => db.putMany('categories', ungroup(categories, key))))}
         >
           Убрать группу
         </button>

@@ -3,6 +3,9 @@ import { Link } from 'react-router-dom'
 import { db } from '../../app/core.ts'
 import type { SpecialDays } from '../../app/model.ts'
 import type { DateStr } from '../../shared/core/dates.ts'
+import { differs } from '../../shared/ui/leave.ts'
+import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
+import { Card, useCards } from '../../ui/card.ts'
 import {
   checkSpecial,
   datesText,
@@ -36,6 +39,7 @@ function PlateText({ special }: { special: SpecialDays }) {
 export function SpecialDay({ day }: { day: DateStr }) {
   const data = useSpecials()
   const [open, setOpen] = useState(false)
+  const cards = useCards(() => setOpen(false))
   /** Что сделала форма — строкой: период мог и не задеть показанный день. */
   const [done, setDone] = useState('')
   /** Убранный период, каким был до «Убрать», — его возвращает «Отменить» (Р-109). */
@@ -79,10 +83,12 @@ export function SpecialDay({ day }: { day: DateStr }) {
           type="button"
           className="special"
           aria-expanded={open}
-          onClick={() => {
-            setOpen(!open)
-            reset()
-          }}
+          onClick={() =>
+            cards.ask(() => {
+              setOpen(!open)
+              reset()
+            })
+          }
         >
           <PlateText special={special} />
         </button>
@@ -101,12 +107,14 @@ export function SpecialDay({ day }: { day: DateStr }) {
         )
       )}
       {open && (
-        <SpecialForm
-          day={day}
-          existing={special ?? undefined}
-          specials={data.specials}
-          onDone={close}
-        />
+        <Card cards={cards}>
+          <SpecialForm
+            day={day}
+            existing={special ?? undefined}
+            specials={data.specials}
+            onDone={close}
+          />
+        </Card>
       )}
       {done && (
         <p className="muted added">
@@ -158,6 +166,8 @@ function SpecialForm({
   onDone: (line: string, removed?: SpecialDays) => void
 }) {
   const [draft, setDraft] = useState<SpecialDraft>(() => draftOf(day, existing))
+  const [start] = useState(draft)
+  useUnsaved(differs(start, draft))
   const [problem, setProblem] = useState('')
   const [busy, setBusy] = useState(false)
   const set = (patch: Partial<SpecialDraft>) => setDraft((current) => ({ ...current, ...patch }))

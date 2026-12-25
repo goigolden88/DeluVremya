@@ -632,6 +632,8 @@ async function workScreen({ name, route, work }) {
     await expectText(['по 5 последним, по всем сложностям', 'В план на сегодня'])
     await pass(name, 'open', [320])
     await touchable(name, '.work-forecast button')
+    // Уйти с набранным объёмом — вопрос (Р-132).
+    await type('work-amount', '')
   }
   if (work === 'planned') {
     await press('.work-forecast button', 'В план на сегодня')
@@ -640,6 +642,7 @@ async function workScreen({ name, route, work }) {
     await touchable(name, '.work-forecast button')
     await press('.work-forecast button', 'Отменить')
     if (await run(`document.querySelector('.work-forecast .link-btn') !== null`)) problem('дело из плана не убралось')
+    await type('work-amount', '')
   }
   if (work === 'time') {
     await type('work-minutes', '95')

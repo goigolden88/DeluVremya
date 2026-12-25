@@ -16,12 +16,14 @@ import { canShareFiles, deliver, type Via } from '../shared/ui/deliver.ts'
 import { DemoSettings } from '../shared/ui/Demo.tsx'
 import { Fold } from '../shared/ui/Fold.tsx'
 import { InstallNote } from '../shared/ui/Install.tsx'
+import { differs } from '../shared/ui/leave.ts'
 import { NearbySetting } from '../shared/ui/Nearby.tsx'
 import { ReminderSettings } from '../shared/ui/ReminderSettings.tsx'
 import { ReportBug } from '../shared/ui/Report.tsx'
 import { SyncSettings } from '../shared/ui/SyncSettings.tsx'
 import { useSyncStatus } from '../shared/ui/useSync.ts'
 import { useToday } from '../shared/ui/useToday.ts'
+import { useUnsaved } from '../shared/ui/useUnsaved.ts'
 import { RemindOnlyNote } from '../modules/time/Measure.tsx'
 import { RoutineSettings } from '../modules/time/Routine.tsx'
 import { DEFAULT_SCREEN_NAMES, MAX_SCREEN_NAME, quoted, SCREEN_KEYS, type ScreenKey } from '../ui/screenNames.ts'
@@ -470,6 +472,7 @@ function ScreenNamesSection() {
   const [draft, setDraft] = useState<Record<ScreenKey, string> | null>(null)
   const [note, setNote] = useState('')
   const value = draft ?? names
+  useUnsaved(differs(names, value))
 
   async function save(input: Partial<Record<ScreenKey, string>>) {
     setNote('')
@@ -527,6 +530,9 @@ function ScreenNamesSection() {
 
 // ─── Обзор недели (Р-48) ──────────────────────────────────────────────────
 
+/** Пороги так, как они стоят в полях. */
+const thresholdFields = ({ stale, goal }: Thresholds) => ({ stale: String(stale), goal: String(goal) })
+
 /**
  * Пороги разбора в обзоре: висяк и замысел без движения. У свёрнутого —
  * нынешние пороги. Пороги — этого устройства: синхронизируемых настроек нет.
@@ -535,13 +541,14 @@ function ReviewSection() {
   const [current, setCurrent] = useState<Thresholds | null>(null)
   const [draft, setDraft] = useState<{ stale: string; goal: string } | null>(null)
   const [note, setNote] = useState('')
+  useUnsaved(current !== null && draft !== null && differs(thresholdFields(current), draft))
 
   useEffect(() => {
     void readThresholds()
       .catch(() => DEFAULT_THRESHOLDS)
       .then((read) => {
         setCurrent(read)
-        setDraft({ stale: String(read.stale), goal: String(read.goal) })
+        setDraft(thresholdFields(read))
       })
   }, [])
 
@@ -557,6 +564,8 @@ function ReviewSection() {
     try {
       await saveThresholds({ stale, goal })
       setCurrent({ stale, goal })
+      // Поля — тоже из записанного: набранное «014» записалось как «14».
+      setDraft(thresholdFields({ stale, goal }))
       setNote('Сохранено')
     } catch (failure) {
       setNote(describe(failure))

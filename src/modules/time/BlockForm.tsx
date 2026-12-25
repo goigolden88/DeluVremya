@@ -2,6 +2,8 @@ import { useState } from 'react'
 import { db } from '../../app/core.ts'
 import type { DateStr } from '../../shared/core/dates.ts'
 import type { Category, Preset, TimeBlock } from '../../app/model.ts'
+import { differs } from '../../shared/ui/leave.ts'
+import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
 import { activeCategories, MINUTES_PER_DAY, presetsOf } from './categories.ts'
 import { BLOCK_PROBLEMS } from './labels.ts'
 import { blockFromDraft, blockProblem, DEFAULT_MINUTES, medianMinutes, quickDates } from './retro.ts'
@@ -61,6 +63,13 @@ export function BlockForm({
   const [problem, setProblem] = useState('')
   const [busy, setBusy] = useState(false)
 
+  const draft = { categoryId, minutes, date, background, note }
+  const [start] = useState(draft)
+  // Подставленные минуты помнятся, а не считаются заново: кнопка учёта рядом
+  // меняет медиану, и нетронутая форма числилась бы набранной (Р-132).
+  const [suggested, setSuggested] = useState(minutes)
+  useUnsaved(existing ? differs(start, draft) : differs('', note) || differs(suggested, minutes))
+
   // Фоном — любая другая рабочая категория; архивная фоновая правимого
   // блока остаётся в выборе по той же причине, что и основная.
   const ownBackground =
@@ -84,13 +93,13 @@ export function BlockForm({
   function save() {
     const base = { categoryId, minutes: Number(minutes), date }
     const withBackground = background ? { ...base, bgCategoryId: background } : base
-    const draft = note.trim() ? { ...withBackground, note: note.trim() } : withBackground
-    const found = blockProblem(draft, today)
+    const block = note.trim() ? { ...withBackground, note: note.trim() } : withBackground
+    const found = blockProblem(block, today)
     if (found) {
       setProblem(BLOCK_PROBLEMS[found])
       return
     }
-    void run(() => db.put('time', blockFromDraft(draft, existing)))
+    void run(() => db.put('time', blockFromDraft(block, existing)))
   }
 
   // noValidate: пределы полей проверяет `blockProblem` и называет причину
@@ -115,7 +124,11 @@ export function BlockForm({
             if (event.target.value === background) setBackground('')
             // Новый блок подсказывает минуты своей категории; правка — нет:
             // там минуты уже записаны человеком.
-            if (!existing) setMinutes(String(suggest(event.target.value)))
+            if (!existing) {
+              const next = String(suggest(event.target.value))
+              setMinutes(next)
+              setSuggested(next)
+            }
           }}
         >
           {choices.map((category) => (
