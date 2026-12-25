@@ -88,6 +88,9 @@ const SCREENS = [
   { name: 'time-draft-reason', route: '/time?day=2025-01-12', draft: 'reason' },
   // Полночь прошла, а набран блок задним числом (Р-133), см. `heldScreen`.
   { name: 'time-held', route: '/time', held: true },
+  // Ответ формы блока, который тем временем поправили и удалили в другом окне (Р-134), см. `editedScreen`.
+  { name: 'time-edited-over', route: '/time?day=2026-10-14', edited: 'over' },
+  { name: 'time-edited-gone', route: '/time?day=2026-10-14', edited: 'gone' },
   // «Мысль из прошлого» (Р-126): длинная с карточкой и без неё, см. `pastScreen`.
   { name: 'today-past', route: '/', past: 'link' },
   { name: 'today-past-text', route: '/', past: 'text' },
@@ -828,6 +831,64 @@ async function heldScreen({ name, route }) {
   await quiet()
 }
 
+/**
+ * Ответ на «Сохранить» (Р-134). Соседнее окно здесь — запись прямо в базу демо
+ * и сообщение каналом: `over` — у открытого блока сменились минуты, `gone` — он удалён.
+ * Блок потом возвращается каким был.
+ */
+async function editedScreen({ name, route, edited }) {
+  place = name
+  await resize(WIDTHS[1])
+  await go('/help')
+  await go(route)
+  const base = (body) => run(`new Promise((done, fail) => {
+    const request = indexedDB.open('deluvremya-demo')
+    request.onerror = () => fail(request.error)
+    request.onsuccess = () => {
+      const tx = request.result.transaction('time', 'readwrite')
+      const time = tx.objectStore('time')
+      ${body}
+      tx.oncomplete = () => {
+        request.result.close()
+        // О записи соседнее окно говорит каналом ядра — экран перечитывает базу.
+        const channel = new BroadcastChannel('deluvremya-demo:changed')
+        channel.postMessage(['time'])
+        channel.close()
+        done(true)
+      }
+      tx.onerror = () => fail(tx.error)
+    }
+  })`)
+  const type = async (value) => {
+    await run(`(() => {
+      const field = document.querySelector('li input[name=block-minutes]')
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, ${JSON.stringify(value)})
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })()`)
+    await quiet()
+  }
+  if (await run(`[...document.querySelectorAll('.fold__btn[aria-expanded="false"]')].some((el) => el.textContent.trim() === 'Блоки дня')`)) {
+    await press('.fold__btn', 'Блоки дня')
+  }
+  await base(`time.getAll().onsuccess = (event) => { window.__shotsTime = event.target.result }`)
+  await run(`document.querySelector('.tblock__main').click()`)
+  await quiet()
+  await base(`for (const each of window.__shotsTime.filter((block) => block.date === '2026-10-14')) {
+    time.put({ ...each, ${edited === 'gone' ? 'deleted: true' : 'minutes: each.minutes + 7'} })
+  }`)
+  // Не «25»: столько оставляет блоку `draftScreen`, и правки бы не вышло.
+  await type('26')
+  await press('li form button[type=submit]', 'Сохранить')
+  const text = await run(`document.querySelector('[role=alert]')?.innerText ?? ''`)
+  for (const part of edited === 'gone' ? ['удалили', 'Вернуть с моей правкой', 'Оставить удалённой'] : ['Записано.', 'минуты', 'Понятно']) {
+    if (!text.includes(part)) problem(`в ответе нет «${part}»: «${text}»`)
+  }
+  await pass(name, 'open', [320])
+  await touchable(name, '[role=alert] button')
+  await press('[role=alert] button', edited === 'gone' ? 'Оставить удалённой' : 'Понятно')
+  await base(`for (const each of window.__shotsTime) time.put(each)`)
+}
+
 /** Не больше стольких строк у мысли, которую можно открыть карточкой (Р-126). */
 const PAST_LINES = 6
 
@@ -1320,8 +1381,8 @@ async function scenario(url) {
   const goal = chosen.some(({ route }) => route === null) ? await findGoal() : null
 
   for (const view of VIEWS) {
-    for (const { name, route, bell, fold, work, done, draft, held, past, stuck, ahead, shifts, yearly, measure } of chosen) {
-      if (bell || work || done || draft || held || past || stuck || ahead || shifts || yearly ||measure !== undefined || (fold && view === 'all')) continue
+    for (const { name, route, bell, fold, work, done, draft, held, edited, past, stuck, ahead, shifts, yearly, measure } of chosen) {
+      if (bell || work || done || draft || held || edited || past || stuck || ahead || shifts || yearly ||measure !== undefined || (fold && view === 'all')) continue
       place = `${name}, ${view}`
       await resize(WIDTHS[1])
       await go(route ?? goal)
@@ -1345,6 +1406,7 @@ async function scenario(url) {
   for (const each of marks) await doneScreen(each)
   for (const each of chosen) if (each.draft) await draftScreen(each)
   for (const each of chosen) if (each.held) await heldScreen(each)
+  for (const each of chosen) if (each.edited) await editedScreen(each)
   for (const each of chosen) if (each.past) await pastScreen(each)
   for (const each of chosen) if (each.stuck) await stuckScreen(each)
   for (const each of chosen) if (each.ahead) await aheadScreen(each)
