@@ -21,6 +21,10 @@
  * который лежит в `src/` сейчас. Падает с ненулевым кодом, если браузер
  * сообщил об ошибке или проверка не сошлась.
  *
+ * Сценарии идут частями — несколько браузеров разом (`smoke-parts.mjs`), у
+ * каждой части своя база. Состав частей — `PARTS` внизу файла; новый сценарий
+ * вписать туда, иначе прогон упадёт. Одна часть: `npm run smoke -- plan`.
+ *
  * Обвязка — из «Дневников» как есть (Р-11); сценарий — этого проекта.
  */
 
@@ -31,6 +35,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { reportPart, runSteps, splitRun } from './smoke-parts.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -40,8 +45,11 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
  * команду. Нет ключа — обычный сценарий.
  */
 const DATA_AT = process.argv.indexOf('--data')
+// Процесс части ключей не видит — путь ему передаётся переменной.
 const DATA =
-  DATA_AT === -1 ? null : resolve(process.env.INIT_CWD ?? process.cwd(), process.argv[DATA_AT + 1] ?? '')
+  DATA_AT === -1
+    ? (process.env.SMOKE_DATA ?? null)
+    : resolve(process.env.INIT_CWD ?? process.cwd(), process.argv[DATA_AT + 1] ?? '')
 
 /**
  * Начала первых строк двух последних записей «Что нового» — из исходника:
@@ -59,9 +67,6 @@ const [PREVIOUS_CHANGE, LATEST_CHANGE] = (() => {
 
 /** Адрес собранного приложения. Заполняется, когда поднимется сервер. */
 let APP = ''
-
-/** Свой порт отладки, чтобы не столкнуться с открытым браузером. */
-const DEBUG_PORT = 9333
 
 /**
  * Где искать браузер. Годится любой на Chromium: Chrome, Edge, Chromium.
@@ -105,12 +110,8 @@ function findBrowser() {
  * из vite.config.ts, и держать его копию здесь не нужно.
  */
 async function startServer() {
-  // Собираем сами, а не полагаемся на dist от прошлого раза. Прогон,
-  // который молча проверяет вчерашнюю сборку, хуже отсутствующего:
-  // он показывает зелёное на сломанном коде.
-  await build({ root: ROOT, logLevel: 'warn' })
-
-  const server = await preview({ root: ROOT })
+  // Порт — любой свободный: части идут разом, и рядом может идти другой прогон.
+  const server = await preview({ root: ROOT, preview: { port: 0 } })
   const url = server.resolvedUrls?.local?.[0]
   if (!url) {
     await server.close()
@@ -121,11 +122,12 @@ async function startServer() {
   return server
 }
 
-/** Адрес вкладки в протоколе отладки. */
+/** Адрес вкладки в протоколе отладки. Порт браузер выбирает сам и пишет в профиль. */
 async function pageSocket() {
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < 120; i++) {
     try {
-      const tabs = await fetch(`http://127.0.0.1:${DEBUG_PORT}/json/list`).then((r) => r.json())
+      const port = readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0]
+      const tabs = await fetch(`http://127.0.0.1:${port}/json/list`).then((r) => r.json())
       const page = tabs.find((tab) => tab.type === 'page')
       if (page) return page.webSocketDebuggerUrl
     } catch {
@@ -1387,52 +1389,10 @@ async function scenario() {
     has(merged, 'Мысль с другого устройства') && has(merged, 'без даты') && has(merged, '3 записи'),
     line(merged, 'записи'),
   )
+}
 
-  await notesScenario()
-
-  // Импорт заметок принёс дело с мартовской датой: «Вопрос недели» (Р-128) спросил бы
-  // о нём посреди чужих сценариев. На эту неделю он уже отвечен; своё — в `stuckScenario`.
-  await stuckMemory({ week: thisMonday(), id: 'прогон', answered: true, asked: [] })
-
-  await syncScenario()
-
-  await planScenario()
-
-  await reviewScenario()
-
-  await stuckScenario()
-
-  await pastScenario()
-
-  await monthScenario()
-
-  await shiftsScenario()
-
-  await measureScenario()
-
-  await stageSixScenario()
-
-  await polishScenario()
-
-  await specialsScenario()
-
-  await weekdaysScenario()
-
-  await draftScenario()
-
-  await routineScenario()
-
-  await markScenario()
-
-  await routineSinceScenario()
-
-  await productivityScenario()
-
-  // Сосед остаётся в общей базе и на время демо: там блока быть не должно.
-  await nearbyScenario()
-
-  await demoScenario()
-
+/** Соседа больше нет; service worker и работа без сети. Идёт после «Рядом» и демо. */
+async function offlineScenario() {
   await neighbour(null)
   await reload(hasOnPage('Итоги и история'))
   check('соседа нет — нет и блока «Рядом» — Р-127', !(await run(`document.querySelector('.nearby') !== null`)))
@@ -5696,7 +5656,7 @@ async function unfoldAll() {
  *
  * Данные остаются во временном профиле браузера и удаляются вместе с ним.
  */
-async function dataScenario(file) {
+async function dataScreens(file) {
   await send('Runtime.enable')
   await send('Page.enable')
   await send('DOM.enable')
@@ -5736,11 +5696,204 @@ async function dataScenario(file) {
   }
 }
 
+// ─── Начало части ──────────────────────────────────────────────────────────
+
+/**
+ * Записи, которые части оставили бы прежние сценарии, — той же формы, что в
+ * базе. Каждый набор — то, что лежит в базе после: `day` — `scenario`,
+ * `notes` — `notesScenario`, `plan` — `planScenario`, `review` — `reviewScenario`;
+ * `polish` — ещё и учёт 2024 года. Удалённое — тоже: оно не должно всплывать.
+ */
+function seedRecords(name) {
+  const at = new Date().toISOString()
+  const [today, yesterday] = [localDay(), localDay(-1)]
+  const note = (id, text, kind, capturedOn, more = {}) =>
+    ({ id, updatedAt: at, text, kind, capturedOn, plannedFor: null, status: 'open', ...more })
+  const block = (id, date, categoryId, minutes, more = {}) => ({ id: `seed-${id}`, updatedAt: at, date, categoryId, minutes, ...more })
+  const goal = '01JABCDEFGHJKMNPQRSTVWX001'
+  const filter = note('01JABCDEFGHJKMNPQRSTVWX002', 'Купить фильтр для воды', 'task', today)
+
+  const day = {
+    categories: [
+      { id: 'cat:бег', updatedAt: at, name: 'Бег', order: 5, kind: 'neutral' },
+      { id: 'cat:подкаст', updatedAt: at, name: 'Подкаст', order: 6, kind: 'neutral', deleted: true, movedTo: 'cat:прочее' },
+    ],
+    time: [
+      block('walk', today, 'cat:прогулка', 40, { note: 'по набережной' }),
+      block('timer', today, 'cat:зарядка', 25),
+      block('read', today, 'cat:чтение', 60, { bgCategoryId: 'cat:прочее' }),
+      block('retro', yesterday, 'cat:зарядка', 25),
+      block('past', yesterday, 'cat:чтение', 30),
+      block('gone', today, 'cat:чтение', 90, { deleted: true }),
+      block('run', '2026-02-03', 'cat:бег', 30),
+      block('book', '2026-02-03', 'cat:чтение', 45, { bgCategoryId: 'cat:прогулка' }),
+    ],
+    notes: [
+      filter,
+      note('01JABCDEFGHJKMNPQRSTVWX003', 'Статья про сон\nhttps://example.com/son?a=1&b=2', 'task', today),
+      note('from-file', 'Мысль с другого устройства', 'thought', null),
+    ],
+  }
+  const shelf = note('01JABCDEFGHJKMNPQRSTVWX005', 'Починить полку', 'task', '2026-03-12')
+  const notes = {
+    ...day,
+    notes: [
+      { ...filter, refs: [`note:${goal}`] },
+      ...day.notes.slice(1),
+      note(goal, 'Выучить испанский', 'goal', today),
+      note('01JABCDEFGHJKMNPQRSTVWX004', 'Старая мысль из блокнота', 'thought', null),
+      shelf,
+    ],
+  }
+  const plan = {
+    ...notes,
+    notes: [
+      ...notes.notes.filter((each) => each !== shelf),
+      { ...shelf, plannedFor: localDay(1), estMin: 1020 },
+      note('01JABCDEFGHJKMNPQRSTVWX006', 'Позвонить в сервис', 'task', today, { plannedFor: today, status: 'done', doneOn: today, estMin: 30 }),
+      note('plan-old', 'Позавчерашний пункт', 'task', localDay(-2)),
+      note('plan-y1', 'Вчерашний пункт', 'task', yesterday, { plannedFor: today }),
+      note('plan-y2', 'Ещё вчерашний пункт', 'task', yesterday, { plannedFor: today }),
+      note('smoke-late', 'Полить кактус', 'task', yesterday, { plannedFor: yesterday, status: 'done', doneOn: today }),
+    ],
+  }
+  const monday = -((new Date().getDay() + 6) % 7)
+  // К обзору — прошлая неделя, в воскресенье — текущая (`dueWeek` приложения).
+  const week = localDay(monday === -6 ? monday : monday - 7)
+  const review = {
+    ...plan,
+    notes: [
+      ...plan.notes,
+      note('01JABCDEFGHJKMNPQRSTVWX007', 'Наблюдение прогона', 'thought', today),
+      note('01JABCDEFGHJKMNPQRSTVWX008', 'Разобрать антресоль', 'task', localDay(-60)),
+      note('01JABCDEFGHJKMNPQRSTVWX009', 'Мысль месячной давности', 'thought', localDay(monday - 28 + 2)),
+    ],
+    reviews: [{ id: `review:${week}`, updatedAt: at, weekStart: week, doneAt: at, refs: ['note:01JABCDEFGHJKMNPQRSTVWX007'] }],
+  }
+  const polish = { ...review, time: [...review.time, block('old', '2024-08-01', 'cat:чтение', 70)] }
+  return { day, notes, plan, review, polish }[name]
+}
+
+/**
+ * Начало части: пустая база наполняется набором `seedRecords` — через
+ * «Восстановить из копии», как у человека, — и ставятся настройки, которые
+ * к этому месту оставлял прежний прогон одной цепочкой: приветствие закрыто,
+ * на «Вопрос недели» отвечено, уведомления разрешены; после заметок — ещё
+ * и токен вписан, а синхронизация выключена.
+ */
+async function seed(name) {
+  await send('Runtime.enable')
+  await send('Page.enable')
+  await send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: profile })
+  await open(APP, hasOnPage('С чего начать'))
+  await grantNotifications()
+
+  const file = join(profile, 'seed.json')
+  writeFileSync(file, JSON.stringify({ schemaVersion: 4, exportedAt: new Date().toISOString(), data: seedRecords(name) }))
+  await go('/settings')
+  await unfold('Экспорт и импорт')
+  const field = await send('Runtime.evaluate', { expression: `document.querySelector('input[type=file][accept*="text/plain"]')` })
+  await send('DOM.setFileInputFiles', { files: [file], objectId: field.result.objectId })
+  if (!(await waitFor(hasOnPage('Загружено записей:')))) throw new Error(`начало части: набор «${name}» не загрузился`)
+
+  const synced = name !== 'day'
+  const settings = [['demoOffered', true], ['welcomeDone', true], ...(synced ? [['syncEnabled', false]] : [])]
+  const family = synced ? { token: [['token', GOOD_TOKEN], ['expires', TOKEN_EXPIRES]], repos: [['deluvremya', REPO]] } : {}
+  await run(`(async () => {
+    const put = (name, stores) => new Promise((done, fail) => {
+      const request = indexedDB.open(name)
+      request.onerror = () => fail(request.error)
+      request.onsuccess = () => {
+        const tx = request.result.transaction(Object.keys(stores), 'readwrite')
+        for (const [store, rows] of Object.entries(stores)) for (const [key, value] of rows) tx.objectStore(store).put({ key, value })
+        tx.oncomplete = () => { request.result.close(); done(true) }
+        tx.onerror = () => fail(tx.error)
+      }
+    })
+    await put('deluvremya', { settings: ${JSON.stringify(settings)} })
+    const family = ${JSON.stringify(family)}
+    if (Object.keys(family).length > 0) {
+      // Общую базу заводит приложение: открытая раньше него вышла бы пустой.
+      for (let i = 0; !(await indexedDB.databases()).some((each) => each.name === 'family'); i++) {
+        if (i === 100) throw new Error('начало части: приложение не завело базу family')
+        await new Promise((done) => setTimeout(done, 100))
+      }
+      await put('family', family)
+    }
+  })()`)
+  if (synced) await stuckAnswered()
+  await reload()
+}
+
+const seedDay = () => seed('day')
+const seedNotes = () => seed('notes')
+const seedPlan = () => seed('plan')
+const seedReview = () => seed('review')
+const seedPolish = () => seed('polish')
+
+/**
+ * Импорт заметок принёс дело с мартовской датой: «Вопрос недели» (Р-128) спросил бы
+ * о нём посреди чужих сценариев. На эту неделю он уже отвечен; своё — в `stuckScenario`.
+ */
+const stuckAnswered = () => stuckMemory({ week: thisMonday(), id: 'прогон', answered: true, asked: [] })
+
 // ─── Прогон ────────────────────────────────────────────────────────────────
+
+/**
+ * Части прогона: идут разом, у каждой свой браузер и пустая база, внутри —
+ * шаги подряд. Каждый `…Scenario` — ровно в одной части; забытый роняет прогон.
+ * Куда вписать новый — `WHERE_NEW` ниже, его печатает и упавший прогон.
+ */
+const PARTS = {
+  // Пустая база: установка, входящие, учёт, настройки, копия и импорт.
+  base: [scenario, weekdaysScenario],
+  // Синхронизация отправляет то, что завели заметки.
+  notes: [seedDay, notesScenario, stuckAnswered, syncScenario],
+  plan: [seedNotes, planScenario],
+  // Обзор оставляет наблюдение — его ищет лента в `stageSixScenario`.
+  review: [seedPlan, reviewScenario, stuckScenario, pastScenario, stageSixScenario, specialsScenario],
+  // Распорядок последним: он меняет окно дня; прошлой дате нужен 2024 год из `monthScenario`.
+  month: [
+    seedReview,
+    monthScenario,
+    shiftsScenario,
+    measureScenario,
+    draftScenario,
+    routineScenario,
+    markScenario,
+    routineSinceScenario,
+  ],
+  work: [seedReview, productivityScenario],
+  // Соседа кладёт «Рядом», «Порядок один» — доведение: демо проверяет, что в нём их нет.
+  polish: [seedPolish, polishScenario, nearbyScenario, demoScenario, offlineScenario],
+}
+
+const WHERE_NEW = `
+Новый сценарий — функция «…Scenario» и её имя в PARTS внизу scripts/smoke.mjs:
+  · нужны записи другого сценария — в конец его части (или вызвать из него самого);
+  · своих данных хватает — в самую короткую часть: время частей — в итоге прогона.
+Части не видят записей друг друга; что лежит в базе в начале части — seedRecords там же.`
+
+// Прогон на копии настоящих данных (`--data`) — отдельной частью, и только она. Имя функции —
+// не на «Scenario»: обычный прогон её не ведёт, и забытой она не считается.
+if (DATA !== null) {
+  process.env.SMOKE_DATA = DATA
+  process.argv.splice(2, Infinity, 'data')
+  PARTS.data = [() => dataScreens(DATA)]
+}
+
+if (!process.env.SMOKE_PART_CHILD) process.on('exit', (code) => code && console.error(WHERE_NEW))
+
+// Собираем сами, а не полагаемся на dist от прошлого раза. Прогон,
+// который молча проверяет вчерашнюю сборку, хуже отсутствующего:
+// он показывает зелёное на сломанном коде.
+const steps = await splitRun(import.meta.url, PARTS, () => build({ root: ROOT, logLevel: 'warn' }))
 
 let server
 let browser
 let profile
+
+process.on('exit', () => browser?.kill())
 
 try {
   if (DATA !== null && !existsSync(DATA)) throw new Error(`Файла копии нет: ${DATA}`)
@@ -5750,7 +5903,7 @@ try {
     findBrowser(),
     [
       '--headless=new',
-      `--remote-debugging-port=${DEBUG_PORT}`,
+      '--remote-debugging-port=0',
       // Пустой временный профиль: своей базы у прогона нет и быть не должно.
       `--user-data-dir=${profile}`,
       '--no-first-run',
@@ -5761,7 +5914,7 @@ try {
   )
 
   await connect(await pageSocket())
-  await (DATA === null ? scenario() : dataScenario(DATA))
+  await runSteps(steps, checks)
 } catch (failure) {
   problems.push(failure instanceof Error ? failure.message : String(failure))
 } finally {
@@ -5795,8 +5948,8 @@ if (problems.length > 0) {
 const bad = failed.length > 0 || problems.length > 0
 console.log(
   bad
-    ? `\nПрогон не прошёл: проверок ${checks.length}, не сошлось ${failed.length}, ошибок ${problems.length}`
-    : `\nПрогон прошёл: ${checks.length} проверок, ошибок нет`,
+    ? `\nЧасть не прошла: проверок ${checks.length}, не сошлось ${failed.length}, ошибок ${problems.length}`
+    : `\nЧасть прошла: ${checks.length} проверок, ошибок нет`,
 )
 
 // Список проверок длинный, и его начало теряется в обрезанном выводе.
@@ -5809,4 +5962,5 @@ if (bad) {
   for (const problem of problems) console.log(`  ошибка браузера: ${problem}`)
 }
 
+await reportPart(checks, problems)
 process.exit(bad ? 1 : 0)
