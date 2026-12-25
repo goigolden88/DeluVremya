@@ -11,6 +11,7 @@ import {
   editPattern,
   EVERY_NAMES,
   patternLine,
+  patternLink,
   readRule,
   REPEAT_EVERY,
   ruleOf,
@@ -29,11 +30,6 @@ export const REPEAT_LABEL = 'Повторять'
 
 function describe(error: unknown): string {
   return error instanceof Error ? error.message : 'Неизвестная ошибка'
-}
-
-/** Ссылка на образец на «Заметках»: блок «Повторы» раскроется сам. */
-export function patternLink(id: string): string {
-  return `/inbox?open=${encodeURIComponent(id)}`
 }
 
 /**

@@ -15,8 +15,7 @@ import {
   firstLine,
 } from './labels.ts'
 import { planNote } from './plan.ts'
-import { patternLink } from './Repeat.tsx'
-import { patternIdOf, weekAhead } from './repeat.ts'
+import { patternIdOf, patternLink, weekAhead } from './repeat.ts'
 
 function describe(error: unknown): string {
   return error instanceof Error ? error.message : 'Неизвестная ошибка'

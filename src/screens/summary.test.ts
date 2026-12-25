@@ -212,9 +212,44 @@ describe('план и факт — счёты без текстов (Я-14 «Fam
     expect(week['plan.estimate']?.value).toMatchObject({ unknown: 'no-estimates' })
   })
 
-  it('ни текста пунктов, ни заметок в срезе нет', () => {
+  it('ни текста прошлых пунктов, ни заметок в срезе нет', () => {
     const text = JSON.stringify(sliced(data(), MONDAY))
     for (const words of ['Позвонить маме', 'Петрову', 'лампу', 'Мысль']) expect(text).not.toContain(words)
+  })
+})
+
+describe('планы вперёд (Р-131, Я-63 «FamilyCore»)', () => {
+  const METERS = item('p1', 'Показания счётчиков', '', {
+    plannedFor: null,
+    repeat: { from: '2026-01-25', every: 'month', monthDay: 25 },
+  })
+
+  it('дела и редкие повторы проходят проверку ядра — по срокам', () => {
+    const notes = [
+      METERS,
+      item('n1', 'Отвезти ёлку\nкод от ворот 1234', '2026-10-02', { estMin: 45, main: true }),
+      item('n2', 'Прочитать https://example.com/статья', '2026-09-22'),
+      item('n3', 'К стоматологу', '2026-09-23'),
+      item('n4', 'Сегодняшнее', MONDAY),
+    ]
+    expect(sliced(data({ notes }), MONDAY).ahead).toEqual({
+      items: [
+        { key: 'task.n2', name: 'Прочитать', when: '2026-09-22', link: '/' },
+        { key: 'repeat.p1', name: 'Показания счётчиков', when: '2026-09-25', link: '/inbox?open=p1' },
+        { key: 'task.n1', name: 'Отвезти ёлку', when: '2026-10-02', link: '/' },
+      ],
+      rest: 0,
+    })
+  })
+
+  it('впереди ничего — пустой список, а не отсутствие поля', () => {
+    expect(sliced(empty(), MONDAY).ahead).toEqual({ items: [], rest: 0 })
+    expect(sliced(data(), MONDAY).ahead).toEqual({ items: [], rest: 0 })
+  })
+
+  it('дальше шестого месяца — не идёт: срок ставит ядро', () => {
+    const notes = [item('n1', 'Продлить домен', '2027-03-31'), item('n2', 'Далёкое', '2027-04-01')]
+    expect(sliced(data({ notes }), MONDAY).ahead?.items.map(({ key }) => key)).toEqual(['task.n1'])
   })
 })
 
