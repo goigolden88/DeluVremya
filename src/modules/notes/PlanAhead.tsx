@@ -4,6 +4,9 @@ import type { DateStr } from '../../shared/core/dates.ts'
 import { db } from '../../app/core.ts'
 import type { Note } from '../../app/model.ts'
 import { Fold } from '../../shared/ui/Fold.tsx'
+import { differs } from '../../shared/ui/leave.ts'
+import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
+import { Card, useCards } from '../../ui/card.ts'
 import {
   AHEAD_TITLE,
   aheadDailyText,
@@ -26,6 +29,7 @@ function AddToDay({ day, name, today }: { day: DateStr; name: string; today: Dat
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  useUnsaved(differs('', text))
 
   async function add() {
     const draft = planNote(text, today, day)
@@ -107,6 +111,8 @@ export function PlanAhead({
 }) {
   /** День, под которым раскрыто поле «+». */
   const [addTo, setAddTo] = useState<DateStr | null>(null)
+  /** Набранное в этом поле: «+» у другого дня или повторный его убирает (Р-132). */
+  const fields = useCards(() => setAddTo(null))
   const week = weekAhead(notes, today)
   const dailyTime = aheadDailyText(week)
 
@@ -144,12 +150,16 @@ export function PlanAhead({
                 className="icon-btn"
                 aria-expanded={addTo === day}
                 aria-label={`Добавить на день: ${name}`}
-                onClick={() => setAddTo(addTo === day ? null : day)}
+                onClick={() => fields.ask(() => setAddTo(addTo === day ? null : day))}
               >
                 +
               </button>
             </div>
-            {addTo === day && <AddToDay day={day} name={name} today={today} />}
+            {addTo === day && (
+              <Card cards={fields}>
+                <AddToDay day={day} name={name} today={today} />
+              </Card>
+            )}
             {own.length + repeats.length > 0 && (
               <ul className="plain">
                 {own.map(row)}

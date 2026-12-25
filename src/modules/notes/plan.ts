@@ -233,6 +233,16 @@ export function overdue(notes: readonly Note[], today: DateStr): Note[] {
     .sort((a, b) => (a.plannedFor ?? '').localeCompare(b.plannedFor ?? '') || byPlace(a, b))
 }
 
+/**
+ * Уходит ли пункт после правки срока в другой список экрана: из главного —
+ * в обычные, из хвоста — в план и обратно. Карточка там открывается заново,
+ * и о набранном в ней спрашивают до записи (Р-132).
+ */
+export function changesList(note: Note, next: Note, today: DateStr): boolean {
+  const inTail = (each: Note) => overdue([each], today).length > 0
+  return Boolean(note.main) !== Boolean(next.main) || inTail(note) !== inTail(next)
+}
+
 export type DayGroup = { day: DateStr; notes: Note[] }
 
 /** Впереди: открытые пункты будущих дней, по дням, ближние сверху (Р-37). */

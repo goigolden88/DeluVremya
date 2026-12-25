@@ -19,6 +19,8 @@ import { compareNotes, goalProgress, groupByMonth, markDone, queryWords, reopen,
 import { DONE_LABELS, doneLine, firstLine, KIND_NAMES, monthHeading, progressText, savedLine } from '../modules/notes/labels.ts'
 import { useNotes } from '../modules/notes/useNotes.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
+import { differs } from '../shared/ui/leave.ts'
+import { useUnsaved } from '../shared/ui/useUnsaved.ts'
 import { useScreenNames } from '../ui/useScreenNames.ts'
 import { useToday } from '../shared/ui/useToday.ts'
 import { observedIds } from './review.ts'
@@ -52,6 +54,8 @@ export function Goal() {
   const [picking, setPicking] = useState(false)
   const [query, setQuery] = useState('')
   const [text, setText] = useState('')
+  // «Отмена» прячет поле, а текст в нём остаётся: о спрятанном не спрашивают.
+  useUnsaved(adding !== null && differs('', text))
   const [busy, setBusy] = useState(false)
   const [saved, setSaved] = useState('')
   /** Последнее «Достигнут» — его снимает «Отменить». */
@@ -414,6 +418,7 @@ function AttachPicker({
 /** Текст замысла и «Достигнут» — как в его карточке на «Заметках». */
 function GoalEdit({ goal, onDone, onError }: { goal: Note; onDone: (note: Note) => void; onError: (message: string) => void }) {
   const [text, setText] = useState(goal.text)
+  useUnsaved(differs(goal.text, text))
   const edited = withText(goal, text)
   const done = DONE_LABELS.goal
 

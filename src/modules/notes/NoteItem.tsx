@@ -3,6 +3,9 @@ import { Link } from 'react-router-dom'
 import { addDays, isDateStr, type DateStr } from '../../shared/core/dates.ts'
 import { db } from '../../app/core.ts'
 import type { Note } from '../../app/model.ts'
+import { differs } from '../../shared/ui/leave.ts'
+import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
+import { Card, useCards, type Cards } from '../../ui/card.ts'
 import { goalOf, goalProgress, linksOf, NOTE_KINDS, tasksOfGoal, withGoal, withKind, withText } from './inbox.ts'
 import { ageText, deleteConfirm, DONE_LABELS, firstLine, goalLine, KIND_NAMES, progressText, SPAN_ERROR } from './labels.ts'
 import { goalLink } from './goal.ts'
@@ -22,6 +25,10 @@ type Props = {
   goals: readonly Note[]
   today: DateStr
   open: boolean
+  /** Счёт набранного у списка, который держит открытую карточку (Р-132). */
+  cards: Cards
+  /** Уйдёт ли запись после правки из своего списка — в другой блок или из-под отбора. */
+  leaves: (next: Note) => boolean
   onToggle: () => void
   /** «Сделано» или «Достигнут»: отклик с «Отменить» — у экрана. */
   onDone: (note: Note) => void
@@ -44,7 +51,7 @@ function goalOfItem(note: Note, notes: readonly Note[]): Note | null {
   return note.kind === 'goal' ? null : goalOf(note, notes)
 }
 
-export function NoteItem({ note, notes, goals, today, open, onToggle, onDone, onPlan, onError }: Props) {
+export function NoteItem({ note, notes, goals, today, open, cards, leaves, onToggle, onDone, onPlan, onError }: Props) {
   const goal = goalOfItem(note, notes)
   const meta = [KIND_NAMES[note.kind].toLowerCase(), ageText(note, today)]
   if (goal) meta.push(goalLine(goal))
@@ -57,15 +64,19 @@ export function NoteItem({ note, notes, goals, today, open, onToggle, onDone, on
       </button>
       <span className="muted note__meta">{meta.join(' · ')}</span>
       {open && (
-        <NoteCard
-          note={note}
-          notes={notes}
-          goals={goals}
-          today={today}
-          onDone={onDone}
-          onPlan={onPlan}
-          onError={onError}
-        />
+        <Card cards={cards}>
+          <NoteCard
+            note={note}
+            notes={notes}
+            goals={goals}
+            today={today}
+            cards={cards}
+            leaves={leaves}
+            onDone={onDone}
+            onPlan={onPlan}
+            onError={onError}
+          />
+        </Card>
       )}
     </li>
   )
@@ -81,11 +92,16 @@ function NoteCard({
   notes,
   goals,
   today,
+  cards,
+  leaves,
   onDone,
   onPlan,
   onError,
-}: Pick<Props, 'note' | 'notes' | 'goals' | 'today' | 'onDone' | 'onPlan' | 'onError'>) {
+}: Pick<Props, 'note' | 'notes' | 'goals' | 'today' | 'cards' | 'leaves' | 'onDone' | 'onPlan' | 'onError'>) {
   const [text, setText] = useState(note.text)
+  useUnsaved(differs(note.text, text))
+  /** Набранное в правиле повтора: форма есть только у дела, и смена вида убирает её сама (Р-132). */
+  const repeat = useCards(() => undefined)
   const edited = withText(note, text)
   const goal = goalOfItem(note, notes)
   // Достигнутый замысел в выборе не стоит, но у своего дела остаётся виден.
@@ -102,7 +118,15 @@ function NoteCard({
       return
     }
     setSpanError('')
-    onPlan(next)
+    cards.ask(() => onPlan(next))
+  }
+
+  /** Вид и замысел пишутся касанием; запись уходит из списка или теряет форму правила — сначала вопрос. */
+  function choose(next: Note) {
+    const go = () => void save(next)
+    if (leaves(next)) cards.ask(go)
+    else if (next.kind !== 'task') repeat.ask(go)
+    else go()
   }
 
   async function save(next: Note) {
@@ -144,7 +168,7 @@ function NoteCard({
             type="button"
             className={kind === note.kind ? 'chip chip--on' : 'chip'}
             aria-pressed={kind === note.kind}
-            onClick={() => void save(withKind(note, kind))}
+            onClick={() => choose(withKind(note, kind))}
           >
             {KIND_NAMES[kind]}
           </button>
@@ -169,7 +193,7 @@ function NoteCard({
           <select
             name="note-goal"
             value={goal?.id ?? ''}
-            onChange={(event) => void save(withGoal(note, event.target.value || null))}
+            onChange={(event) => choose(withGoal(note, event.target.value || null))}
           >
             <option value="">— без замысла —</option>
             {choices.map((each) => (
@@ -215,13 +239,15 @@ function NoteCard({
           {spanError && <p className="error">{spanError}</p>}
           <PlanButtons note={note} today={today} onMove={plan} />
           {/* Или повторять по датам: дело уйдёт в «Повторы» (Р-107). */}
-          <RepeatSetup note={note} today={today} onError={onError} />
+          <Card cards={repeat}>
+            <RepeatSetup note={note} today={today} cards={cards} onError={onError} />
+          </Card>
         </>
       )}
 
       <div className="row row--wrap">
         {done && (
-          <button type="button" className="btn" onClick={() => onDone(note)}>
+          <button type="button" className="btn" onClick={() => cards.ask(() => onDone(note))}>
             {done}
           </button>
         )}

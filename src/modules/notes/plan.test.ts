@@ -3,6 +3,7 @@ import type { Note } from '../../app/model.ts'
 import { isUnsorted } from './inbox.ts'
 import {
   ahead,
+  changesList,
   dayPlan,
   doneOffPlan,
   mainOf,
@@ -257,6 +258,17 @@ describe('дело на период — Р-101', () => {
     }
     expect(dayPlan([span()], '2026-10-11').all).toEqual([])
     expect(dayPlan([span()], '2026-10-16').all).toEqual([])
+  })
+
+  it('правка срока уводит в другой список главное и пункт из хвоста, обычный — нет (Р-132)', () => {
+    const plain = note('01')
+    expect(changesList(plain, withSpan(plain, TOMORROW), TODAY)).toBe(false)
+    const main = note('02', { main: true })
+    expect(changesList(main, withSpan(main, TOMORROW), TODAY)).toBe(true)
+    const late = note('03', { plannedFor: YESTERDAY })
+    expect(changesList(late, withSpan(late, TOMORROW), TODAY)).toBe(true)
+    const running = note('04', { plannedFor: YESTERDAY, plannedTo: TOMORROW })
+    expect(changesList(running, withSpan(running, null), TODAY)).toBe(true)
   })
 
   it('сделано — в день выполнения сделано, в следующих днях периода его нет', () => {
