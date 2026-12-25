@@ -6529,6 +6529,196 @@ async function leaveMoreScenario() {
   )
 }
 
+/**
+ * Полночь ждёт набранного (Р-133): часы страницы переводятся на сутки вперёд, и
+ * экран узнаёт о новом дне, как после возврата из фона. «Учёт» — блок, особый
+ * день, минуты остановки, — «Распорядок» и «Отменить» у «Вопроса недели».
+ * Идёт последним: блок и распорядок пишет с завтрашней отметкой правки.
+ */
+async function midnightScenario() {
+  const { value, press, type, submit, asked, quiet, stay, leave, stored } = leaving
+  const HELD = 'Наступил новый день — экран перейдёт на него после записи.'
+  const [day, next, after] = [localDay(), localDay(1), localDay(2)]
+  const updatedAt = new Date().toISOString()
+  const monday = -((new Date().getDay() + 6) % 7)
+  const STUCK = 'Полночь: разобрать кладовку'
+  await leaving.put({
+    notes: [{ id: 'midnight-stuck', updatedAt, text: STUCK, kind: 'task', capturedOn: localDay(-800), plannedFor: null, status: 'open' }],
+    // Обзор проведён — иначе в воскресенье и понедельник «Вопрос недели» молчит.
+    reviews: [monday, monday - 7].map((offset) => ({
+      id: `review:${localDay(offset)}`, updatedAt, weekStart: localDay(offset), doneAt: updatedAt,
+    })),
+  })
+
+  /** Сутки вперёд; ноль — настоящие часы. */
+  const clock = async (days) => {
+    await run(`(() => {
+      const Real = (window.__realDate ??= Date)
+      const shift = ${days} * 24 * 60 * 60 * 1000
+      window.Date = shift === 0 ? Real : class extends Real {
+        constructor(...args) {
+          if (args.length === 0) super(Real.now() + shift)
+          else super(...args)
+        }
+        static now() { return Real.now() + shift }
+      }
+      document.dispatchEvent(new Event('visibilitychange'))
+    })()`)
+    await sleep(700)
+  }
+  const NOTE = 'textarea[name=block-note]'
+  const DAY = 'input[name=day]'
+  const head = () => run(`document.querySelector('.screen-head').innerText`)
+  /** Какой день на «Учёте» и как он подписан. */
+  const shown = async () => {
+    const text = await head()
+    return { day: await value(DAY), today: has(text, '· сегодня'), held: has(text, HELD) }
+  }
+  const isNow = (seen, on) => seen.day === on && seen.today && !seen.held
+  const isHeld = (seen) => seen.day === day && !seen.today && seen.held
+  const blocks = async () =>
+    JSON.parse(await run(`new Promise((done, fail) => {
+      const request = indexedDB.open('deluvremya')
+      request.onerror = () => fail(request.error)
+      request.onsuccess = () => {
+        const found = request.result.transaction('time').objectStore('time').getAll()
+        found.onsuccess = () => { request.result.close(); done(JSON.stringify(found.result)) }
+        found.onerror = () => fail(found.error)
+      }
+    })`))
+
+  // ─ Ничего не набрано — новый день сразу.
+  await go('/time')
+  await unfold('Задним числом')
+  const before = await shown()
+  await clock(1)
+  const clean = await shown()
+  check('полночь, ничего не набрано: «Учёт» сразу на новом дне — Р-133', isNow(before, day) && isNow(clean, next), JSON.stringify([before, clean]))
+  await clock(0)
+
+  // ─ Набран блок: две полуночи подряд день прежний, записан — в него, экран на новом.
+  await type(NOTE, 'Полночь: блок')
+  await clock(1)
+  const first = await shown()
+  await clock(2)
+  const second = await shown()
+  const kept = await value(NOTE)
+  const timerThere = await run(`[...document.querySelectorAll('.fold__btn')].some((el) => el.textContent.trim() === 'Таймер')`)
+  await clock(1)
+  await submit(NOTE)
+  const written = await shown()
+  const block = (await blocks()).find((each) => each.note === 'Полночь: блок')
+  const emptied = await value(NOTE)
+  check(
+    'полночь при набранном блоке: всё на месте, день прежний и без «сегодня»; записали — блок в прежнем дне, экран на новом — Р-133',
+    isHeld(first) && isHeld(second) && kept === 'Полночь: блок' && timerThere === true && block?.date === day && isNow(written, next) && emptied === '',
+    `${JSON.stringify([first, second, written])}; в поле «${kept}» → «${emptied}»; блок ${block?.date}; таймер ${timerThere}`,
+  )
+  await clock(0)
+
+  // ─ Особый день: держит, пока форму не закрыли.
+  await press('button', 'Особый день')
+  await type('input[name=special-title]', 'Полночь: поход')
+  await clock(1)
+  const trip = [await shown(), await value('input[name=special-title]'), await value('input[name=special-from]')]
+  await press('.special-day button', 'Отмена')
+  await sleep(400)
+  const closed = await shown()
+  check(
+    'полночь при набранном особом дне: форма на месте; «Отмена» — новый день — Р-133',
+    isHeld(trip[0]) && trip[1] === 'Полночь: поход' && trip[2] === day && isNow(closed, next),
+    JSON.stringify([...trip, closed]),
+  )
+  await clock(0)
+
+  // ─ Минуты остановки таймера.
+  await unfold('Таймер')
+  await press('button', 'Старт')
+  await waitFor(`[...document.querySelectorAll('button')].some((el) => el.textContent.trim() === 'Стоп')`, 5000)
+  await press('button', 'Стоп')
+  await type('input[name=timer-minutes]', '173')
+  await clock(1)
+  const stopping = [await shown(), await value('input[name=timer-minutes]')]
+  await submit('input[name=timer-minutes]')
+  const stopped = await shown()
+  const timed = (await blocks()).find((each) => each.minutes === 173)
+  check(
+    'полночь при набранных минутах остановки: форма на месте; записали — блок в день начала, экран на новом — Р-133',
+    isHeld(stopping[0]) && stopping[1] === '173' && timed?.date === day && isNow(stopped, next),
+    `${JSON.stringify([...stopping, stopped])}; блок ${timed?.date}`,
+  )
+  await clock(0)
+
+  // ─ Уйти на новый день, бросив набранное: «К сегодняшнему дню» спрашивает.
+  await type(NOTE, 'Полночь: передумали')
+  await clock(1)
+  await press('button', 'К сегодняшнему дню')
+  const leaveAsked = await asked()
+  await stay()
+  const stayed = [await shown(), await value(NOTE)]
+  await press('button', 'К сегодняшнему дню')
+  await asked()
+  await leave()
+  const gone = [await shown(), await value(NOTE)]
+  const goneSilent = await quiet()
+  check(
+    '«К сегодняшнему дню» с удержанного дня: вопрос; «Остаться» — текст на месте, «Уйти» — новый день с пустой формой — Р-133',
+    leaveAsked && isHeld(stayed[0]) && stayed[1] === 'Полночь: передумали' && isNow(gone[0], next) && gone[1] === '' && goneSilent,
+    JSON.stringify([leaveAsked, ...stayed, ...gone]),
+  )
+  await clock(0)
+
+  // ─ «Распорядок»: держится форма и «С какого дня»; набранное в соседнем блоке не держит.
+  const WAKE = 'input[name=routine-wake]'
+  const SINCE = 'input[name=routine-since]'
+  const OTHER = 'input[name=screen-inbox]'
+  await go('/settings')
+  await unfold('Распорядок')
+  await type(WAKE, '06:35')
+  await clock(1)
+  const routine = [await value(WAKE), await value(SINCE)]
+  await submit(WAKE)
+  const saved = [await value(WAKE), await value(SINCE)]
+  await unfold('Названия экранов')
+  const named = await value(OTHER)
+  await type(OTHER, 'Полночь')
+  await clock(2)
+  const beside = [await value(OTHER), await value(SINCE)]
+  await type(OTHER, named)
+  check(
+    '«Распорядок» и полночь: набранное время и «С какого дня» на месте; записали — форма на новом дне с записанным; название экрана рядом её не держит — Р-133',
+    routine.join() === `06:35,${day}` && saved.join() === `06:35,${next}` && beside.join() === `Полночь,${after}`,
+    `${routine.join(' с ')} → ${saved.join(' с ')} → рядом «${beside.join('», с ')}»`,
+  )
+  await clock(0)
+
+  // ─ «Вопрос недели»: «Отменить» уносит пункт из плана — сначала вопрос.
+  await stuckMemory(null)
+  await reload(hasOnPage('Настройки'))
+  await go('/')
+  await waitFor(`document.querySelector('.stuck')`, 5000)
+  await press('.stuck button', 'На сегодня')
+  await waitFor(`[...document.querySelectorAll('.stuck button')].some((el) => el.textContent.trim() === 'Отменить')`, 5000)
+  await sleep(700)
+  await press('button.plan-item__text', STUCK)
+  await type('textarea[name=plan-note-text]', 'Полночь: набрано в пункте')
+  await press('.stuck button', 'Отменить')
+  const undoAsked = await asked()
+  await stay()
+  const undoKept = [await value('textarea[name=plan-note-text]'), (await stored('notes', 'midnight-stuck')).plannedFor]
+  await press('.stuck button', 'Отменить')
+  await asked()
+  await leave()
+  await sleep(700)
+  const undone = await stored('notes', 'midnight-stuck')
+  const again = await run(`document.querySelector('.stuck')?.innerText ?? ''`)
+  check(
+    '«Отменить» у вопроса недели при набранном пункте: вопрос; «Остаться» — ничего не поменялось, «Уйти» — отменено — Р-132',
+    undoAsked && undoKept[0] === 'Полночь: набрано в пункте' && undoKept[1] === day && undone.plannedFor === null && has(again, 'На сегодня'),
+    `вопрос ${undoAsked}; «${undoKept[0]}», в плане на ${undoKept[1]} → ${undone.plannedFor}; «${again.replace(/\s+/g, ' ')}»`,
+  )
+}
+
 async function unfoldAll() {
   for (let round = 0; round < 3; round++) {
     await act(`document.querySelectorAll('.fold__btn[aria-expanded="false"]').forEach((el) => el.click())`)
@@ -6761,7 +6951,7 @@ const PARTS = {
   // Уход с набранным (Р-132): свои записи и чистая история вкладки — отдельно от прочих.
   leave: [seedNotes, leaveScenario],
   // Остальные экраны — второй частью: вместе с первой не уложились бы в предел времени.
-  leaveMore: [seedNotes, leaveMoreScenario],
+  leaveMore: [seedNotes, leaveMoreScenario, midnightScenario],
   // Соседа кладёт «Рядом», «Порядок один» — доведение: демо проверяет, что в нём их нет.
   polish: [seedPolish, polishScenario, nearbyScenario, demoScenario, offlineScenario],
 }

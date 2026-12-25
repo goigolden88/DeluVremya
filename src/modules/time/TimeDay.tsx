@@ -62,12 +62,15 @@ function describe(error: unknown): string {
 export function TimeDay({
   day,
   today = day,
+  current = day === today,
   compact = false,
 }: {
   /** Показанный день: сегодня или прошлый (Р-25). */
   day: string
   /** Настоящее сегодня. Не задано — показан сегодняшний. */
   today?: string
+  /** Сегодняшний или удержанный после полуночи (Р-133): таймер остаётся на месте. */
+  current?: boolean
   compact?: boolean
 }) {
   const catalog = useCatalog()
@@ -256,7 +259,7 @@ export function TimeDay({
       {!compact && (
         <>
           {/* Таймер всегда про сейчас — на прошлом дне его нет (Р-25). */}
-          {isToday && (
+          {current && (
             <Fold id="time:timer" title="Таймер" summary={timer.timer ? 'идёт' : undefined}>
               <TimerPanel timer={timer} categories={catalog.categories} today={today} />
             </Fold>
