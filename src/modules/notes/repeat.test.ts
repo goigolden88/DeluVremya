@@ -9,6 +9,7 @@ import { goalIdOf, inboxOf, isUnsorted, tasksOfGoal } from './inbox.ts'
 import { dayPlan, mainOf, overdue } from './plan.ts'
 import {
   AHEAD_DAYS,
+  amendPattern,
   draftOfRule,
   dueOccurrences,
   editPattern,
@@ -596,6 +597,50 @@ describe('правка и остановка повтора', () => {
       const done: Note = { ...removed, deleted: false, status: 'done', doneOn: TODAY }
       expect(editPattern(mondays, daily, [mondays, done], TODAY)).toEqual([daily])
       expect(editPattern(mondays, daily, [mondays], TODAY)).toEqual([daily])
+    })
+  })
+
+  describe('поверх свежих записей — Р-135', () => {
+    const text = { ...weekly, text: 'Полить фикус' }
+
+    it('там сменили оценку, здесь текст — у повтора и сегодняшнего пункта оба', () => {
+      const fresh = [{ ...weekly, estMin: 45 }, { ...today, estMin: 45 }]
+      const { result, records } = amendPattern(fresh, weekly, text, TODAY)
+      expect(result.kind).toBe('saved')
+      expect(records).toMatchObject([
+        { id: '01P', text: 'Полить фикус', estMin: 45 },
+        { id: today.id, text: 'Полить фикус', estMin: 45 },
+      ])
+    })
+
+    it('текст и там и тут — здешний, сказано', () => {
+      const { result, records } = amendPattern([{ ...weekly, text: 'Полить всё' }, today], weekly, text, TODAY)
+      expect(result).toMatchObject({ kind: 'over', fields: ['text'] })
+      expect(records.map((each) => each.text)).toEqual(['Полить фикус', 'Полить фикус'])
+    })
+
+    it('там сменили правило — здешний текст его не возвращает', () => {
+      const repeat = { from: '2026-10-01', every: 'week' as const, weekdays: [1] }
+      const { records } = amendPattern([{ ...weekly, repeat }], weekly, text, TODAY)
+      expect(records).toMatchObject([{ id: '01P', repeat }])
+    })
+
+    it('там остановили — не заводится ни повтор, ни пункт', () => {
+      const stopped = stopPattern(weekly, all, TODAY)
+      expect(amendPattern(stopped, weekly, text, TODAY)).toMatchObject({ result: { kind: 'gone' }, records: [] })
+      expect(amendPattern([], weekly, text, TODAY).records).toEqual([])
+    })
+
+    it('согласились вернуть — и сегодняшний пункт; удалённый рукой до остановки — нет', () => {
+      const [stopped, item] = stopPattern(weekly, [weekly, today], TODAY)
+      const fresh = [stopped, item].filter((each) => each !== undefined)
+      const back = amendPattern(fresh, weekly, text, TODAY, { revive: true }).records
+      expect(back.map((each) => [each.id, each.deleted ?? false, each.text])).toEqual([
+        ['01P', false, 'Полить фикус'],
+        [today.id, false, 'Полить фикус'],
+      ])
+      const byHand = fresh.map((each) => (each.id === today.id ? { ...each, updatedAt: '2026-10-25T07:00:00.000Z' } : each))
+      expect(amendPattern(byHand, weekly, text, TODAY, { revive: true }).records.map((each) => each.id)).toEqual(['01P'])
     })
   })
 
