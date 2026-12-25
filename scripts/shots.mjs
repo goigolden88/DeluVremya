@@ -86,6 +86,8 @@ const SCREENS = [
   // Один из записанных поправлен рукой; последние дни — только по черновику (Р-125).
   { name: 'time-draft-edited', route: '/time?day=2026-10-14', draft: 'edited' },
   { name: 'time-draft-reason', route: '/time?day=2025-01-12', draft: 'reason' },
+  // Полночь прошла, а набран блок задним числом (Р-133), см. `heldScreen`.
+  { name: 'time-held', route: '/time', held: true },
   // «Мысль из прошлого» (Р-126): длинная с карточкой и без неё, см. `pastScreen`.
   { name: 'today-past', route: '/', past: 'link' },
   { name: 'today-past-text', route: '/', past: 'text' },
@@ -788,6 +790,44 @@ async function draftScreen({ name, route, draft }) {
   for (const part of ['из них по черновику', 'Записано по черновику']) if (!text.includes(part)) problem(`нет «${part}»`)
 }
 
+/**
+ * «Учёт» после полуночи с набранным блоком (Р-133): день прежний, под шапкой —
+ * строка о новом. Часы страницы — на сутки вперёд и потом обратно; набранное
+ * стирается: уход с ним спросил бы.
+ */
+async function heldScreen({ name, route }) {
+  place = name
+  await resize(WIDTHS[1])
+  await go('/help')
+  await go(route)
+  const fold = (open) => run(`[...document.querySelectorAll('.fold__btn[aria-expanded="${!open}"]')]
+    .find((el) => el.textContent.trim() === 'Задним числом')?.click()`)
+  const type = (text) => run(`(() => {
+    const field = document.querySelector('textarea[name=block-note]')
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, ${JSON.stringify(text)})
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })()`)
+  const clock = (now) => run(`(() => {
+    globalThis.Date = new Proxy(Date, {
+      construct: (target, args) => (args.length === 0 ? new target(${now}) : new target(...args)),
+    })
+    document.dispatchEvent(new Event('visibilitychange'))
+  })()`)
+  await fold(true)
+  await quiet()
+  await type('Дописать про вечернюю прогулку')
+  await clock(Date.parse(NOW) + 24 * 60 * 60 * 1000)
+  await quiet()
+  const text = await run(`document.querySelector('.screen-head').innerText`)
+  for (const part of ['15 октября', 'Наступил новый день']) if (!shown(text, part)) problem(`в шапке нет «${part}»: «${text}»`)
+  if (shown(text, '· сегодня')) problem('удержанный день назван сегодняшним')
+  await pass(name, 'open', [320])
+  await type('')
+  await clock(Date.parse(NOW))
+  await fold(false)
+  await quiet()
+}
+
 /** Не больше стольких строк у мысли, которую можно открыть карточкой (Р-126). */
 const PAST_LINES = 6
 
@@ -1280,8 +1320,8 @@ async function scenario(url) {
   const goal = chosen.some(({ route }) => route === null) ? await findGoal() : null
 
   for (const view of VIEWS) {
-    for (const { name, route, bell, fold, work, done, draft, past, stuck, ahead, shifts, yearly, measure } of chosen) {
-      if (bell || work || done || draft || past || stuck || ahead || shifts || yearly ||measure !== undefined || (fold && view === 'all')) continue
+    for (const { name, route, bell, fold, work, done, draft, held, past, stuck, ahead, shifts, yearly, measure } of chosen) {
+      if (bell || work || done || draft || held || past || stuck || ahead || shifts || yearly ||measure !== undefined || (fold && view === 'all')) continue
       place = `${name}, ${view}`
       await resize(WIDTHS[1])
       await go(route ?? goal)
@@ -1304,6 +1344,7 @@ async function scenario(url) {
   if (marks.length > 0) await addPreviousTime()
   for (const each of marks) await doneScreen(each)
   for (const each of chosen) if (each.draft) await draftScreen(each)
+  for (const each of chosen) if (each.held) await heldScreen(each)
   for (const each of chosen) if (each.past) await pastScreen(each)
   for (const each of chosen) if (each.stuck) await stuckScreen(each)
   for (const each of chosen) if (each.ahead) await aheadScreen(each)

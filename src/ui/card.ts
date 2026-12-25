@@ -58,9 +58,10 @@ export function useCards(close: () => void): Cards {
 
 /**
  * Место карточки: форма внутри говорит о набранном и списку, и блоку вокруг —
- * иначе свёртка блока перестала бы спрашивать.
+ * иначе свёртка блока перестала бы спрашивать. Счёт нужен один: тем же местом
+ * держит день `useHeldDay` (Р-133).
  */
-export function Card({ cards, children }: { cards: Cards; children: ReactNode }) {
+export function Card({ cards, children }: { cards: Pick<Cards, 'hold'>; children: ReactNode }) {
   const outer = useContext(UnsavedInside)
   const hold = useCallback(() => {
     const free = cards.hold()

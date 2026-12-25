@@ -1,9 +1,12 @@
 import { Link, useSearchParams } from 'react-router-dom'
 import { addDays, formatDateLong, type DateStr } from '../../shared/core/dates.ts'
+import { askToLeave } from '../../shared/ui/leave.ts'
 import { useToday } from '../../shared/ui/useToday.ts'
+import { Card } from '../../ui/card.ts'
+import { useHeldDay } from '../../ui/heldDay.ts'
 import { useScreenNames } from '../../ui/useScreenNames.ts'
 import { viewedDay } from './day.ts'
-import { windowNote } from './labels.ts'
+import { DAY_HELD, windowNote } from './labels.ts'
 import { MeasureBlock } from './Measure.tsx'
 import { dayWindow } from './sleep.ts'
 import { SpecialDay } from './Special.tsx'
@@ -18,6 +21,8 @@ import { WeekProgress } from './Week.tsx'
  *
  * Прошлый день — тот же экран с `?day=ГГГГ-ММ-ДД` (Р-25): день в адресе
  * переживает перезагрузку и кнопку «назад», а без параметра — сегодня.
+ * Наступила полночь, а здесь набрано, — весь экран остаётся на прежнем дне,
+ * пока не запишут, не сотрут или не закроют форму (Р-133).
  *
  * `reminds` — придёт ли на устройстве напоминание о дне: знает `app.tsx`,
  * нужно блоку «Неделя-замер».
@@ -27,11 +32,20 @@ export function TimeScreen({ reminds }: { reminds: () => Promise<boolean> }) {
   const names = useScreenNames()
   const sleep = useSleep()
   const [params, setParams] = useSearchParams()
-  const day = viewedDay(params.get('day'), today)
+  const asked = params.get('day')
+  // День из адреса от полуночи не меняется — держать нужно только сегодняшний (Р-133).
+  const held = useHeldDay(today, asked === null || viewedDay(asked, today) !== asked)
+  const day = viewedDay(asked, held.day)
   const isToday = day === today
+  /** Сегодняшний — или тот, что был сегодняшним, пока на нём дописывают. */
+  const isCurrent = day === held.day
 
   // Сегодняшний — без параметра: ровно тот адрес, что открывает ярлык.
-  const show = (next: DateStr) => setParams(next === today ? {} : { day: next })
+  const show = (next: DateStr) => {
+    // С удержанного дня на новый адрес тот же — маршруты о набранном не спросят.
+    if (next === today && held.day !== today) askToLeave(held.release)
+    else setParams(next === today ? {} : { day: next })
+  }
 
   return (
     <>
@@ -76,6 +90,7 @@ export function TimeScreen({ reminds }: { reminds: () => Promise<boolean> }) {
           {formatDateLong(day)}
           {isToday && ' · сегодня'}
         </p>
+        {held.day !== today && <p>{DAY_HELD}</p>}
         {!isToday && (
           <button type="button" className="link-btn" onClick={() => show(today)}>
             К сегодняшнему дню
@@ -83,17 +98,21 @@ export function TimeScreen({ reminds }: { reminds: () => Promise<boolean> }) {
         )}
       </header>
 
-      {/* Особые дни (Р-91): плашка периода или кнопка отметки — про показанный день. */}
-      <SpecialDay key={`special:${day}`} day={day} />
+      {/* Набранное здесь держит день после полуночи (Р-133). */}
+      <Card cards={held.inside}>
+        {/* Особые дни (Р-91): плашка периода или кнопка отметки — про показанный день. */}
+        <SpecialDay key={`special:${day}`} day={day} />
 
-      {/* Ключ — день: отклик «Отменить» и форма «задним числом» — про свой день. */}
-      <TimeDay key={day} day={day} today={today} />
+        {/* Ключ — день: отклик «Отменить» и форма «задним числом» — про свой день. */}
+        <TimeDay key={day} day={day} today={today} current={isCurrent} />
+      </Card>
 
       {/* Нормы — про идущую неделю: на прошлом дне они сбивали бы с толку. */}
-      {isToday && <WeekProgress today={today} />}
+      {isCurrent && <WeekProgress today={day} />}
 
-      {/* Неделя-замер (Р-123) — запасной ход, свёрнутым внизу; тоже про сейчас. */}
-      {isToday && <MeasureBlock today={today} reminds={reminds} />}
+      {/* Неделя-замер (Р-123) — запасной ход, свёрнутым внизу; тоже про сейчас:
+          начинается с настоящего сегодня, а не с удержанного дня. */}
+      {isCurrent && <MeasureBlock today={today} reminds={reminds} />}
 
       <p className="muted">{windowNote(dayWindow(sleep.records, day))}</p>
     </>

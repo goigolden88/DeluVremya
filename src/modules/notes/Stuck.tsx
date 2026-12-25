@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { weekStart, type DateStr } from '../../shared/core/dates.ts'
+import { askToLeave } from '../../shared/ui/leave.ts'
 import { db } from '../../app/core.ts'
 import type { Note } from '../../app/model.ts'
 import { goalLink } from './goal.ts'
@@ -149,7 +150,15 @@ export function StuckQuestion({ today, staleDays, goalDays }: { today: DateStr; 
         <p className="added stuck__done">
           <span>{last.text}</span>
           {undoable && (
-            <button type="button" className="link-btn" onClick={() => void undo(last)}>
+            <button
+              type="button"
+              className="link-btn"
+              onClick={() => {
+                // Пункт уйдёт из плана вместе с карточкой, а в ней могли набрать (Р-132).
+                // Второе касание двойного не слушается — и не спрашивает.
+                if (!settling()) askToLeave(() => void undo(last))
+              }}
+            >
               Отменить
             </button>
           )}

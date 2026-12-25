@@ -5,6 +5,8 @@ import type { DateStr } from '../../shared/core/dates.ts'
 import { Fold } from '../../shared/ui/Fold.tsx'
 import { differs } from '../../shared/ui/leave.ts'
 import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
+import { Card } from '../../ui/card.ts'
+import { useHeldDay } from '../../ui/heldDay.ts'
 import { NO_ROUTINE, ROUTINE_PROBLEMS, routineLine, routineSavedLine, windowText } from './labels.ts'
 import { checkRoutine, dayWindow, nextRoutine, routineDraft, routineFrom, routineOn } from './sleep.ts'
 import { useSleep } from './useSleep.ts'
@@ -21,15 +23,21 @@ function describe(error: unknown): string {
  */
 export function RoutineSettings({ today }: { today: DateStr }) {
   const data = useSleep()
-  const routine = data.status === 'ready' ? routineOn(data.records, today) : null
+  const held = useHeldDay(today)
+  const routine =data.status === 'ready' ? routineOn(data.records, today) : null
   const summary =
     data.status !== 'ready' ? undefined : routine ? routineLine(routine) : NO_ROUTINE
 
   return (
     <Fold id="settings:routine" title="Распорядок" summary={summary} folded>
       {data.status === 'failed' && <p className="error">Распорядок не прочитался: {data.error}</p>}
-      {/* Ключ — день: после полуночи форма встаёт заново, уже на новый день. */}
-      {data.status === 'ready' && <RoutineForm key={today} today={today} records={data.records} />}
+      {/* Ключ — день: после полуночи форма встаёт заново, уже на новый день.
+          Набрано и не записано — ждёт (Р-133). */}
+      {data.status === 'ready' && (
+        <Card cards={held.inside}>
+          <RoutineForm key={held.day} today={today} records={data.records} />
+        </Card>
+      )}
     </Fold>
   )
 }
@@ -57,6 +65,10 @@ function RoutineForm({ today, records }: { today: DateStr; records: Sleep[] }) {
     setNote('')
     try {
       const saved = await db.put('sleep', routineFrom(draft, since))
+      // Записанное отпускает новый день (Р-133), и форма встаёт заново по записям
+      // экрана — к этому мигу `useSleep` должен их перечитать, иначе в полях
+      // оказалось бы прежнее время. Его чтение началось раньше этого.
+      await db.getAll('sleep')
       setStart({ ...draft, since })
       setNote(routineSavedLine(since, dayWindow([saved], since), next))
     } catch (failure) {
