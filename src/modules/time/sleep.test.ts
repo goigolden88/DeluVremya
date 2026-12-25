@@ -22,6 +22,7 @@ import {
   daySleep,
   dayWindow,
   markChange,
+  openedSleep,
   markOn,
   nextRoutine,
   nightsSleep,
@@ -382,6 +383,27 @@ describe('отметка дня (Р-96): строка над итогом', () =
   it('удалённая отметка — день снова по распорядку', () => {
     const records = [routine('2026-10-01', '07:00', '23:00'), mark(DAY, '07:40', '00:30', { deleted: true })]
     expect(daySleep(records, DAY).source).toBe('routine')
+  })
+})
+
+describe('поверх какой записи пишется «Сохранить» — Р-134', () => {
+  const DAY = '2026-10-15'
+  const shown = { wake: '07:00', bed: '23:00' }
+  const opened = mark(DAY, '07:40', '00:30')
+  const theirs = mark(DAY, '09:00', '01:00')
+
+  it('запись была при открытии — она, даже если её тем временем поправили или удалили', () => {
+    expect(openedSleep([opened], [theirs], opened.id, shown)).toBe(opened)
+    expect(openedSleep([opened], [], opened.id, shown)).toBe(opened)
+  })
+
+  it('завели при открытой форме — она же, но с тем, что форма показывала: о расхождении скажут', () => {
+    expect(openedSleep([], [theirs], theirs.id, shown)).toEqual({ ...theirs, ...shown })
+  })
+
+  it('записи нет или она удалена — новая', () => {
+    expect(openedSleep([], [mark('2026-10-14', '07:40', '00:30')], opened.id, shown)).toBeNull()
+    expect(openedSleep([{ ...opened, deleted: true }], [], opened.id, shown)).toBeNull()
   })
 })
 

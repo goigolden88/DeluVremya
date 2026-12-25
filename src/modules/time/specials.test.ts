@@ -131,6 +131,11 @@ describe('форма периода — Р-91', () => {
     expect(edited).toEqual({ id: 's1', updatedAt: at, from: '2026-10-04', to: '2026-10-07' })
     expect(kazan.title).toBe('Поездка в Казань')
   })
+
+  it('открыли и сохранили без правок — та же запись — Р-134', () => {
+    const plain = special('x', '2026-10-05', '2026-10-07')
+    for (const each of [kazan, plain]) expect(specialFromDraft(draftOf('2026-10-06', each), each)).toEqual(each)
+  })
 })
 
 describe('подписи', () => {

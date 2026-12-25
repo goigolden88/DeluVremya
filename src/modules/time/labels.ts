@@ -364,6 +364,9 @@ export const MARK_PROBLEMS: Record<MarkProblem, string> = {
   future: 'День ещё не наступил — отмечается сегодня или прошлый день',
 }
 
+/** Подъём и отбой — в ответе «в другом окне изменили и это». */
+export const CLOCK_NAMES = { wake: 'подъём', bed: 'отбой' }
+
 /** Кнопка: снять отметку дня, день снова по распорядку. */
 export const MARK_USUAL = 'Как обычно'
 

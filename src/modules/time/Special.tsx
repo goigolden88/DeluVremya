@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom'
 import { db } from '../../app/core.ts'
 import type { SpecialDays } from '../../app/model.ts'
 import type { DateStr } from '../../shared/core/dates.ts'
+import type { Edited } from '../../shared/core/edited.ts'
+import { EditedNote } from '../../shared/ui/EditedNote.tsx'
 import { differs } from '../../shared/ui/leave.ts'
 import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
 import { Card, useCards } from '../../ui/card.ts'
@@ -38,8 +40,13 @@ function PlateText({ special }: { special: SpecialDays }) {
  */
 export function SpecialDay({ day }: { day: DateStr }) {
   const data = useSpecials()
-  const [open, setOpen] = useState(false)
-  const cards = useCards(() => setOpen(false))
+  /**
+   * Открытая форма: `existing` — период, каким его открыли, нет — отмечают новый.
+   * Не «период показанного дня»: удалят его в другом окне — форма стала бы новой
+   * и завела бы второй (Р-134).
+   */
+  const [open, setOpen] = useState<{ existing: SpecialDays | null } | null>(null)
+  const cards = useCards(() => setOpen(null))
   /** Что сделала форма — строкой: период мог и не задеть показанный день. */
   const [done, setDone] = useState('')
   /** Убранный период, каким был до «Убрать», — его возвращает «Отменить» (Р-109). */
@@ -51,7 +58,7 @@ export function SpecialDay({ day }: { day: DateStr }) {
 
   const special = specialOn(data.specials, day)
   const close = (line: string, gone: SpecialDays | null = null) => {
-    setOpen(false)
+    setOpen(null)
     setDone(line)
     setRemoved(gone)
     setError('')
@@ -82,10 +89,10 @@ export function SpecialDay({ day }: { day: DateStr }) {
         <button
           type="button"
           className="special"
-          aria-expanded={open}
+          aria-expanded={open !== null}
           onClick={() =>
             cards.ask(() => {
-              setOpen(!open)
+              setOpen(open ? null : { existing: special })
               reset()
             })
           }
@@ -98,7 +105,7 @@ export function SpecialDay({ day }: { day: DateStr }) {
             type="button"
             className="btn"
             onClick={() => {
-              setOpen(true)
+              setOpen({ existing: null })
               reset()
             }}
           >
@@ -110,7 +117,7 @@ export function SpecialDay({ day }: { day: DateStr }) {
         <Card cards={cards}>
           <SpecialForm
             day={day}
-            existing={special ?? undefined}
+            existing={open.existing ?? undefined}
             specials={data.specials}
             onDone={close}
           />
@@ -150,6 +157,7 @@ export function SpecialToday({ day }: { day: DateStr }) {
 /**
  * Форма периода: «с», «по», название. Новый — с показанного дня по него же.
  * Пересечение и «по» раньше «с» не сохраняются — причина словами (Р-91).
+ * Правка пишет только изменённое — поверх периода, какой лежит сейчас (Р-134).
  *
  * `onDone` — строка о сделанном; пустая — отменено. После «Убрать» вторым
  * — период, каким был до удаления: его вернёт «Отменить» (Р-109).
@@ -165,18 +173,25 @@ function SpecialForm({
   specials: SpecialDays[]
   onDone: (line: string, removed?: SpecialDays) => void
 }) {
+  const [opened, setOpened] = useState(existing)
   const [draft, setDraft] = useState<SpecialDraft>(() => draftOf(day, existing))
-  const [start] = useState(draft)
-  useUnsaved(differs(start, draft))
+  const [start, setStart] = useState(draft)
+  const dirty = differs(start, draft)
+  useUnsaved(dirty)
   const [problem, setProblem] = useState('')
+  const [result, setResult] = useState<Edited<SpecialDays> | null>(null)
+  /** Период, какой он сейчас. Удалён в другом окне — нет: и «Убрать» нечего. */
+  const live = opened && specials.find((each) => each.id === opened.id)
   const [busy, setBusy] = useState(false)
   const set = (patch: Partial<SpecialDraft>) => setDraft((current) => ({ ...current, ...patch }))
 
-  async function run(action: () => Promise<string>, removed?: SpecialDays) {
+  /** Строка о сделанном закрывает форму; `null` — форма остаётся с ответом. */
+  async function run(action: () => Promise<string | null>, removed?: SpecialDays) {
     setBusy(true)
     setProblem('')
     try {
-      onDone(await action(), removed)
+      const line = await action()
+      if (line !== null) onDone(line, removed)
     } catch (failure) {
       setProblem(`Не записалось: ${describe(failure)}`)
     } finally {
@@ -184,15 +199,31 @@ function SpecialForm({
     }
   }
 
-  function save() {
-    const found = checkSpecial({ ...draft, id: existing?.id }, specials)
+  function save(revive = false) {
+    setResult(null)
+    const found = checkSpecial({ ...draft, id: opened?.id }, specials)
     if (found) {
       setProblem(specialProblemText(found))
       return
     }
     void run(async () => {
-      const saved = await db.put('specials', specialFromDraft(draft, existing))
-      return `${existing ? 'Сохранено' : 'Отмечено'}: «${specialTitle(saved)}», ${datesText(saved)}.`
+      if (!opened) {
+        const made = await db.put('specials', specialFromDraft(draft))
+        return `Отмечено: «${specialTitle(made)}», ${datesText(made)}.`
+      }
+      const saved = await db.putEdited('specials', opened, specialFromDraft(draft, opened), {
+        untouched: specialFromDraft(start, opened),
+        // «С» от одного окна и «по» от другого — период, которого никто не ставил.
+        together: [['from', 'to']],
+        revive,
+      })
+      if (saved.kind === 'saved') return `Сохранено: «${specialTitle(saved.record)}», ${datesText(saved.record)}.`
+      if (saved.kind === 'over') {
+        setOpened(saved.opened)
+        setStart(draft)
+      }
+      setResult(saved)
+      return null
     })
   }
 
@@ -229,18 +260,24 @@ function SpecialForm({
       </label>
 
       {problem && <p className="error">{problem}</p>}
+      <EditedNote
+        result={result}
+        names={{ from: 'начало', to: 'конец', title: 'название' }}
+        onRevive={() => save(true)}
+        onClose={() => (result?.kind === 'over' && dirty ? setResult(null) : onDone(''))}
+      />
 
       <div className="form__actions">
-        {existing && (
+        {live && (
           <button
             type="button"
             className="btn btn--danger"
             disabled={busy}
             onClick={() =>
               void run(async () => {
-                await db.remove('specials', existing.id)
-                return `Убрано: «${specialTitle(existing)}», ${datesText(existing)}.`
-              }, existing)
+                await db.remove('specials', live.id)
+                return `Убрано: «${specialTitle(live)}», ${datesText(live)}.`
+              }, live)
             }
           >
             Убрать
@@ -250,7 +287,7 @@ function SpecialForm({
           Отмена
         </button>
         <button type="submit" className="btn btn--primary" disabled={busy}>
-          {existing ? 'Сохранить' : 'Отметить'}
+          {opened ? 'Сохранить' : 'Отметить'}
         </button>
       </div>
     </form>

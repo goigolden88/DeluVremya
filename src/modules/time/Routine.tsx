@@ -2,13 +2,25 @@ import { useState } from 'react'
 import { db } from '../../app/core.ts'
 import type { Sleep } from '../../app/model.ts'
 import type { DateStr } from '../../shared/core/dates.ts'
+import type { Edited } from '../../shared/core/edited.ts'
+import { EditedNote } from '../../shared/ui/EditedNote.tsx'
 import { Fold } from '../../shared/ui/Fold.tsx'
-import { differs } from '../../shared/ui/leave.ts'
 import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
 import { Card } from '../../ui/card.ts'
+import { useFollowing } from '../../ui/following.ts'
 import { useHeldDay } from '../../ui/heldDay.ts'
-import { NO_ROUTINE, ROUTINE_PROBLEMS, routineLine, routineSavedLine, windowText } from './labels.ts'
-import { checkRoutine, dayWindow, nextRoutine, routineDraft, routineFrom, routineOn } from './sleep.ts'
+import { CLOCK_NAMES, NO_ROUTINE, ROUTINE_PROBLEMS, routineLine, routineSavedLine, windowText } from './labels.ts'
+import {
+  checkRoutine,
+  CLOCK_TOGETHER,
+  dayWindow,
+  nextRoutine,
+  openedSleep,
+  routineDraft,
+  routineFrom,
+  routineId,
+  routineOn,
+} from './sleep.ts'
 import { useSleep } from './useSleep.ts'
 
 function describe(error: unknown): string {
@@ -42,18 +54,27 @@ export function RoutineSettings({ today }: { today: DateStr }) {
   )
 }
 
+/**
+ * Нетронутая форма показывает распорядок, действующий сейчас, а не при открытии
+ * экрана; набранное остаётся. Правит она запись выбранного дня — ту, что уже
+ * лежит, — и только изменённое (Р-134).
+ */
 function RoutineForm({ today, records }: { today: DateStr; records: Sleep[] }) {
-  const [draft, setDraft] = useState(() => routineDraft(records, today))
+  const form = useFollowing(records, (live, shown?: Pick<Sleep, 'wake' | 'bed'> & { since: DateStr }) => {
+    const day = shown?.since ?? today
+    return { ...routineDraft(live, day), since: day }
+  })
   // Смена дня не подставляет в форму время того дня: форма держит введённое (Р-99).
-  const [since, setSince] = useState(today)
-  /** Последнее записанное: форма после записи остаётся на экране и сравнивает с ним (Р-132). */
-  const [start, setStart] = useState({ ...draft, since })
-  useUnsaved(differs(start, { ...draft, since }))
+  const { draft } = form
+  const { since } = draft
+  useUnsaved(form.dirty)
+  const [result, setResult] = useState<Edited<Sleep> | null>(null)
   const [note, setNote] = useState('')
   const [problem, setProblem] = useState('')
   const [busy, setBusy] = useState(false)
 
-  async function save() {
+  async function save(revive = false) {
+    setResult(null)
     const found = checkRoutine(draft, since, today)
     if (found) {
       setProblem(ROUTINE_PROBLEMS[found])
@@ -64,13 +85,18 @@ function RoutineForm({ today, records }: { today: DateStr; records: Sleep[] }) {
     setProblem('')
     setNote('')
     try {
-      const saved = await db.put('sleep', routineFrom(draft, since))
+      const opened = openedSleep(form.opened, records, routineId(since), routineDraft(form.opened, since))
+      const saved: Edited<Sleep> = opened
+        ? await db.putEdited('sleep', opened, { ...opened, wake: draft.wake, bed: draft.bed }, { together: CLOCK_TOGETHER, revive })
+        : { kind: 'saved', record: await db.put('sleep', routineFrom(draft, since)) }
+      setResult(saved)
+      if (saved.kind === 'gone') return
       // Записанное отпускает новый день (Р-133), и форма встаёт заново по записям
       // экрана — к этому мигу `useSleep` должен их перечитать, иначе в полях
       // оказалось бы прежнее время. Его чтение началось раньше этого.
       await db.getAll('sleep')
-      setStart({ ...draft, since })
-      setNote(routineSavedLine(since, dayWindow([saved], since), next))
+      form.written([...records.filter((each) => each.id !== saved.record.id), saved.record], draft)
+      setNote(routineSavedLine(since, dayWindow([saved.record], since), next))
     } catch (failure) {
       setProblem(`Не записалось: ${describe(failure)}`)
     } finally {
@@ -95,7 +121,7 @@ function RoutineForm({ today, records }: { today: DateStr; records: Sleep[] }) {
             name="routine-wake"
             type="time"
             value={draft.wake}
-            onChange={(event) => setDraft({ ...draft, wake: event.target.value })}
+            onChange={(event) => form.set({ ...draft, wake: event.target.value })}
           />
         </label>
         <label className="field">
@@ -104,7 +130,7 @@ function RoutineForm({ today, records }: { today: DateStr; records: Sleep[] }) {
             name="routine-bed"
             type="time"
             value={draft.bed}
-            onChange={(event) => setDraft({ ...draft, bed: event.target.value })}
+            onChange={(event) => form.set({ ...draft, bed: event.target.value })}
           />
         </label>
         <label className="field">
@@ -114,7 +140,7 @@ function RoutineForm({ today, records }: { today: DateStr; records: Sleep[] }) {
             type="date"
             max={today}
             value={since}
-            onChange={(event) => setSince(event.target.value)}
+            onChange={(event) => form.set({ ...draft, since: event.target.value })}
           />
         </label>
       </div>
@@ -128,6 +154,15 @@ function RoutineForm({ today, records }: { today: DateStr; records: Sleep[] }) {
         сон за ночь. Распорядок общий для всех устройств — уезжает с синхронизацией.
       </p>
       {problem && <p className="error">{problem}</p>}
+      <EditedNote
+        result={result}
+        names={CLOCK_NAMES}
+        onRevive={() => void save(true)}
+        onClose={() => {
+          setResult(null)
+          if (result?.kind === 'gone') form.reset()
+        }}
+      />
       {note && <p className="muted">{note}</p>}
       <div className="form__actions">
         <button type="submit" className="btn btn--primary" disabled={busy}>
