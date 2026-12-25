@@ -246,7 +246,7 @@ export function missedOccurrences(notes: readonly Note[], today: DateStr): Note[
   })
 }
 
-// ─── Впереди: неделя по дням (Р-121) ───────────────────────────────────────
+// ─── Впереди: неделя по дням (Р-121, Р-130) ────────────────────────────────
 
 /** Сколько ближайших дней «Впереди» показывает все, с пустыми и повторами. */
 export const AHEAD_DAYS = 7
@@ -257,13 +257,15 @@ export type AheadDay = {
   notes: Note[]
   /** Повторы, которые на него выпадут, без ежедневных: пункты только для показа, в базе их нет. */
   repeats: Note[]
-  /** Сколько намечено — вместе с повторами, и ежедневными тоже. */
+  /** Сколько намечено сверх ежедневных: дела дня и его повторы — те же, что строками. */
   load: PlanLoad
 }
 
 export type WeekAhead = {
   /** Образцы, которые выпадают на все дни недели, — одной строкой сверху. */
   daily: Note[]
+  /** Сколько ежедневные занимают в каждом дне. В `load` дней не входят. */
+  dailyLoad: PlanLoad
   /** Все ближайшие дни, с завтрашнего, и пустые тоже. */
   days: AheadDay[]
   /** Дальше недели — только дни, на которые что-то поставлено рукой. */
@@ -271,20 +273,11 @@ export type WeekAhead = {
 }
 
 /**
- * Повторы, которые выпадут на будущий день: пункты собираются, но не пишутся.
- * Пункт повтора в этом дне уже стоит — перенесён сюда или сделан заранее —
- * второго нет, как и там, где пункт этого дня уже есть под своим id.
+ * Ближайшая неделя по дням — с повторами — и дальние дни, как поставлены (Р-121).
+ * Ежедневные — своей суммой, в счёт дней не идут: иначе ни один не «свободно».
+ * Повторы дня — ровно те пункты, что встанут в свой день (`dueOccurrences`):
+ * перенесённый сюда пункт того же повтора их не заслоняет (Р-130).
  */
-function comingRepeats(notes: readonly Note[], day: DateStr): Note[] {
-  const standing = new Set(
-    notes
-      .filter((note) => !note.deleted && (note.status === 'open' || note.status === 'done') && note.plannedFor === day)
-      .map(patternIdOf),
-  )
-  return dueOccurrences(notes, day).filter((item) => !standing.has(patternIdOf(item)))
-}
-
-/** Ближайшая неделя по дням — с повторами — и дальние дни, как поставлены (Р-121). */
 export function weekAhead(notes: readonly Note[], today: DateStr): WeekAhead {
   const week = Array.from({ length: AHEAD_DAYS }, (_, index) => addDays(today, index + 1))
   const daily = patternsOf(notes).filter((pattern) => {
@@ -297,15 +290,11 @@ export function weekAhead(notes: readonly Note[], today: DateStr): WeekAhead {
 
   return {
     daily,
+    dailyLoad: planLoad(daily),
     days: week.map((day) => {
       const own = byDay.get(day) ?? []
-      const coming = comingRepeats(notes, day)
-      return {
-        day,
-        notes: own,
-        repeats: coming.filter((item) => !everyDay.has(patternIdOf(item))),
-        load: planLoad([...own, ...coming]),
-      }
+      const repeats = dueOccurrences(notes, day).filter((item) => !everyDay.has(patternIdOf(item)))
+      return { day, notes: own, repeats, load: planLoad([...own, ...repeats]) }
     }),
     later: groups.filter((group) => !week.includes(group.day)),
   }

@@ -2062,7 +2062,7 @@ async function repeatScenario() {
 
 /**
  * «Впереди» — неделя по дням (Р-121): семь дней, повтор — в своём дне,
- * ежедневный — одной строкой сверху, «+» ставит дело на день, минуя
+ * ежедневный — одной строкой сверху и не в счёте дней (Р-130), «+» ставит дело на день, минуя
  * неразобранное; пункты повторов в базу не пишутся, тап по повтору ведёт
  * в «Повторы». Повторы идут с завтра: в сегодняшний план не встают. Всё своё
  * в конце убирает.
@@ -2080,7 +2080,7 @@ async function aheadScenario() {
   })
   const records = [
     { ...repeat('smoke-weekly', weekly, { from: tomorrow, every: 'week', weekdays: [target.getDay() || 7] }), estMin: 60 },
-    repeat('smoke-daily', daily, { from: tomorrow, every: 'days', step: 1 }),
+    { ...repeat('smoke-daily', daily, { from: tomorrow, every: 'days', step: 1 }), estMin: 15 },
   ]
   await run(`new Promise((done, fail) => {
     const request = indexedDB.open('deluvremya')
@@ -2101,13 +2101,18 @@ async function aheadScenario() {
   const top = await run(`document.querySelector('.ahead__daily')?.innerText ?? ''`)
   const before = await days()
   check(
-    '«Впереди»: семь дней; повтор — в своём дне и один раз, ежедневный — строкой сверху, в сумме дня оба — Р-121',
+    '«Впереди»: семь дней; повтор — в своём дне и один раз, ежедневный — строкой сверху со своим временем — Р-121, Р-130',
     before.length === 7 &&
       before.every((text, index) => has(text, weekly) === (index === 2) && !has(text, daily)) &&
-      has(before[2] ?? '', '2 дела · 1 ч, без оценки — 1') &&
       has(flat(top), 'Каждый день:') &&
-      has(top, daily),
-    `дней ${before.length}; ${flat(before[2] ?? '')}; ${flat(top)}`,
+      has(top, daily) &&
+      has(flat(top), '· 15 мин'),
+    `дней ${before.length}; ${flat(top)}`,
+  )
+  check(
+    '«Впереди»: ежедневный в счёт дня не входит — в третьем дне одно дело, четвёртый свободен — Р-130',
+    has(before[2] ?? '', '1 дело · 1 ч') && !has(before[2] ?? '', 'без оценки') && has(before[3] ?? '', 'свободно'),
+    `${flat(before[2] ?? '')}; ${flat(before[3] ?? '')}`,
   )
 
   // ─ «+» у четвёртого дня: дело сразу на нём, в неразобранном его нет.

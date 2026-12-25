@@ -253,13 +253,34 @@ describe('«Впереди» — неделя по дням, с повторам
     expect(shown([pattern({ from: '2026-12-30', every: 'days', step: 3 })], '2026-12-28')).toEqual(['2026-12-30', '2027-01-02'])
   })
 
-  it('на все семь дней — одной строкой, а в сумме каждого дня', () => {
+  it('на все семь дней — одной строкой со своей суммой, а дни свободны — Р-130', () => {
     const daily = pattern({ from: FROM, every: 'days', step: 1 }, { estMin: 15 })
     const everyWeekday = pattern({ from: FROM, every: 'week', weekdays: [1, 2, 3, 4, 5, 6, 7] }, { id: '01Q' })
     const week = weekAhead([daily, everyWeekday], TODAY)
     expect(week.daily.map((each) => each.id).sort()).toEqual(['01P', '01Q'])
+    expect(week.dailyLoad).toEqual({ minutes: 15, estimated: 1, total: 2, spans: 0 })
     expect(shown([daily, everyWeekday])).toEqual([])
-    expect(week.days.every(({ load }) => load.minutes === 15 && load.estimated === 1 && load.total === 2)).toBe(true)
+    expect(week.days.map(({ load }) => load)).toEqual(Array.from({ length: AHEAD_DAYS }, () => nothing))
+  })
+
+  it('ежедневный и недельный: у дня — только недельный — Р-130', () => {
+    const daily = pattern({ from: FROM, every: 'days', step: 1 }, { id: '01Q', estMin: 15 })
+    const weekly = pattern({ from: FROM, every: 'week', weekdays: [3] }, { estMin: 60 })
+    const week = weekAhead([daily, weekly], TODAY)
+    expect(week.dailyLoad).toEqual({ minutes: 15, estimated: 1, total: 1, spans: 0 })
+    expect(week.days.map(({ load }) => load.total)).toEqual([0, 0, 1, 0, 0, 0, 0])
+    expect(at([daily, weekly], '2026-10-28')?.load).toEqual({ minutes: 60, estimated: 1, total: 1, spans: 0 })
+  })
+
+  it('ежедневный, перенесённый на завтра, — одним делом сверх ежедневных — Р-130', () => {
+    const daily = pattern({ from: FROM, every: 'days', step: 1 }, { estMin: 15 })
+    const moved = { ...occurrence(daily, TODAY), plannedFor: '2026-10-26' }
+    const week = weekAhead([daily, moved], TODAY)
+    expect(week.daily).toEqual([daily])
+    expect(week.dailyLoad.total).toBe(1)
+    expect(week.days[0]?.notes).toEqual([moved])
+    expect(week.days[0]?.repeats).toEqual([])
+    expect(week.days.map(({ load }) => load.total)).toEqual([1, 0, 0, 0, 0, 0, 0])
   })
 
   it('«до» или начало посреди недели — не каждый день: строками в своих днях', () => {
@@ -288,14 +309,23 @@ describe('«Впереди» — неделя по дням, с повторам
     expect(shown([weekly, { ...item, deleted: true }])).toEqual(['2026-10-26'])
   })
 
-  it('пункт другого дня перенесён сюда — второй строки нет', () => {
-    const weekly = pattern({ from: FROM, every: 'week', weekdays: [1, 7] })
-    const moved = { ...occurrence(weekly, TODAY), plannedFor: '2026-10-26' }
-    expect(shown([weekly, moved])).toEqual(['2026-11-01'])
-    expect(at([weekly, moved], '2026-10-26')?.notes).toEqual([moved])
-    expect(shown([weekly, { ...moved, status: 'done', doneOn: TODAY }])).toEqual(['2026-11-01'])
-    // Удалённый пункт дня не держит.
-    expect(shown([weekly, { ...moved, deleted: true }])).toEqual(['2026-10-26', '2026-11-01'])
+  it('пункт другого дня перенесён сюда — свой пункт дня остаётся: обе строки, как и в сам день — Р-130', () => {
+    const weekly = pattern({ from: FROM, every: 'week', weekdays: [1, 7] }, { estMin: 20 })
+    const day = '2026-10-26'
+    const moved = { ...occurrence(weekly, TODAY), plannedFor: day }
+    const both = ['2026-10-26', '2026-11-01']
+    expect(shown([weekly, moved])).toEqual(both)
+    expect(at([weekly, moved], day)?.notes).toEqual([moved])
+    expect(at([weekly, moved], day)?.repeats).toEqual([occurrence(weekly, day)])
+    expect(at([weekly, moved], day)?.load).toEqual({ minutes: 40, estimated: 2, total: 2, spans: 0 })
+    // В сам день встанет столько же, сколько обещано.
+    expect(dayPlan([weekly, moved, ...dueOccurrences([weekly, moved], day)], day).all).toHaveLength(2)
+
+    // Перенесённый сделан заранее — повтор этого дня остаётся один.
+    const done: Note = { ...moved, status: 'done', doneOn: TODAY }
+    expect(shown([weekly, done])).toEqual(both)
+    expect(at([weekly, done], day)?.load.total).toBe(1)
+    expect(shown([weekly, { ...moved, deleted: true }])).toEqual(both)
   })
 
   it('сумма дня: с оценками и без, дело на период — только в первом дне и не в сумме', () => {
