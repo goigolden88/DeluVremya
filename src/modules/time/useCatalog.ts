@@ -85,6 +85,10 @@ const MERGE_DELAY_MS = 1000
  *
  * Один на приложение, запускается из `app.tsx`, а не из экранов: иначе
  * каждый открытый экран писал бы то же самое. Возвращает отписку.
+ *
+ * Окон приложения бывает два, и запись соседнего — тоже «не своя» (Я-66
+ * «FamilyCore»): план пишет каждое окно. Дальше тихо только потому, что у
+ * сделанного план пуст, — сторож `src/windows.test.ts`.
  */
 export function watchCategoryMerges(): () => void {
   let timer: ReturnType<typeof setTimeout> | null = null
