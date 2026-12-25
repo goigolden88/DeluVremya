@@ -7,10 +7,12 @@
  * значением и основанием. Состав — таблица «Состав» договора (Я-19
  * «FamilyCore»): минуты по группам и фон отдельно, сон за ночь в среднем
  * (Р-97), счёты плана и факта,
- * нормы недели вердиктом, «требует внимания» — непроведённый обзор.
+ * нормы недели вердиктом, «требует внимания» — непроведённый обзор, планы
+ * вперёд — дела на дни вперёд и редкие повторы (Р-131, `summaryAhead.ts`).
  *
- * Чего здесь нет намеренно: текстов заметок и пунктов плана, повторов
- * (Я-14 «FamilyCore»); средних на день (Р-55: сон за ночь в среднем — не
+ * Чего здесь нет намеренно: текстов человека (Я-14 «FamilyCore») — кроме
+ * первой строки дела впереди (Я-63 «FamilyCore»); мыслей и замыслов;
+ * «Повторов» обзора; средних на день (Р-55: сон за ночь в среднем — не
  * среднее на день, Р-97), разбивки по признаку (Р-05),
  * серий (Р-45) — метаприложение показывает, а не досчитывает (Я-15
  * «FamilyCore»). Настроек устройства — порогов обзора, идущего таймера —
@@ -38,6 +40,7 @@ import { periodSummary, weekNorms, type PeriodSummary as TimeSummary, type WeekN
 import { nightsSleep, type NightsSleep } from '../modules/time/sleep.ts'
 import { PLAN_FACT_BASIS, planFact, type PlanFact } from '../modules/notes/period.ts'
 import { reviewCall } from './review.ts'
+import { summaryAhead } from './summaryAhead.ts'
 
 /** Живые записи синхронизируемых хранилищ — то, что даёт срезу ядро. */
 export type SummaryData = { [S in SyncedStore]: StoreRecord[S][] }
@@ -380,10 +383,11 @@ function reviewAttention(data: SummaryData, day: DateStr): Attention[] {
 
 // ─── Срез ──────────────────────────────────────────────────────────────────
 
-/** Тело среза на день `day`: четыре отрезка ядра и «требует внимания». */
+/** Тело среза на день `day`: четыре отрезка ядра, «требует внимания» и планы вперёд. */
 export function summary(data: SummaryData, day: DateStr): SummaryBody {
   return {
     periods: summaryPeriods(day).map((period) => periodOf(data, period, day)),
     attention: reviewAttention(data, day),
+    ahead: summaryAhead(data.notes, day),
   }
 }

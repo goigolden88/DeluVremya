@@ -161,7 +161,12 @@ export function patternIdOf(note: Note): string | null {
   return ref === undefined ? null : ref.slice(REPEAT_REF.length)
 }
 
-/** Образец пункта — живой повтор. Остановленный не показывается: ссылка молчит. */
+/** Ссылка на образец на «Заметках»: блок «Повторы» раскроется сам. */
+export function patternLink(id: string): string {
+  return `/inbox?open=${encodeURIComponent(id)}`
+}
+
+/** Образец пункта — живой повтор.Остановленный не показывается: ссылка молчит. */
 export function patternOf(note: Note, notes: readonly Note[]): Note | null {
   const id = patternIdOf(note)
   if (id === null) return null
