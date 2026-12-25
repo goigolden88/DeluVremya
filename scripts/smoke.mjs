@@ -3232,6 +3232,139 @@ async function measureScenario() {
 }
 
 /**
+ * Подставной «Звонок»: сервер и служба пушей отвечают прямо на странице, как
+ * `FAKE_BELL` в `shots.mjs`. Настоящего сервера прогон не зовёт.
+ */
+const FAKE_BELL = `(() => {
+  const real = window.fetch
+  window.fetch = (input, init) =>
+    String(input).startsWith('https://zvonok.') ? Promise.resolve(Response.json({ key: 'QUJD' })) : real(input, init)
+  PushManager.prototype.getSubscription = async () => null
+  PushManager.prototype.subscribe = async () => ({
+    endpoint: 'https://push.invalid/smoke', options: {}, unsubscribe: async () => true,
+  })
+})()`
+
+/**
+ * Отметка «Напоминать только в дни замера» (Р-123): напоминания выключены или
+ * тема о дне снята — строки в «Настройках» нет; включены (подставным звонком) —
+ * есть под свёрнутым разделом, «Напоминать как обычно» снимает отметку и на
+ * «Учёте», «Отменить» возвращает. То же — в карточке итога и под отменённым
+ * замером. За собой выключает напоминания и убирает отметку.
+ */
+async function remindOnlyScenario() {
+  const isMonday = new Date().getDay() === 1
+  const settings = (values) => run(`new Promise((done, fail) => {
+    const request = indexedDB.open('deluvremya')
+    request.onerror = () => fail(request.error)
+    request.onsuccess = () => {
+      const tx = request.result.transaction('settings', 'readwrite')
+      for (const [key, value] of ${JSON.stringify(Object.entries(values))}) tx.objectStore('settings').put({ key, value })
+      tx.oncomplete = () => { request.result.close(); done(true) }
+      tx.onerror = () => fail(tx.error)
+    }
+  })`)
+  const note = async () => ((await run(`document.querySelector('.remind-only')?.innerText ?? ''`)) ?? '').replace(/\s+/g, ' ').trim()
+  const press = async (label) => {
+    await act(`byText('.remind-only button', ${JSON.stringify(label)})?.click()`)
+    // Дольше паузы, в которую второе касание не слушают.
+    await sleep(900)
+  }
+  /** Экран — заново: включены ли напоминания, строка читает при открытии. */
+  const enter = async (route) => {
+    await go('/help')
+    await go(route)
+  }
+  const marked = async () => {
+    await enter('/time')
+    await unfold('Неделя-замер')
+    return run(`document.querySelector('input[name=measure-remind]')?.checked ?? null`)
+  }
+  const silent = 'О пустом дне сейчас молчит: стоит «Напоминать только в дни замера»'
+  const removed = 'Отметка снята: напоминает как обычно'
+
+  await settings({ measureWeek: null, measureRemindOnly: true })
+  await enter('/settings')
+  await waitFor(hasOnPage('Напоминания'))
+  const off = await note()
+  check('отметка «только в дни замера» стоит, напоминания выключены — строки в «Настройках» нет', off === '', off)
+
+  const { identifier } = await send('Page.addScriptToEvaluateOnNewDocument', { source: FAKE_BELL })
+  await reload(hasOnPage('Напоминания'))
+  await run('navigator.serviceWorker.ready.then(() => true)')
+  await enter('/settings')
+  await unfold('Напоминания')
+  await act(`byText('button', 'Включить напоминания')?.click()`)
+  const enabled = await waitFor(hasOnPage('Напоминать в'))
+  await act(`byText('.fold__btn', 'Напоминания')?.click()`)
+  await enter('/settings')
+  await waitFor(`document.querySelector('.remind-only')`, 5000)
+  const shown = await note()
+  const under = await run(`(() => {
+    const section = document.querySelector('.remind-only')?.previousElementSibling?.querySelector('.fold__btn')
+    return [section?.textContent.trim(), section?.getAttribute('aria-expanded')].join(' ')
+  })()`)
+  check(
+    'напоминания включены — строка с кнопкой под свёрнутыми «Напоминаниями»',
+    enabled && shown === `${silent} Напоминать как обычно` && under === 'Напоминания false',
+    `«${shown}»; над ней — ${under}`,
+  )
+
+  await press('Напоминать как обычно')
+  const after = await note()
+  await press('Отменить')
+  const back = await note()
+  await press('Напоминать как обычно')
+  const mark = await marked()
+  await enter('/settings')
+  await sleep(500)
+  const gone = await note()
+  check(
+    '«Напоминать как обычно» снимает отметку и на «Учёте», «Отменить» возвращает; отметки нет — нет и строки',
+    after === `${removed} Отменить` && back.startsWith(silent) && mark === false && gone === '',
+    `«${after}» → «${back}»; отметка на «Учёте» ${mark}; потом «${gone}»`,
+  )
+
+  await settings({ measureRemindOnly: true, reminderOff: ['t1'] })
+  await enter('/settings')
+  await sleep(500)
+  const topicOff = await note()
+  await settings({ reminderOff: [] })
+  check('тема «Не учтённый день» снята — строки нет', topicOff === '', topicOff)
+
+  // Закончился три недели назад — карточка на «Сегодня»; объявлен и отменён — блок на «Учёте».
+  await settings({ measureWeek: { from: localDay(-((new Date().getDay() + 6) % 7) - 21), last: null } })
+  await enter('/')
+  await waitFor(`document.querySelector('.remind-only')`, 5000)
+  const card = await note()
+  await settings({ measureWeek: null })
+  await marked()
+  await act(`byText('button', 'Начать замер')?.click()`)
+  await sleep(700)
+  await act(`window.confirm = () => true; byText('button', ${JSON.stringify(isMonday ? 'Закончить раньше' : 'Отменить')})?.click()`)
+  await waitFor(`document.querySelector('.remind-only')`, 5000)
+  const cancelled = await note()
+  await press('Напоминать как обычно')
+  const cleared = await note()
+  const box = await run(`document.querySelector('input[name=measure-remind]')?.checked ?? null`)
+  check(
+    'та же строка с кнопкой — в карточке итога на «Сегодня» и под отменённым замером',
+    card.startsWith(silent) && cancelled.startsWith(silent) && cleared.startsWith(removed) && box === false,
+    `карточка: «${card}»; отменён: «${cancelled}» → «${cleared}»`,
+  )
+
+  await enter('/settings')
+  await unfold('Напоминания')
+  await act(`byText('button', 'Выключить')?.click()`)
+  const disabled = await waitFor(hasOnPage('Включить напоминания'))
+  await send('Page.removeScriptToEvaluateOnNewDocument', { identifier })
+  await settings({ measureWeek: null, measureRemindOnly: false })
+  await go('/')
+  await reload(hasOnPage('Итоги и история'))
+  check('подставной звонок выключен: дальше прогон — без него', disabled)
+}
+
+/**
  * Распорядок и отметка прошедших дней для долей «от всего» (Р-98): кладутся
  * прямо в базу страницы, как прогон кладёт и настройки, — сценарий идёт
  * раньше распорядка из «Настроек» и убирает их за собой. Задним числом
@@ -5870,7 +6003,8 @@ const PARTS = {
     markScenario,
     routineSinceScenario,
   ],
-  work: [seedReview, productivityScenario],
+  // Замер в «Настройках» и на «Учёте» кладёт всё своё сам; здесь — потому что часть короче прочих.
+  work: [seedReview, productivityScenario, remindOnlyScenario],
   // Соседа кладёт «Рядом», «Порядок один» — доведение: демо проверяет, что в нём их нет.
   polish: [seedPolish, polishScenario, nearbyScenario, demoScenario, offlineScenario],
 }

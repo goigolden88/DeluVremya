@@ -18,8 +18,11 @@ import { WeekProgress } from './Week.tsx'
  *
  * Прошлый день — тот же экран с `?day=ГГГГ-ММ-ДД` (Р-25): день в адресе
  * переживает перезагрузку и кнопку «назад», а без параметра — сегодня.
+ *
+ * `reminds` — придёт ли на устройстве напоминание о дне: знает `app.tsx`,
+ * нужно блоку «Неделя-замер».
  */
-export function TimeScreen() {
+export function TimeScreen({ reminds }: { reminds: () => Promise<boolean> }) {
   const today = useToday()
   const names = useScreenNames()
   const sleep = useSleep()
@@ -90,7 +93,7 @@ export function TimeScreen() {
       {isToday && <WeekProgress today={today} />}
 
       {/* Неделя-замер (Р-123) — запасной ход, свёрнутым внизу; тоже про сейчас. */}
-      {isToday && <MeasureBlock today={today} />}
+      {isToday && <MeasureBlock today={today} reminds={reminds} />}
 
       <p className="muted">{windowNote(dayWindow(sleep.records, day))}</p>
     </>

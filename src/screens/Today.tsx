@@ -24,6 +24,7 @@ import { dayWindow } from '../modules/time/sleep.ts'
 import { useSleep } from '../modules/time/useSleep.ts'
 import { SpecialToday } from '../modules/time/Special.tsx'
 import { TimeDay } from '../modules/time/TimeDay.tsx'
+import { dayReminderOn } from './dayReminder.ts'
 import { ReviewCall } from './Review.tsx'
 import { observedIds, reviewCall } from './review.ts'
 import { useReviews, useThresholds } from './useReview.ts'
@@ -123,7 +124,7 @@ export function Today() {
       )}
 
       {/* Неделя-замер закончилась (Р-123): зов к её обзору — этот, второго рядом нет. */}
-      <MeasureCard today={day} />
+      <MeasureCard today={day} reminds={dayReminderOn} />
 
       {/* В воскресенье и понедельник, пока обзор недели не проведён (Р-41). */}
       <ReviewCall today={day} />

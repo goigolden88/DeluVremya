@@ -131,6 +131,20 @@
   padding-block: 8px;
 }
 
+/* Об отметке «только в дни замера»: в карточке — отдельно от её кнопок. */
+.remind-only:not(.block) {
+  margin: 16px 0;
+}
+
+.remind-only p {
+  margin-bottom: 8px;
+}
+
+.remind-only .link-btn {
+  min-width: 44px;
+  min-height: 44px;
+}
+
 .facts {
   display: grid;
   grid-template-columns: auto 1fr;

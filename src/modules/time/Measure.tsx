@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { weekPeriod, type DateStr } from '../../shared/core/dates.ts'
 import { Fold } from '../../shared/ui/Fold.tsx'
@@ -22,7 +22,8 @@ import {
   type MeasureSettings,
 } from './measure.ts'
 import { saveMeasure } from './measureStore.ts'
-import { UNFILLED_TITLE } from './remind.ts'
+import { lastEntry, UNFILLED_TITLE } from './remind.ts'
+import { REMIND_ONLY_LABEL, REMIND_USUAL_LABEL, remindOnlyText, remindUsualText } from './remindOnly.ts'
 import { fullText, shortDates } from './shifts.ts'
 import { useBlocks, type Blocks } from './useBlocks.ts'
 import { useMeasure } from './useMeasure.ts'
@@ -141,6 +142,86 @@ function Outcome({
   )
 }
 
+/**
+ * Сколько после записи не слушать касаний, мс: на месте кнопки встаёт
+ * «Отменить», и второе касание двойного вернуло бы отметку.
+ */
+const SETTLE_MS = 500
+
+/**
+ * Стоит отметка «Напоминать только в дни замера» — что сейчас с напоминанием
+ * о дне, и кнопка, которая её снимает; сняли — отклик с «Отменить», пока
+ * не ушли с экрана. Отметки нет или напоминание о дне на устройстве
+ * не придёт — ничего. Слова — `remindOnly.ts`.
+ */
+export function RemindOnlyNote({
+  today,
+  reminds,
+  apart = false,
+}: {
+  today: DateStr
+  /** Придёт ли на устройстве напоминание о дне: включены, тема не снята. Читается при открытии. */
+  reminds: () => Promise<boolean>
+  /** Стоит между разделами экрана, а не внутри блока. */
+  apart?: boolean
+}) {
+  const settings = useMeasure()
+  const time = useBlocks()
+  const { busy, error, save } = useSave()
+  const [on, setOn] = useState(false)
+  /** Отметку сняли здесь: вместо кнопки — отклик. */
+  const [removed, setRemoved] = useState(false)
+  const settledAt = useRef(Number.NEGATIVE_INFINITY)
+
+  useEffect(() => {
+    let alive = true
+    reminds()
+      // Не прочиталось — молчим: обещать и пугать не о чем.
+      .catch(() => false)
+      .then((read) => {
+        if (alive) setOn(read)
+      })
+    return () => {
+      alive = false
+    }
+  }, [reminds])
+
+  if (!on || settings === null || !(settings.remindOnly || removed)) return null
+  if (time.status === 'failed') return <p className="error">Блоки времени не прочитались: {time.error}</p>
+  if (time.status !== 'ready') return null
+
+  async function mark(remindOnly: boolean) {
+    if (settings === null || performance.now() - settledAt.current < SETTLE_MS) return
+    // До записи: о ней узнают все места разом, и отклик пропал бы на миг.
+    if (!remindOnly) setRemoved(true)
+    if ((await save({ ...settings, remindOnly })) && remindOnly) setRemoved(false)
+    settledAt.current = performance.now()
+  }
+
+  const last = lastEntry(time.blocks, today)
+  const text = remindOnlyText(settings, last, today)
+  return (
+    <div className={apart ? 'block remind-only' : 'remind-only'}>
+      {text !== null ? (
+        <>
+          <p>{text}</p>
+          <button type="button" className="btn" disabled={busy} onClick={() => void mark(false)}>
+            {REMIND_USUAL_LABEL}
+          </button>
+        </>
+      ) : (
+        <p className="added">
+          <span>{remindUsualText(settings, last, today)}</span>
+          <button type="button" className="link-btn" disabled={busy} onClick={() => void mark(true)}>
+            Отменить
+          </button>
+        </p>
+      )}
+      {error && <p className="error">{error}</p>}
+    </div>
+  )
+}
+
 /** На «Сегодня», над учётом: замер идёт — одной строкой. Не идёт — ничего. */
 export function MeasureLine({ today }: { today: DateStr }) {
   const settings = useMeasure()
@@ -151,9 +232,10 @@ export function MeasureLine({ today }: { today: DateStr }) {
 
 /**
  * На «Сегодня»: замер закончился — карточка с итогом. Повторили прямо отсюда —
- * на её месте, пока не ушли с экрана, — с какого дня начнётся.
+ * на её месте, пока не ушли с экрана, — с какого дня начнётся. Ниже — об
+ * отметке «только в дни замера»: с концом замера она и замолкает.
  */
-export function MeasureCard({ today }: { today: DateStr }) {
+export function MeasureCard({ today, reminds }: { today: DateStr; reminds: () => Promise<boolean> }) {
   const settings = useMeasure()
   const [repeated, setRepeated] = useState(false)
   if (settings === null) return null
@@ -168,6 +250,7 @@ export function MeasureCard({ today }: { today: DateStr }) {
       ) : (
         <p>{waitingText(phase.from, today)}</p>
       )}
+      <RemindOnlyNote today={today} reminds={reminds} />
     </section>
   )
 }
@@ -177,7 +260,7 @@ export function MeasureCard({ today }: { today: DateStr }) {
  * раньше, итог, прошлые полные недели. Свёрнут: замер — запасной ход, а не
  * ежедневный; пора повторить — видно и у свёрнутого.
  */
-export function MeasureBlock({ today }: { today: DateStr }) {
+export function MeasureBlock({ today, reminds }: { today: DateStr; reminds: () => Promise<boolean> }) {
   const settings = useMeasure()
   const time = useBlocks()
   const specials = useSpecials()
@@ -207,7 +290,12 @@ export function MeasureBlock({ today }: { today: DateStr }) {
 
         {phase.status === 'none' && (
           <>
-            {done && <p>{done}</p>}
+            {done && (
+              <>
+                <p>{done}</p>
+                <RemindOnlyNote today={today} reminds={reminds} />
+              </>
+            )}
             {again && last !== null && <p>{againText(last, today)}</p>}
             <button type="button" className="btn btn--primary" disabled={busy} onClick={start}>
               Начать замер
@@ -249,7 +337,7 @@ export function MeasureBlock({ today }: { today: DateStr }) {
             disabled={busy}
             onChange={(event) => void save({ ...settings, remindOnly: event.target.checked })}
           />
-          <span>Напоминать только в дни замера</span>
+          <span>{REMIND_ONLY_LABEL}</span>
         </label>
         <p className="muted">
           {settings.remindOnly

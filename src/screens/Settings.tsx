@@ -22,6 +22,7 @@ import { ReportBug } from '../shared/ui/Report.tsx'
 import { SyncSettings } from '../shared/ui/SyncSettings.tsx'
 import { useSyncStatus } from '../shared/ui/useSync.ts'
 import { useToday } from '../shared/ui/useToday.ts'
+import { RemindOnlyNote } from '../modules/time/Measure.tsx'
 import { RoutineSettings } from '../modules/time/Routine.tsx'
 import { DEFAULT_SCREEN_NAMES, MAX_SCREEN_NAME, quoted, SCREEN_KEYS, type ScreenKey } from '../ui/screenNames.ts'
 import { saveScreenNames, useScreenNames } from '../ui/useScreenNames.ts'
@@ -30,6 +31,7 @@ import { isEmptyBase } from '../shared/screens/firstRun.ts'
 import { ImportRecords } from '../shared/screens/ImportRecords.tsx'
 import { RecentlyDeleted } from '../shared/screens/RecentlyDeleted.tsx'
 import { ChangeList } from '../shared/screens/WhatsNew.tsx'
+import { dayReminderOn } from './dayReminder.ts'
 import { DEFAULT_THRESHOLDS, readThreshold, THRESHOLD_PROBLEM, type Thresholds } from './review.ts'
 import { readThresholds, saveThresholds } from './useReview.ts'
 
@@ -103,6 +105,9 @@ export function Settings() {
       <DataTransfer onChanged={load} />
 
       <ReminderSettings reminders={reminders} about={REMINDER_ABOUT} />
+
+      {/* Отметка «только в дни замера» (Р-123) заглушает обещанное разделом — сказано рядом: раздел ядра кнопку не вмещает. */}
+      <RemindOnlyNote today={day} reminds={dayReminderOn} apart />
 
       {/* «Рядом» на «Сегодня» (Р-127). В демо блока нет — нет и выключателя. */}
       {!db.demo && (
