@@ -1389,6 +1389,8 @@ async function scenario() {
     has(merged, 'Мысль с другого устройства') && has(merged, 'без даты') && has(merged, '3 записи'),
     line(merged, 'записи'),
   )
+
+  // Остальные сценарии отсюда не вызываются: их ведут части — `PARTS` внизу файла.
 }
 
 /** Соседа больше нет; service worker и работа без сети. Идёт после «Рядом» и демо. */
@@ -5701,7 +5703,7 @@ async function dataScreens(file) {
 /**
  * Записи, которые части оставили бы прежние сценарии, — той же формы, что в
  * базе. Каждый набор — то, что лежит в базе после: `day` — `scenario`,
- * `notes` — `notesScenario`, `plan` — `planScenario`, `review` — `reviewScenario`;
+ * `notes` — `notesScenario` и `syncScenario`, `plan` — `planScenario`, `review` — `reviewScenario`;
  * `polish` — ещё и учёт 2024 года. Удалённое — тоже: оно не должно всплывать.
  */
 function seedRecords(name) {
@@ -5737,6 +5739,7 @@ function seedRecords(name) {
   const shelf = note('01JABCDEFGHJKMNPQRSTVWX005', 'Починить полку', 'task', '2026-03-12')
   const notes = {
     ...day,
+    time: [...day.time, block('offline', today, 'cat:прогулка', 30), block('phone', '2026-02-03', 'cat:бег', 15)],
     notes: [
       { ...filter, refs: [`note:${goal}`] },
       ...day.notes.slice(1),
@@ -5791,8 +5794,12 @@ async function seed(name) {
   const file = join(profile, 'seed.json')
   writeFileSync(file, JSON.stringify({ schemaVersion: 4, exportedAt: new Date().toISOString(), data: seedRecords(name) }))
   await go('/settings')
+  // Ждать экран, а не паузу: части начинают разом, и машина в этот миг занята.
+  const copyField = `document.querySelector('input[type=file][accept*="text/plain"]')`
+  await waitFor(`[...document.querySelectorAll('.fold__btn')].some((el) => el.textContent.trim() === 'Экспорт и импорт')`)
   await unfold('Экспорт и импорт')
-  const field = await send('Runtime.evaluate', { expression: `document.querySelector('input[type=file][accept*="text/plain"]')` })
+  await waitFor(copyField)
+  const field = await send('Runtime.evaluate', { expression: copyField })
   await send('DOM.setFileInputFiles', { files: [file], objectId: field.result.objectId })
   if (!(await waitFor(hasOnPage('Загружено записей:')))) throw new Error(`начало части: набор «${name}» не загрузился`)
 
