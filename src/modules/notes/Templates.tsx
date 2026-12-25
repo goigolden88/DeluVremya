@@ -2,6 +2,9 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { db } from '../../app/core.ts'
 import type { DayTemplate } from '../../app/model.ts'
+import { differs } from '../../shared/ui/leave.ts'
+import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
+import { Card, useCards, type Cards } from '../../ui/card.ts'
 import { quoted } from '../../ui/screenNames.ts'
 import { useScreenNames } from '../../ui/useScreenNames.ts'
 import { durationText, itemsText } from './labels.ts'
@@ -30,6 +33,7 @@ export function Templates() {
   const read = useTemplates()
   const names = useScreenNames()
   const [openId, setOpenId] = useState<string | null>(null)
+  const cards = useCards(() => setOpenId(null))
   const list = templatesOf(read.templates ?? [])
 
   return (
@@ -64,7 +68,8 @@ export function Templates() {
               first={index === 0}
               last={index === list.length - 1}
               open={openId === template.id}
-              onToggle={() => setOpenId(openId === template.id ? null : template.id)}
+              cards={cards}
+              onToggle={() => cards.ask(() => setOpenId(openId === template.id ? null : template.id))}
             />
           ))}
         </ul>
@@ -79,6 +84,7 @@ function TemplateRow({
   first,
   last,
   open,
+  cards,
   onToggle,
 }: {
   template: DayTemplate
@@ -86,12 +92,15 @@ function TemplateRow({
   first: boolean
   last: boolean
   open: boolean
+  /** Счёт набранного у списка, который держит открытую карточку (Р-132). */
+  cards: Cards
   onToggle: () => void
 }) {
   const [saved, setSaved] = useState(false)
   const [error, setError] = useState('')
 
-  // Порядок шаблонов между собой — порядок кнопок на «Сегодня» (Р-75).
+  // Порядок шаблонов между собой — порядок кнопок на «Сегодня» (Р-75). Перестановка
+  // меняет время правки, и открытая правка создаётся заново: набранное — сначала вопрос.
   async function move(step: -1 | 1) {
     setError('')
     try {
@@ -117,7 +126,7 @@ function TemplateRow({
           className="icon-btn"
           aria-label={`${template.name} — выше`}
           disabled={first}
-          onClick={() => void move(-1)}
+          onClick={() => cards.ask(() => void move(-1))}
         >
           ↑
         </button>
@@ -126,7 +135,7 @@ function TemplateRow({
           className="icon-btn"
           aria-label={`${template.name} — ниже`}
           disabled={last}
-          onClick={() => void move(1)}
+          onClick={() => cards.ask(() => void move(1))}
         >
           ↓
         </button>
@@ -136,7 +145,9 @@ function TemplateRow({
       {/* Ключ — время правки: сохранённое или приехавшее с другого устройства
           пересобирает правку с нуля, а не держит старый черновик. */}
       {open && (
-        <TemplateEditor key={template.updatedAt} template={template} templates={templates} onSaved={() => setSaved(true)} />
+        <Card cards={cards}>
+          <TemplateEditor key={template.updatedAt} template={template} templates={templates} onSaved={() => setSaved(true)} />
+        </Card>
       )}
     </li>
   )
@@ -152,6 +163,7 @@ function TemplateEditor({
   onSaved: () => void
 }) {
   const [draft, setDraft] = useState<TemplateDraft>(() => draftOf(template))
+  useUnsaved(differs(draftOf(template), draft))
   const [error, setError] = useState('')
 
   const setItems = (change: (items: ItemDraft[]) => ItemDraft[]) =>

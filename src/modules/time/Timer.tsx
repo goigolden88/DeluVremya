@@ -3,7 +3,9 @@ import { Link } from 'react-router-dom'
 import { db } from '../../app/core.ts'
 import { formatDateLong, type DateStr } from '../../shared/core/dates.ts'
 import type { Category } from '../../app/model.ts'
+import { differs } from '../../shared/ui/leave.ts'
 import { useNow } from '../../shared/ui/useNow.ts'
+import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
 import { activeCategories, MINUTES_PER_DAY } from './categories.ts'
 import { categoryName } from './day.ts'
 import { BLOCK_PROBLEMS, runningLine, savedLine, startedLine, UNKNOWN_CATEGORY } from './labels.ts'
@@ -49,6 +51,9 @@ export function TimerPanel({ timer, categories, today }: { timer: Timer; categor
   const [backgroundChoice, setBackgroundChoice] = useState('')
   /** Минуты в поле остановки. Null — не останавливаем. */
   const [stopping, setStopping] = useState<string | null>(null)
+  /** Что подставил «Стоп»: не тронули — терять нечего, таймер идёт дальше (Р-132). */
+  const [offered, setOffered] = useState('')
+  useUnsaved(timer.timer !== null && stopping !== null && differs(offered, stopping))
   const [problem, setProblem] = useState('')
   const [saved, setSaved] = useState('')
   const [busy, setBusy] = useState(false)
@@ -142,7 +147,11 @@ export function TimerPanel({ timer, categories, today }: { timer: Timer; categor
           <button
             type="button"
             className="btn btn--primary"
-            onClick={() => setStopping(String(stopMinutes(running, new Date())))}
+            onClick={() => {
+              const minutes = String(stopMinutes(running, new Date()))
+              setOffered(minutes)
+              setStopping(minutes)
+            }}
           >
             Стоп
           </button>

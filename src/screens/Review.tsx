@@ -18,7 +18,9 @@ import { WeekNorms } from '../modules/time/Week.tsx'
 import { WeekdayPattern } from '../modules/time/Weekdays.tsx'
 import { quoted } from '../ui/screenNames.ts'
 import { useScreenNames } from '../ui/useScreenNames.ts'
+import { differs } from '../shared/ui/leave.ts'
 import { useToday } from '../shared/ui/useToday.ts'
+import { useUnsaved } from '../shared/ui/useUnsaved.ts'
 import { doneText, familySummaryUrl, markReviewed, REVIEW_MINUTES, reviewCall, reviewOf, viewedWeek } from './review.ts'
 import { closedMonth, monthLabel } from './period.ts'
 import { useReviews, useThresholds } from './useReview.ts'
@@ -49,6 +51,14 @@ export function Review() {
   /** С какого момента идёт обзор — чтобы сказать, сколько он занял. */
   const opened = useRef(Date.now())
   const [text, setText] = useState('')
+  useUnsaved(differs('', text))
+  // Форма переживает смену недели: брошенное наблюдение легло бы в чужую (Р-132).
+  // По адресу, а не по самой неделе: в полночь она сменяется сама, без вопроса.
+  const [typedAt, setTypedAt] = useState(params.get('week'))
+  if (typedAt !== params.get('week')) {
+    setTypedAt(params.get('week'))
+    setText('')
+  }
   const [saved, setSaved] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)

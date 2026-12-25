@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { db } from '../../app/core.ts'
 import type { Category, Preset, TimeBlock } from '../../app/model.ts'
 import { Fold } from '../../shared/ui/Fold.tsx'
+import { Card, useCards } from '../../ui/card.ts'
 import { useLongPress } from '../../ui/useLongPress.ts'
 import { BlockForm } from './BlockForm.tsx'
 import { DayDraft, DraftLinks } from './DayDraft.tsx'
@@ -387,6 +388,7 @@ function DayBlocks({
   onClear: () => void
 }) {
   const [editing, setEditing] = useState<string | null>(null)
+  const cards = useCards(() => setEditing(null))
   if (blocks.length === 0) return null
 
   return (
@@ -403,7 +405,7 @@ function DayBlocks({
                   type="button"
                   className="plain-btn tblock__main"
                   aria-expanded={open}
-                  onClick={() => setEditing(open ? null : block.id)}
+                  onClick={() => cards.ask(() => setEditing(open ? null : block.id))}
                 >
                   {name} · {formatMinutes(block.minutes)}
                   {background && <span className="muted"> · фоном {background}</span>}
@@ -419,18 +421,20 @@ function DayBlocks({
               </div>
               {block.note && <p className="muted tblock__note">{block.note}</p>}
               {open && (
-                <BlockForm
-                  categories={categories}
-                  presets={presets}
-                  blocks={all}
-                  today={today}
-                  existing={block}
-                  onDone={() => setEditing(null)}
-                  onRemove={(removed) => {
-                    setEditing(null)
-                    onRemove(removed)
-                  }}
-                />
+                <Card cards={cards}>
+                  <BlockForm
+                    categories={categories}
+                    presets={presets}
+                    blocks={all}
+                    today={today}
+                    existing={block}
+                    onDone={() => setEditing(null)}
+                    onRemove={(removed) => {
+                      setEditing(null)
+                      onRemove(removed)
+                    }}
+                  />
+                </Card>
               )}
             </li>
           )

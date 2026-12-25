@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom'
 import { db } from '../../app/core.ts'
 import type { Partner, WorkEntry, WorkKind } from '../../app/model.ts'
 import { Fold } from '../../shared/ui/Fold.tsx'
+import { differs } from '../../shared/ui/leave.ts'
+import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
 import { METHODS, methodsOf } from './methods.ts'
 import {
   DEFAULT_UNIT,
@@ -138,6 +140,10 @@ function KindForm({
   const [name, setName] = useState(existing?.name ?? '')
   const [unit, setUnit] = useState(existing?.unit ?? '')
   const [methods, setMethods] = useState<string[]>(() => methodsOf(existing).map((method) => method.id))
+  // По порядку: сняли и вернули галочку — методики те же, а порядок другой.
+  const draft = { name, unit, methods: [...methods].sort() }
+  const [start] = useState(draft)
+  useUnsaved(differs(start, draft))
   const [problem, setProblem] = useState('')
   const [busy, setBusy] = useState(false)
   const used = existing ? entriesUsing(entries, { kindId: existing.id }) : 0
@@ -248,6 +254,7 @@ function KindForm({
 function PartnerCard({ partner, partners, entries }: { partner: Partner; partners: Partner[]; entries: WorkEntry[] }) {
   const [open, setOpen] = useState(false)
   const [name, setName] = useState(partner.name)
+  useUnsaved(open && differs(partner.name, name))
   const [problem, setProblem] = useState('')
   const [busy, setBusy] = useState(false)
   const used = entriesUsing(entries, { partnerId: partner.id })
@@ -325,6 +332,7 @@ function PartnerCard({ partner, partners, entries }: { partner: Partner; partner
 /** Новый напарник — одно поле и кнопка. */
 function AddPartner({ partners }: { partners: Partner[] }) {
   const [name, setName] = useState('')
+  useUnsaved(differs('', name))
   const [problem, setProblem] = useState('')
   const [done, setDone] = useState('')
   const [busy, setBusy] = useState(false)

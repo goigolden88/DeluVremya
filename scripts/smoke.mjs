@@ -4971,6 +4971,8 @@ async function workLinksScenario() {
     `${line42}; с минутами «${withMinutes}»; ${planned}; дел ${deals}`,
   )
 
+  // Объём набран ради прогноза: уйти с ним — вопрос (Р-132).
+  await type('')
   await go('/')
   const item = `[...document.querySelectorAll('li.plan-item')].find((el) => el.querySelector('button.plan-item__text')?.textContent.trim() === 'Статья, 42 знаков')`
   await waitFor(item, 5000)
@@ -5128,6 +5130,8 @@ async function sameWorkScenario() {
     await type(amount)
     await act(`byText('.work-forecast button', 'В план на сегодня')?.click()`)
     await waitFor(`document.querySelector('.work-forecast .link-btn')`, 5000)
+    // Объём набран ради прогноза: уйти с ним — вопрос (Р-132).
+    await type('')
     await go('/')
     await waitFor(item(amount), 5000)
   }
@@ -5790,42 +5794,10 @@ async function routineSinceScenario() {
   await sharesMode('от учтённого')
 }
 
-/**
- * Набранное не пропадает молча (Р-132): у каждой формы «Назад» спрашивает,
- * «Остаться» оставляет набранное и адрес, после записи вопроса нет. Новая форма
- * с набором — новая строка в `forms`: другого сторожа у забытого `useUnsaved` нет.
- * Дальше — карточки в списках, «Поделиться» и свёртка блока. Записи — свои.
- */
-async function leaveScenario() {
-  const at = new Date().toISOString()
-  const note = (id, text, more = {}) => ({
-    id: `leave-${id}`, updatedAt: at, text, kind: 'task', capturedOn: localDay(), plannedFor: null, status: 'open', ...more,
-  })
-  const records = [
-    note('note', 'Уход: заметка'),
-    note('near', 'Уход: соседка'),
-    note('rule', 'Уход: правило'),
-    note('item', 'Уход: пункт', { plannedFor: localDay(), order: 1 }),
-    note('beside', 'Уход: сосед', { plannedFor: localDay(), order: 2 }),
-    note('goal', 'Уход: замысел', { kind: 'goal' }),
-    note('repeat', 'Уход: повтор', { repeat: { from: localDay(1), every: 'days', step: 1 } }),
-  ]
-  await run(`new Promise((done, fail) => {
-    const request = indexedDB.open('deluvremya')
-    request.onerror = () => fail(request.error)
-    request.onsuccess = () => {
-      const tx = request.result.transaction('notes', 'readwrite')
-      for (const each of ${JSON.stringify(records)}) tx.objectStore('notes').put(each)
-      tx.oncomplete = () => { request.result.close(); done(true) }
-      tx.onerror = () => fail(tx.error)
-    }
-  })`)
-  await reload()
-
+/** Приёмы сценариев ухода с набранным (Р-132): `leaveScenario` и `leaveMoreScenario`. */
+const leaving = (() => {
   const DIALOG = `document.querySelector('dialog.leave[open]')`
   const AWAY = '#/help'
-  const row = (text) =>
-    `[...document.querySelectorAll('button.plan-item__text, button.note__main')].find((el) => el.textContent.trim() === ${JSON.stringify(text)})`
   const value = (field) => run(`document.querySelector(${JSON.stringify(field)})?.value ?? null`)
   const hash = () => run('location.hash')
   const press = async (selector, label) => {
@@ -5834,11 +5806,6 @@ async function leaveScenario() {
   }
   const label = async (name) => {
     await act(`document.querySelector(${JSON.stringify(`[aria-label="${name}"]`)})?.click()`)
-    await sleep(400)
-  }
-  const tap = async (text) => {
-    await waitFor(row(text), 5000)
-    await act(`const found = ${row(text)}; found?.click()`)
     await sleep(400)
   }
   const type = async (field, text) => {
@@ -5864,20 +5831,97 @@ async function leaveScenario() {
   }
   const stay = () => answer('Остаться')
   const leave = () => answer('Уйти без сохранения')
-  const stored = async (id) =>
+
+  /** Свои записи — прямо в базу: `{ хранилище: [запись, …] }`; экран читает их заново. */
+  const put = async (stores) => {
+    await run(`new Promise((done, fail) => {
+      const stores = ${JSON.stringify(stores)}
+      const request = indexedDB.open('deluvremya')
+      request.onerror = () => fail(request.error)
+      request.onsuccess = () => {
+        const tx = request.result.transaction(Object.keys(stores), 'readwrite')
+        for (const [name, rows] of Object.entries(stores)) for (const row of rows) tx.objectStore(name).put(row)
+        tx.oncomplete = () => { request.result.close(); done(true) }
+        tx.onerror = () => fail(tx.error)
+      }
+    })`)
+    await reload()
+  }
+  const stored = async (store, id) =>
     JSON.parse(await run(`new Promise((done, fail) => {
       const request = indexedDB.open('deluvremya')
       request.onerror = () => fail(request.error)
       request.onsuccess = () => {
-        const found = request.result.transaction('notes').objectStore('notes').get(${JSON.stringify(`leave-${id}`)})
+        const found = request.result.transaction(${JSON.stringify(store)}).objectStore(${JSON.stringify(store)}).get(${JSON.stringify(id)})
         found.onsuccess = () => { request.result.close(); done(JSON.stringify(found.result ?? {})) }
         found.onerror = () => fail(found.error)
       }
     })`))
 
+  /** Каждая форма: открыть, набрать, «Назад» — вопрос; «Остаться», записать, «Назад» — ушли молча. */
+  const checkForms = async (forms) => {
+    for (const form of forms) {
+      await go(AWAY.slice(1))
+      await go(form.at)
+      await form.open()
+      await type(form.field, form.text)
+      await back()
+      const question = await asked()
+      await stay()
+      const kept = await value(form.field)
+      const place = await hash()
+      await (form.save ?? (() => submit(form.field)))()
+      await sleep(900)
+      await back()
+      const left = await waitFor(`location.hash === ${JSON.stringify(AWAY)}`, 5000)
+      const silent = await quiet()
+      check(
+        `${form.name}: «Назад» спрашивает, «Остаться» — всё на месте, после записи уходит без вопроса — Р-132`,
+        question && kept === form.text && place === `#${form.at}` && left && silent,
+        `вопрос ${question}; в поле «${kept}»; адрес ${place}; после записи ушли ${left}, без вопроса ${silent}`,
+      )
+    }
+  }
+
+  return { AWAY, value, hash, press, label, type, submit, back, asked, quiet, stay, leave, put, stored, checkForms }
+})()
+
+/**
+ * Набранное не пропадает молча (Р-132): у каждой формы «Назад» спрашивает,
+ * «Остаться» оставляет набранное и адрес, после записи вопроса нет. Новая форма
+ * с набором — новая строка в `checkForms`: другого сторожа у забытого `useUnsaved` нет.
+ * Дальше — карточки в списках, «Поделиться» и свёртка блока. Записи — свои.
+ * Здесь — «Сегодня», «Заметки» и замысел; остальные экраны — `leaveMoreScenario`.
+ */
+async function leaveScenario() {
+  const { value, hash, press, label, type, submit, back, asked, quiet, stay, leave } = leaving
+  const at = new Date().toISOString()
+  const note = (id, text, more = {}) => ({
+    id: `leave-${id}`, updatedAt: at, text, kind: 'task', capturedOn: localDay(), plannedFor: null, status: 'open', ...more,
+  })
+  const records = [
+    note('note', 'Уход: заметка'),
+    note('near', 'Уход: соседка'),
+    note('rule', 'Уход: правило'),
+    note('item', 'Уход: пункт', { plannedFor: localDay(), order: 1 }),
+    note('beside', 'Уход: сосед', { plannedFor: localDay(), order: 2 }),
+    note('goal', 'Уход: замысел', { kind: 'goal' }),
+    note('repeat', 'Уход: повтор', { repeat: { from: localDay(1), every: 'days', step: 1 } }),
+  ]
+  await leaving.put({ notes: records })
+
+  const row = (text) =>
+    `[...document.querySelectorAll('button.plan-item__text, button.note__main')].find((el) => el.textContent.trim() === ${JSON.stringify(text)})`
+  const tap = async (text) => {
+    await waitFor(row(text), 5000)
+    await act(`const found = ${row(text)}; found?.click()`)
+    await sleep(400)
+  }
+  const stored = (id) => leaving.stored('notes', `leave-${id}`)
+
   // ─ Десять форм: открыть, набрать, «Назад».
   const saveText = (selector) => () => press(selector, 'Сохранить текст')
-  const forms = [
+  await leaving.checkForms([
     { name: 'запись', at: '/inbox', open: async () => {}, field: 'textarea[name=text]', text: 'Уход: мысль' },
     {
       name: 'карточка записи', at: '/inbox', open: () => tap('Уход: заметка'),
@@ -5925,28 +5969,7 @@ async function leaveScenario() {
       name: 'правка замысла', at: '/goal/leave-goal', open: () => unfold('Править замысел'),
       field: 'textarea[name=goal-text]', text: 'Уход: замысел дополнен', save: saveText('button'),
     },
-  ]
-  for (const form of forms) {
-    await go(AWAY.slice(1))
-    await go(form.at)
-    await form.open()
-    await type(form.field, form.text)
-    await back()
-    const question = await asked()
-    await stay()
-    const kept = await value(form.field)
-    const place = await hash()
-    await (form.save ?? (() => submit(form.field)))()
-    await sleep(900)
-    await back()
-    const left = await waitFor(`location.hash === ${JSON.stringify(AWAY)}`, 5000)
-    const silent = await quiet()
-    check(
-      `${form.name}: «Назад» спрашивает, «Остаться» — всё на месте, после записи уходит без вопроса — Р-132`,
-      question && kept === form.text && place === `#${form.at}` && left && silent,
-      `вопрос ${question}; в поле «${kept}»; адрес ${place}; после записи ушли ${left}, без вопроса ${silent}`,
-    )
-  }
+  ])
 
   // ─ Отвергнутая оценка остаётся в поле — и считается набранной.
   await go('/')
@@ -6147,6 +6170,362 @@ async function leaveScenario() {
     '«Поделиться» → «Назад» → «Уйти»: поле пустое, второй раз не спрашивает — Р-132',
     arrived && sharedAsked && reopened && sharedAfter === '#/inbox «»' && sharedSilent,
     `вопрос ${sharedAsked}; ${sharedAfter}; потом без вопроса ${sharedSilent}`,
+  )
+}
+
+/**
+ * То же, что `leaveScenario`, — «Учёт», «Продуктивность», обзор, шаблоны
+ * и «Настройки» (Р-132): формы по одной, потом то, что закрывает карточку или
+ * создаёт её заново, и случаи, где вопроса быть не должно. Записи — свои.
+ */
+async function leaveMoreScenario() {
+  const { value, hash, press, label, type, submit, back, asked, quiet, stay, leave, stored } = leaving
+  const updatedAt = new Date().toISOString()
+  const [yesterday, special] = [localDay(-1), localDay(-9)]
+  const category = (id, name, order) => ({ id: `leave-${id}`, updatedAt, name, order, kind: 'neutral', group: 'Уход' })
+  const block = (id, more) => ({ id: `leave-${id}`, updatedAt, date: yesterday, categoryId: 'leave-quiz', minutes: 30, ...more })
+  const template = (id, name, order) => ({ id: `leave-${id}`, updatedAt, name, order, items: [{ title: `${name}, пункт`, estMin: 20 }] })
+  const entry = (id, amount) => ({ id: `leave-${id}`, updatedAt, date: yesterday, kindId: 'leave-kind', amount, minutes: 20 })
+  await leaving.put({
+    categories: [category('poker', 'Уход: покер', 900), category('quiz', 'Уход: викторина', 901)],
+    presets: [
+      { id: 'leave-short', updatedAt, categoryId: 'leave-poker', minutes: 10, order: 0 },
+      { id: 'leave-long', updatedAt, categoryId: 'leave-poker', minutes: 90, order: 1 },
+    ],
+    time: [block('first', { note: 'Уход: первый' }), block('second', { minutes: 35, note: 'Уход: второй' })],
+    templates: [template('one', 'Уход: первый шаблон', 900), template('two', 'Уход: второй шаблон', 901)],
+    specials: [{ id: 'leave-special', updatedAt, from: special, to: special, title: 'Уход: поездка' }],
+    workKinds: [{ id: 'leave-kind', updatedAt, name: 'Уход: вид', unit: 'знаков', order: 0 }],
+    partners: [{ id: 'leave-partner', updatedAt, name: 'Уход: напарник' }],
+    work: [entry('entry', 11), entry('entry-near', 12)],
+  })
+
+  /** Первое нажимаемое, чей текст начинается так. */
+  const tap = async (selector, text) => {
+    await waitFor(`[...document.querySelectorAll(${JSON.stringify(selector)})].some((el) => el.textContent.trim().startsWith(${JSON.stringify(text)}))`, 5000)
+    await act(`startsWith(${JSON.stringify(selector)}, ${JSON.stringify(text)})?.click()`)
+    await sleep(400)
+  }
+  const choose = async (field, option) => {
+    await act(`
+      const select = document.querySelector(${JSON.stringify(field)});
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, ${JSON.stringify(option)});
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    `)
+    await sleep(300)
+  }
+  const openCategory = (name) => () => tap('button.cat__name', name)
+  const PAST = `/time?day=${yesterday}`
+  const openBlock = async (text) => {
+    await unfold('Блоки дня')
+    await act(`
+      const note = [...document.querySelectorAll('.tblock__note')].find((el) => el.textContent.trim() === ${JSON.stringify(text)});
+      note?.closest('li').querySelector('.tblock__main').click();
+    `)
+    await sleep(400)
+  }
+  const openSleep = async () => {
+    await waitFor(`document.querySelector('.day-sleep button')`, 5000)
+    await act(`document.querySelector('.day-sleep button')?.click()`)
+    await sleep(400)
+  }
+
+  await leaving.checkForms([
+    { name: 'наблюдение недели', at: '/review', open: async () => {}, field: 'textarea[name=observation]', text: 'Уход: наблюдение' },
+    {
+      name: 'шаблон дня', at: '/templates', open: () => tap('button.cat__name', 'Уход: первый'),
+      field: 'input[name=template-item]', text: 'Уход: пункт иначе',
+    },
+    { name: 'новая запись о работе', at: '/productivity', open: async () => {}, field: 'input[name=work-amount]', text: '7' },
+    {
+      name: 'правка записи о работе', at: '/productivity', open: () => tap('button.work-entry', 'Уход: вид: 11'),
+      field: 'li input[name=work-minutes]', text: '33',
+    },
+    {
+      name: 'вид работы', at: '/productivity/kinds', open: () => tap('button.work-entry', 'Уход: вид'),
+      field: 'input[name=kind-unit]', text: 'листов',
+    },
+    {
+      name: 'напарник', at: '/productivity/kinds', open: () => tap('button.work-entry', 'Уход: напарник'),
+      field: 'input[name=partner-name]', text: 'Уход: напарница',
+    },
+    { name: 'новый напарник', at: '/productivity/kinds', open: async () => {}, field: 'input[name=partner-new]', text: 'Уход: второй' },
+    { name: 'подъём и отбой дня', at: PAST, open: openSleep, field: 'input[name=mark-wake]', text: '09:15' },
+    { name: 'блок задним числом', at: '/time', open: () => unfold('Задним числом'), field: 'textarea[name=block-note]', text: 'Уход: заметка' },
+    {
+      name: 'правка блока', at: PAST, open: () => openBlock('Уход: первый'),
+      field: 'li textarea[name=block-note]', text: 'Уход: первый, дополнен',
+    },
+    {
+      name: 'минуты остановки', at: '/time',
+      open: async () => {
+        await unfold('Таймер')
+        await press('button', 'Старт')
+        await waitFor(`[...document.querySelectorAll('button')].some((el) => el.textContent.trim() === 'Стоп')`, 5000)
+        await press('button', 'Стоп')
+      },
+      field: 'input[name=timer-minutes]', text: '12',
+    },
+    {
+      name: 'особый день', at: `/time?day=${localDay(-20)}`, open: () => press('button', 'Особый день'),
+      field: 'input[name=special-title]', text: 'Уход: поход',
+    },
+    {
+      name: 'название категории', at: '/time/categories', open: openCategory('Уход: покер'),
+      field: 'input[name=name]', text: 'Уход: покер по пятницам',
+    },
+    {
+      name: 'минуты новой кнопки', at: '/time/categories', open: openCategory('Уход: викторина'),
+      field: 'input[name=minutes]', text: '17',
+    },
+    {
+      // «1.5» хранится как «1,5»: после записи форма сравнивает с записанным.
+      name: 'норма недели', at: '/time/categories', open: openCategory('Уход: викторина'),
+      field: 'input[name=norm-minHours]', text: '1.5',
+    },
+    { name: 'новая категория', at: '/time/categories', open: async () => {}, field: 'input[name=category]', text: 'Уход: новая' },
+    {
+      name: 'новая группа', at: '/time/categories', open: openCategory('Уход: новая'),
+      field: 'input[name=new-group]', text: 'Уход, вторая',
+    },
+    {
+      name: 'имя группы', at: '/time/categories',
+      open: async () => {
+        await act(`
+          const head = [...document.querySelectorAll('.cat-group__name')].find((el) => el.textContent.trim() === 'Уход, вторая');
+          head?.closest('section').querySelector('.link-btn').click();
+        `)
+        await sleep(400)
+      },
+      field: 'input[name=group-name]', text: 'Уход, третья',
+    },
+    {
+      name: 'распорядок', at: '/settings', open: () => unfold('Распорядок'),
+      field: 'input[name=routine-wake]', text: '07:45',
+    },
+    {
+      // Набранное «014» записывается как «14» — и в поле тоже.
+      name: 'пороги обзора', at: '/settings', open: () => unfold('Обзор недели'),
+      field: 'input[name=review-stale]', text: '014',
+    },
+    {
+      name: 'названия экранов', at: '/settings', open: () => unfold('Названия экранов'),
+      field: 'input[name=screen-inbox]', text: 'Уход',
+    },
+  ])
+
+  // ─ Набрали и вернули как было — терять нечего.
+  await go('/productivity/kinds')
+  await tap('button.work-entry', 'Уход: вид')
+  const toggle = async () => {
+    for (const name of ['forecast', 'difficulty']) await act(`document.querySelector('input[name=kind-method-${name}]')?.click()`)
+    await sleep(300)
+  }
+  await toggle()
+  await submit('input[name=kind-unit]')
+  await go(leaving.AWAY.slice(1))
+  await go('/productivity/kinds')
+  await tap('button.work-entry', 'Уход: вид')
+  const methodsOn = await run(`document.querySelectorAll('.work-methods input:checked').length`)
+  await act(`document.querySelector('.work-methods input:checked')?.click()`)
+  await sleep(300)
+  await act(`document.querySelector('.work-methods input:not(:checked)')?.click()`)
+  await sleep(300)
+  await back()
+  const methodsLeft = await waitFor(`location.hash === ${JSON.stringify(leaving.AWAY)}`, 5000)
+  const methodsSilent = await quiet()
+  check(
+    'вид работы: методику сняли и вернули — вопроса нет — Р-132',
+    methodsOn === 2 && methodsLeft && methodsSilent,
+    `включено ${methodsOn}; ушли ${methodsLeft}, без вопроса ${methodsSilent}`,
+  )
+
+  // ─ Подставленные минуты помнятся: кнопка учёта рядом меняет медиану, форму не трогали.
+  await go('/time')
+  await unfold('Задним числом')
+  await choose('select[name=block-category]', 'leave-poker')
+  const suggested = await value('input[name=block-minutes]')
+  await act(`preset('Уход: покер по пятницам +90')?.click()`)
+  await sleep(900)
+  const recorded = await run(`document.querySelector('.added')?.innerText ?? ''`)
+  await back()
+  const presetLeft = await waitFor(`location.hash === ${JSON.stringify(leaving.AWAY)}`, 5000)
+  const presetSilent = await quiet()
+  check(
+    'кнопка учёта при нетронутой форме «задним числом» — «Назад» без вопроса — Р-132',
+    suggested === '10' && has(recorded, 'Уход: покер по пятницам') && presetLeft && presetSilent,
+    `подставлено ${suggested}; «${recorded}»; ушли ${presetLeft}, без вопроса ${presetSilent}`,
+  )
+
+  // ─ Блок свёрнут заголовком — форма убирается вместе с ним.
+  await go('/time')
+  await unfold('Задним числом')
+  await type('textarea[name=block-note]', 'набрано задним числом')
+  await press('.fold__btn', 'Задним числом')
+  const foldAsked = await asked()
+  await stay()
+  const foldKept = await value('textarea[name=block-note]')
+  await type('textarea[name=block-note]', '')
+  check(
+    '«Задним числом» с заметкой: заголовок блока спрашивает — Р-132',
+    foldAsked && foldKept === 'набрано задним числом',
+    `вопрос ${foldAsked}; в поле «${foldKept}»`,
+  )
+
+  // ─ Наблюдение: другая неделя — вопрос; ушли — в чужую неделю текст не лёг.
+  await go('/review')
+  await type('textarea[name=observation]', 'набрано о неделе')
+  await label('Предыдущая неделя')
+  const weekAsked = await asked()
+  await stay()
+  const weekKept = `${await hash()} «${await value('textarea[name=observation]')}»`
+  await label('Предыдущая неделя')
+  await asked()
+  await leave()
+  const weekLeft = `${(await hash()).startsWith('#/review?week=')} «${await value('textarea[name=observation]')}»`
+  check(
+    'наблюдение и ‹: «Остаться» — текст на месте, «Уйти» — прошлая неделя с пустым полем — Р-132',
+    weekAsked && weekKept === '#/review «набрано о неделе»' && weekLeft === 'true «»',
+    `${weekKept} → ${weekLeft}`,
+  )
+
+  // ─ Карточки: всё, что закрывает набранную или создаёт её заново, спрашивает — до записи.
+  /** Прогоняет действия при набранном поле; вернёт те, что не спросили или потеряли набранное. */
+  const silentOf = async (field, text, actions) => {
+    const bad = []
+    for (const [what, action] of actions) {
+      await action()
+      const question = await asked()
+      if (question) await stay()
+      if (!question || (await value(field)) !== text) bad.push(what)
+    }
+    return bad
+  }
+
+  await go('/time/categories')
+  await tap('button.cat__name', 'Уход: викторина')
+  await type('input[name=norm-minDays]', '3')
+  const normBad = await silentOf('input[name=norm-minDays]', '3', [
+    ['соседняя категория', () => tap('button.cat__name', 'Уход: покер')],
+    ['своя строка', () => tap('button.cat__name', 'Уход: викторина')],
+    ['«Без группы»', () => press('.cat__body .chip', 'Без группы')],
+    ['«В архив»', () => press('.cat__body button', 'В архив')],
+    [
+      '«Убрать группу»',
+      () => act(`
+        const head = [...document.querySelectorAll('.cat-group__name')].find((el) => el.textContent.trim() === 'Уход');
+        [...head.closest('section').querySelectorAll('.link-btn')].find((el) => el.textContent.trim() === 'Убрать группу').click();
+      `),
+    ],
+  ])
+  const quiz = await stored('categories', 'leave-quiz')
+  check(
+    'набрана норма: соседняя и своя строка, другая группа, «В архив» и «Убрать группу» спрашивают, до ответа не записано — Р-132',
+    normBad.length === 0 && quiz.group === 'Уход' && !quiz.archived,
+    normBad.length === 0 ? `группа «${quiz.group}», в архиве ${Boolean(quiz.archived)}` : `без вопроса или без текста: ${normBad.join(', ')}`,
+  )
+  await tap('button.cat__name', 'Уход: покер')
+  await asked()
+  await leave()
+  const nextOpened = await value('input[name=name]')
+  await tap('button.cat__name', 'Уход: викторина')
+  const normAfter = await value('input[name=norm-minDays]')
+  const nextSilent = await quiet()
+  check(
+    '«Уйти» — открыта соседняя; вернулись — брошенная норма не всплыла, чистая карточка не спрашивает — Р-132',
+    nextOpened === 'Уход: покер по пятницам' && normAfter === '' && nextSilent,
+    `открыта «${nextOpened}»; норма «${normAfter}»`,
+  )
+
+  await type('input[name=name]', 'Уход: набрано имя')
+  await press('.cat__body .chip', 'Уход, третья')
+  const groupAsked = await asked()
+  await stay()
+  const groupKept = await value('input[name=name]')
+  await press('.cat__body .chip', 'Уход, третья')
+  await asked()
+  await leave()
+  await sleep(500)
+  const moved = await stored('categories', 'leave-quiz')
+  // Имя новой группы карточка отправляет сама — о нём одном не спрашивают.
+  await tap('button.cat__name', 'Уход: викторина')
+  await type('input[name=new-group]', 'Уход, четвёртая')
+  await submit('input[name=new-group]')
+  const freshSilent = await quiet()
+  const fresh = await stored('categories', 'leave-quiz')
+  check(
+    'набрано имя, выбрали группу: вопрос, «Уйти» — категория в группе под прежним именем; одно имя новой группы — без вопроса — Р-132',
+    groupAsked &&
+      groupKept === 'Уход: набрано имя' &&
+      moved.group === 'Уход, третья' &&
+      moved.name === 'Уход: викторина' &&
+      freshSilent &&
+      fresh.group === 'Уход, четвёртая',
+    `«${groupKept}» → «${moved.name}» в «${moved.group}» → «${fresh.group}», без вопроса ${freshSilent}`,
+  )
+
+  await go('/templates')
+  await tap('button.cat__name', 'Уход: первый шаблон')
+  await type('input[name=template-name]', 'набрано в шаблоне')
+  const templateBad = await silentOf('input[name=template-name]', 'набрано в шаблоне', [
+    ['соседний шаблон', () => tap('button.cat__name', 'Уход: второй шаблон')],
+    ['↓', () => label('Уход: первый шаблон — ниже')],
+    ['↑ соседнего', () => label('Уход: второй шаблон — выше')],
+  ])
+  await type('input[name=template-name]', 'Уход: первый шаблон')
+
+  await go(PAST)
+  await openBlock('Уход: второй')
+  await type('li textarea[name=block-note]', 'набрано в блоке')
+  const blockBad = await silentOf('li textarea[name=block-note]', 'набрано в блоке', [
+    ['соседний блок', () => openBlock('Уход: первый, дополнен')],
+    ['свой блок', () => openBlock('Уход: второй')],
+  ])
+  await type('li textarea[name=block-note]', 'Уход: второй')
+  await openSleep()
+  await type('input[name=mark-wake]', '09:30')
+  const sleepBad = await silentOf('input[name=mark-wake]', '09:30', [['строка подъёма и отбоя', openSleep]])
+  await type('input[name=mark-wake]', '09:15')
+
+  await go(`/time?day=${special}`)
+  await tap('button.special', 'Уход: поездка')
+  await type('input[name=special-title]', 'набрано в периоде')
+  const specialBad = await silentOf('input[name=special-title]', 'набрано в периоде', [
+    ['плашка особого дня', () => tap('button.special', 'Уход: поездка')],
+  ])
+  await type('input[name=special-title]', 'Уход: поездка')
+
+  await go('/productivity')
+  await tap('button.work-entry', 'Уход: вид: 11')
+  await type('li input[name=work-amount]', '99')
+  const workBad = await silentOf('li input[name=work-amount]', '99', [
+    ['соседняя запись о работе', () => tap('button.work-entry', 'Уход: вид: 12')],
+  ])
+  await type('li input[name=work-amount]', '11')
+  const rowsBad = [...templateBad, ...blockBad, ...sleepBad, ...specialBad, ...workBad]
+  await go('/')
+  const rowsSilent = await quiet()
+  check(
+    'шаблон, блок дня, подъём и отбой, особый день, запись о работе: своя и соседняя строка, ↑ и ↓ спрашивают; вернули как было — нет — Р-132',
+    rowsBad.length === 0 && rowsSilent && (await hash()) === '#/',
+    rowsBad.length === 0 ? `потом без вопроса ${rowsSilent}` : `без вопроса или без текста: ${rowsBad.join(', ')}`,
+  )
+
+  // ─ «Стоп», минуты не тронули — таймер идёт дальше, вопроса нет.
+  await go('/time')
+  await unfold('Таймер')
+  await press('button', 'Старт')
+  await waitFor(`[...document.querySelectorAll('button')].some((el) => el.textContent.trim() === 'Стоп')`, 5000)
+  await press('button', 'Стоп')
+  const offered = await value('input[name=timer-minutes]')
+  await back()
+  const timerLeft = await waitFor(`location.hash === '#/'`, 5000)
+  const timerSilent = await quiet()
+  const running = await run(`[...document.querySelectorAll('a')].some((el) => el.textContent.trim() === 'Остановить →')`)
+  check(
+    '«Стоп» без правки минут: «Назад» без вопроса, таймер идёт дальше — Р-132',
+    offered !== null && timerLeft && timerSilent && running,
+    `минуты «${offered}»; ушли ${timerLeft}, без вопроса ${timerSilent}; таймер идёт ${running}`,
   )
 }
 
@@ -6381,6 +6760,8 @@ const PARTS = {
   work: [seedReview, productivityScenario, remindOnlyScenario],
   // Уход с набранным (Р-132): свои записи и чистая история вкладки — отдельно от прочих.
   leave: [seedNotes, leaveScenario],
+  // Остальные экраны — второй частью: вместе с первой не уложились бы в предел времени.
+  leaveMore: [seedNotes, leaveMoreScenario],
   // Соседа кладёт «Рядом», «Порядок один» — доведение: демо проверяет, что в нём их нет.
   polish: [seedPolish, polishScenario, nearbyScenario, demoScenario, offlineScenario],
 }

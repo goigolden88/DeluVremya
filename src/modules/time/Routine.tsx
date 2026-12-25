@@ -3,6 +3,8 @@ import { db } from '../../app/core.ts'
 import type { Sleep } from '../../app/model.ts'
 import type { DateStr } from '../../shared/core/dates.ts'
 import { Fold } from '../../shared/ui/Fold.tsx'
+import { differs } from '../../shared/ui/leave.ts'
+import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
 import { NO_ROUTINE, ROUTINE_PROBLEMS, routineLine, routineSavedLine, windowText } from './labels.ts'
 import { checkRoutine, dayWindow, nextRoutine, routineDraft, routineFrom, routineOn } from './sleep.ts'
 import { useSleep } from './useSleep.ts'
@@ -36,6 +38,9 @@ function RoutineForm({ today, records }: { today: DateStr; records: Sleep[] }) {
   const [draft, setDraft] = useState(() => routineDraft(records, today))
   // Смена дня не подставляет в форму время того дня: форма держит введённое (Р-99).
   const [since, setSince] = useState(today)
+  /** Последнее записанное: форма после записи остаётся на экране и сравнивает с ним (Р-132). */
+  const [start, setStart] = useState({ ...draft, since })
+  useUnsaved(differs(start, { ...draft, since }))
   const [note, setNote] = useState('')
   const [problem, setProblem] = useState('')
   const [busy, setBusy] = useState(false)
@@ -52,6 +57,7 @@ function RoutineForm({ today, records }: { today: DateStr; records: Sleep[] }) {
     setNote('')
     try {
       const saved = await db.put('sleep', routineFrom(draft, since))
+      setStart({ ...draft, since })
       setNote(routineSavedLine(since, dayWindow([saved], since), next))
     } catch (failure) {
       setProblem(`Не записалось: ${describe(failure)}`)
