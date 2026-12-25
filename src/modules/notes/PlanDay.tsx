@@ -3,7 +3,10 @@ import type { DateStr } from '../../shared/core/dates.ts'
 import { db } from '../../app/core.ts'
 import type { Note } from '../../app/model.ts'
 import { Fold } from '../../shared/ui/Fold.tsx'
+import { differs } from '../../shared/ui/leave.ts'
 import { useFold } from '../../shared/ui/useFold.ts'
+import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
+import { useCards } from '../../ui/card.ts'
 import { inboxOf } from './inbox.ts'
 import {
   ageText,
@@ -69,6 +72,9 @@ export function PlanDay({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [openId, setOpenId] = useState<string | null>(null)
+  /** Набранное в открытой карточке: то, что её закроет или перенесёт, спрашивает до записи (Р-132). */
+  const cards = useCards(() => setOpenId(null))
+  useUnsaved(differs('', text))
   /** Последний пункт, у которого поставили или сняли «сделано» (Р-119). */
   const [markedId, setMarkedId] = useState<string | null>(null)
   const offPlanFold = useFold(OFF_PLAN_FOLD, true)
@@ -125,9 +131,16 @@ export function PlanDay({
     }
   }
 
+  /** Сделать `go` с этими пунктами: набрано в карточке одного из них — сначала вопрос. */
+  function touching(ids: readonly string[], go: () => void) {
+    if (openId !== null && ids.includes(openId)) cards.ask(go)
+    else go()
+  }
+
   // Звезда: у главного снимает отметку, у другого пункта — переносит её (Р-40).
+  // Спрашивает у любого пункта: вместе с отметкой переезжает и прежнее главное.
   const star = (note: Note) => () =>
-    void write(note === plan.main ? [withoutMain(note)] : makeMain(note, plan.all))
+    cards.ask(() => void write(note === plan.main ? [withoutMain(note)] : makeMain(note, plan.all)))
 
   // Дело из хвоста или заранее уходит в «Сделано вне плана»: блок раскрывается
   // один раз, чтобы строка под делом была видна; дальше его сворачивает человек.
@@ -152,7 +165,8 @@ export function PlanDay({
     note,
     today,
     open: openId === note.id,
-    onToggle: () => setOpenId(openId === note.id ? null : note.id),
+    cards,
+    onToggle: () => cards.ask(() => setOpenId(openId === note.id ? null : note.id)),
     onError: setError,
     pattern: patternOf(note, all),
   })
@@ -166,7 +180,16 @@ export function PlanDay({
           <p className="muted">{overdueLead(tail.length)}</p>
           {tail.length > 1 && (
             <div className="row row--wrap plan__bulk">
-              <button type="button" className="btn" onClick={() => void write(tail.map((note) => withPlan(note, today)))}>
+              <button
+                type="button"
+                className="btn"
+                onClick={() =>
+                  touching(
+                    tail.map((note) => note.id),
+                    () => void write(tail.map((note) => withPlan(note, today))),
+                  )
+                }
+              >
                 Всё — на сегодня
               </button>
             </div>
@@ -183,7 +206,7 @@ export function PlanDay({
                       type="button"
                       className="btn"
                       aria-label={`На сегодня: ${shortText(note.text)}`}
-                      onClick={() => void write([withPlan(note, today)])}
+                      onClick={() => touching([note.id], () => void write([withPlan(note, today)]))}
                     >
                       На сегодня
                     </button>
@@ -191,7 +214,7 @@ export function PlanDay({
                       type="button"
                       className="btn"
                       aria-label={`${TO_UNSORTED}: ${shortText(note.text)}`}
-                      onClick={() => void write([withPlan(note, null)])}
+                      onClick={() => touching([note.id], () => void write([withPlan(note, null)]))}
                     >
                       {TO_UNSORTED}
                     </button>
@@ -277,7 +300,7 @@ export function PlanDay({
         {error && <p className="error">Не записалось: {error}</p>}
       </section>
 
-      <PlanTemplates notes={all} plan={plan} today={today} />
+      <PlanTemplates notes={all} plan={plan} today={today} onRemove={touching} />
 
       {/* Дело в план одним тапом (План, Этап 4, п. 1). Список бывает длинным — свёрнут. */}
       {tasks.length > 0 && (

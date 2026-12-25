@@ -2,9 +2,12 @@ import { useState, type ReactNode } from 'react'
 import { addDays, isDateStr, type DateStr } from '../../shared/core/dates.ts'
 import { db } from '../../app/core.ts'
 import type { Note } from '../../app/model.ts'
+import { differs } from '../../shared/ui/leave.ts'
+import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
+import { Card, type Cards } from '../../ui/card.ts'
 import { markDone, reopen, withText } from './inbox.ts'
 import { deleteConfirm, durationText, MOVE_TITLE, shortText, SPAN_ERROR, spanText, TO_UNSORTED } from './labels.ts'
-import { ESTIMATE_CHOICES, readEstimate, spanEnd, withEstimate, withPlan, withSpan } from './plan.ts'
+import { changesList, ESTIMATE_CHOICES, readEstimate,spanEnd, withEstimate, withPlan, withSpan } from './plan.ts'
 import { patternIdOf } from './repeat.ts'
 import { RepeatOrigin, RepeatSetup } from './Repeat.tsx'
 
@@ -58,11 +61,14 @@ export function PlanButtons({ note, today, onMove }: { note: Note; today: DateSt
 function MoveButtons({
   note,
   today,
+  ask,
   onError,
   onMoved,
 }: {
   note: Note
   today: DateStr
+  /** Перенос уносит карточку пункта: набранное в ней — сначала вопрос (Р-132). */
+  ask: (go: () => void) => void
   onError: (message: string) => void
   onMoved?: () => void
 }) {
@@ -77,9 +83,9 @@ function MoveButtons({
 
   return (
     <div className="plan-move">
-      <PlanButtons note={note} today={today} onMove={(day) => void move(day)} />
+      <PlanButtons note={note} today={today} onMove={(day) => ask(() => void move(day))} />
       <div className="row row--wrap">
-        <button type="button" className="btn" onClick={() => void move(null)}>
+        <button type="button" className="btn" onClick={() => ask(() => void move(null))}>
           {TO_UNSORTED}
         </button>
       </div>
@@ -93,6 +99,8 @@ type RowProps = {
   note: Note
   today: DateStr
   open: boolean
+  /** Счёт набранного у списка, который держит открытую карточку (Р-132). */
+  cards: Cards
   onToggle: () => void
   onError: (message: string) => void
   /** Галочка «сделано» в строке — у пунктов сегодняшнего дня и сделанного вне плана. */
@@ -124,6 +132,7 @@ export function PlanRow({
   note,
   today,
   open,
+  cards,
   onToggle,
   onError,
   check = false,
@@ -143,6 +152,8 @@ export function PlanRow({
   const movable = move && note.status === 'open'
   const line = meta ?? spanText(note)
   const star = spanEnd(note) === null ? onMain : undefined
+  // Галочка и перенос уносят только свою карточку: набранное в чужой — не повод спрашивать.
+  const ask = (go: () => void) => (open ? cards.ask(go) : go())
 
   async function toggleDone() {
     const next = done ? reopen(note) : markDone(note, today)
@@ -163,7 +174,7 @@ export function PlanRow({
             className="check-btn"
             aria-pressed={done}
             aria-label={`${done ? 'Не сделано' : 'Сделано'}: ${name}`}
-            onClick={() => void toggleDone()}
+            onClick={() => ask(() => void toggleDone())}
           >
             <span className="check-btn__box" aria-hidden="true">
               {done ? '✓' : ''}
@@ -201,18 +212,21 @@ export function PlanRow({
       {below}
       {actions}
       {movable && moving && (
-        <MoveButtons note={note} today={today} onError={onError} onMoved={() => setMoving(false)} />
+        <MoveButtons note={note} today={today} ask={ask} onError={onError} onMoved={() => setMoving(false)} />
       )}
       {open && (
-        <PlanCard
-          note={note}
-          today={today}
-          withDone={!check}
-          place={place}
-          pattern={pattern}
-          onError={onError}
-          onMarked={onMarked}
-        />
+        <Card cards={cards}>
+          <PlanCard
+            note={note}
+            today={today}
+            withDone={!check}
+            place={place}
+            pattern={pattern}
+            cards={cards}
+            onError={onError}
+            onMarked={onMarked}
+          />
+        </Card>
       )}
     </li>
   )
@@ -229,6 +243,7 @@ function PlanCard({
   withDone,
   place,
   pattern,
+  cards,
   onError,
   onMarked,
 }: {
@@ -237,6 +252,7 @@ function PlanCard({
   withDone: boolean
   place?: Place | undefined
   pattern: Note | null
+  cards: Cards
   onError: (message: string) => void
   onMarked?: ((note: Note) => void) | undefined
 }) {
@@ -244,6 +260,8 @@ function PlanCard({
   const [estimate, setEstimate] = useState('')
   const [estimateError, setEstimateError] = useState('')
   const [spanError, setSpanError] = useState('')
+  // Отвергнутая оценка остаётся в поле — и считается набранной.
+  useUnsaved(differs(note.text, text) || differs('', estimate))
   const edited = withText(note, text)
   const isOpen = note.status === 'open'
   // Первый и последний день периода; у кривого дня плана периода не выбрать.
@@ -258,6 +276,13 @@ function PlanCard({
     } catch (failure) {
       onError(describe(failure))
     }
+  }
+
+  /** Срок: у обычного пункта карточка на месте, у главного и у хвоста — переезжает (Р-132). */
+  function saveSpan(day: DateStr | null) {
+    const next = withSpan(note, day)
+    if (changesList(note, next, today)) cards.ask(() => void save(next))
+    else void save(next)
   }
 
   async function remove() {
@@ -349,14 +374,14 @@ function PlanCard({
                 // День не позже начала не пишется, но и не молчит: поле обходят ввод с клавиатуры и Safari.
                 const early = isDateStr(day) && day <= from
                 setSpanError(early ? SPAN_ERROR : '')
-                if (day === '') void save(withSpan(note, null))
-                else if (isDateStr(day) && day > from) void save(withSpan(note, day))
+                if (day === '') saveSpan(null)
+                else if (isDateStr(day) && day > from) saveSpan(day)
               }}
             />
           </label>
           {spanError && <p className="error">{spanError}</p>}
           {to !== null && (
-            <button type="button" className="link-btn" onClick={() => void save(withSpan(note, null))}>
+            <button type="button" className="link-btn" onClick={() => saveSpan(null)}>
               Один день — без периода
             </button>
           )}
@@ -378,7 +403,7 @@ function PlanCard({
       {isOpen && (
         <>
           <span className="plan__label">{MOVE_TITLE}</span>
-          <MoveButtons note={note} today={today} onError={onError} />
+          <MoveButtons note={note} today={today} ask={cards.ask} onError={onError} />
         </>
       )}
 
@@ -386,12 +411,12 @@ function PlanCard({
       {pattern !== null ? (
         <RepeatOrigin pattern={pattern} />
       ) : (
-        isOpen && patternIdOf(note) === null && <RepeatSetup note={note} today={today} onError={onError} />
+        isOpen && patternIdOf(note) === null && <RepeatSetup note={note} today={today} cards={cards} onError={onError} />
       )}
 
       <div className="row row--wrap">
         {withDone && isOpen && (
-          <button type="button" className="btn" onClick={() => void save(markDone(note, today))}>
+          <button type="button" className="btn" onClick={() => cards.ask(() => void save(markDone(note, today)))}>
             Сделано
           </button>
         )}

@@ -1560,6 +1560,9 @@ async function stageSixScenario() {
   await go(`/inbox?shared=${encodeURIComponent('личное из поделиться')}`)
   await act(`window.dispatchEvent(new ErrorEvent('error', { error: new Error('проверка журнала'), message: 'проверка журнала' }))`)
   await sleep(700)
+  // Поделённое не записано: уход с экрана спросил бы о нём (Р-132).
+  await act(`set(document.querySelector('textarea[name=text]'), '')`)
+  await sleep(300)
   await go('/settings')
   await unfold('О приложении')
   await unfold('Сообщить об ошибке')
@@ -1654,6 +1657,9 @@ async function planScenario() {
     has(estimated, 'Намечено 30 мин по 1 пункту') && has(estimated, 'от 1 до 1440'),
     `${line(estimated, 'Намечено')}; ${line(estimated, 'Оценка —')}`,
   )
+  // Отвергнутая оценка осталась в поле: с ней строка не закрылась бы без вопроса (Р-132).
+  await act(`set(document.querySelector('input[name=plan-estimate]'), '')`)
+  await sleep(300)
   await openItem('Позвонить в сервис')
   await sleep(300)
 
@@ -2361,6 +2367,9 @@ async function templatesScenario() {
     !has(undone, 'Зарядка') && has(undone, 'не выбрано') && has(taken, 'Шаблон с таким названием уже есть'),
     `${undone.replace(/\s+/g, ' ')}; ${line(taken, 'Шаблон с')}`,
   )
+  // Отвергнутое название осталось в поле — уход с экрана спросил бы о нём (Р-132).
+  await act(`set(document.querySelector('input[name=template-new]'), '')`)
+  await sleep(300)
 }
 
 /** Зовёт ли сегодня обзор недели (Р-41, Р-51): воскресенье и понедельник, по часам этого компьютера. */
@@ -5781,6 +5790,366 @@ async function routineSinceScenario() {
   await sharesMode('от учтённого')
 }
 
+/**
+ * Набранное не пропадает молча (Р-132): у каждой формы «Назад» спрашивает,
+ * «Остаться» оставляет набранное и адрес, после записи вопроса нет. Новая форма
+ * с набором — новая строка в `forms`: другого сторожа у забытого `useUnsaved` нет.
+ * Дальше — карточки в списках, «Поделиться» и свёртка блока. Записи — свои.
+ */
+async function leaveScenario() {
+  const at = new Date().toISOString()
+  const note = (id, text, more = {}) => ({
+    id: `leave-${id}`, updatedAt: at, text, kind: 'task', capturedOn: localDay(), plannedFor: null, status: 'open', ...more,
+  })
+  const records = [
+    note('note', 'Уход: заметка'),
+    note('near', 'Уход: соседка'),
+    note('rule', 'Уход: правило'),
+    note('item', 'Уход: пункт', { plannedFor: localDay(), order: 1 }),
+    note('beside', 'Уход: сосед', { plannedFor: localDay(), order: 2 }),
+    note('goal', 'Уход: замысел', { kind: 'goal' }),
+    note('repeat', 'Уход: повтор', { repeat: { from: localDay(1), every: 'days', step: 1 } }),
+  ]
+  await run(`new Promise((done, fail) => {
+    const request = indexedDB.open('deluvremya')
+    request.onerror = () => fail(request.error)
+    request.onsuccess = () => {
+      const tx = request.result.transaction('notes', 'readwrite')
+      for (const each of ${JSON.stringify(records)}) tx.objectStore('notes').put(each)
+      tx.oncomplete = () => { request.result.close(); done(true) }
+      tx.onerror = () => fail(tx.error)
+    }
+  })`)
+  await reload()
+
+  const DIALOG = `document.querySelector('dialog.leave[open]')`
+  const AWAY = '#/help'
+  const row = (text) =>
+    `[...document.querySelectorAll('button.plan-item__text, button.note__main')].find((el) => el.textContent.trim() === ${JSON.stringify(text)})`
+  const value = (field) => run(`document.querySelector(${JSON.stringify(field)})?.value ?? null`)
+  const hash = () => run('location.hash')
+  const press = async (selector, label) => {
+    await act(`byText(${JSON.stringify(selector)}, ${JSON.stringify(label)})?.click()`)
+    await sleep(400)
+  }
+  const label = async (name) => {
+    await act(`document.querySelector(${JSON.stringify(`[aria-label="${name}"]`)})?.click()`)
+    await sleep(400)
+  }
+  const tap = async (text) => {
+    await waitFor(row(text), 5000)
+    await act(`const found = ${row(text)}; found?.click()`)
+    await sleep(400)
+  }
+  const type = async (field, text) => {
+    await waitFor(`document.querySelector(${JSON.stringify(field)})`, 5000)
+    await act(`set(document.querySelector(${JSON.stringify(field)}), ${JSON.stringify(text)})`)
+    await sleep(300)
+  }
+  const submit = async (field) => {
+    await act(`document.querySelector(${JSON.stringify(field)})?.closest('form')?.querySelector('[type=submit]')?.click()`)
+    await sleep(900)
+  }
+  const back = () => run('history.back()')
+  const asked = () => waitFor(DIALOG, 3000)
+  /** Вопроса нет: ждать нечего, экран должен постоять. */
+  const quiet = async () => {
+    await sleep(500)
+    return (await run(`${DIALOG} === null`)) === true
+  }
+  const answer = async (text) => {
+    await press('dialog.leave button', text)
+    await waitFor(`!${DIALOG}`, 3000)
+    await sleep(400)
+  }
+  const stay = () => answer('Остаться')
+  const leave = () => answer('Уйти без сохранения')
+  const stored = async (id) =>
+    JSON.parse(await run(`new Promise((done, fail) => {
+      const request = indexedDB.open('deluvremya')
+      request.onerror = () => fail(request.error)
+      request.onsuccess = () => {
+        const found = request.result.transaction('notes').objectStore('notes').get(${JSON.stringify(`leave-${id}`)})
+        found.onsuccess = () => { request.result.close(); done(JSON.stringify(found.result ?? {})) }
+        found.onerror = () => fail(found.error)
+      }
+    })`))
+
+  // ─ Десять форм: открыть, набрать, «Назад».
+  const saveText = (selector) => () => press(selector, 'Сохранить текст')
+  const forms = [
+    { name: 'запись', at: '/inbox', open: async () => {}, field: 'textarea[name=text]', text: 'Уход: мысль' },
+    {
+      name: 'карточка записи', at: '/inbox', open: () => tap('Уход: заметка'),
+      field: 'textarea[name=note-text]', text: 'Уход: заметка дополнена', save: saveText('.note__card button'),
+    },
+    { name: '«Добавить в план»', at: '/', open: async () => {}, field: 'input[name=plan-text]', text: 'Уход: добавлено' },
+    {
+      name: 'дело на день во «Впереди»', at: '/',
+      open: async () => {
+        await unfold('Впереди')
+        await act(`document.querySelectorAll('.ahead__day')[1]?.querySelector('.icon-btn')?.click()`)
+      },
+      field: 'input[name=ahead-text]', text: 'Уход: на день',
+    },
+    {
+      name: 'название шаблона', at: '/', open: () => unfold('Шаблоны'),
+      field: 'input[name=template-new]', text: 'Уход: шаблон',
+    },
+    {
+      name: 'карточка пункта', at: '/', open: () => tap('Уход: пункт'),
+      field: 'textarea[name=plan-note-text]', text: 'Уход: пункт дополнен', save: saveText('.plan-card button'),
+    },
+    {
+      name: 'правило повтора', at: '/inbox',
+      open: async () => {
+        await unfold('Повторы')
+        await tap('Уход: повтор')
+        await press('.note__card button', 'Изменить')
+      },
+      field: 'input[name=repeat-step]', text: '3',
+    },
+    {
+      name: 'карточка повтора', at: '/inbox',
+      open: async () => {
+        await unfold('Повторы')
+        await tap('Уход: повтор')
+      },
+      field: 'textarea[name=repeat-text]', text: 'Уход: повтор дополнен', save: saveText('.note__card button'),
+    },
+    {
+      name: 'мысль к замыслу', at: '/goal/leave-goal', open: () => press('button', 'Добавить мысль'),
+      field: 'textarea[name=goal-entry]', text: 'Уход: к замыслу',
+    },
+    {
+      name: 'правка замысла', at: '/goal/leave-goal', open: () => unfold('Править замысел'),
+      field: 'textarea[name=goal-text]', text: 'Уход: замысел дополнен', save: saveText('button'),
+    },
+  ]
+  for (const form of forms) {
+    await go(AWAY.slice(1))
+    await go(form.at)
+    await form.open()
+    await type(form.field, form.text)
+    await back()
+    const question = await asked()
+    await stay()
+    const kept = await value(form.field)
+    const place = await hash()
+    await (form.save ?? (() => submit(form.field)))()
+    await sleep(900)
+    await back()
+    const left = await waitFor(`location.hash === ${JSON.stringify(AWAY)}`, 5000)
+    const silent = await quiet()
+    check(
+      `${form.name}: «Назад» спрашивает, «Остаться» — всё на месте, после записи уходит без вопроса — Р-132`,
+      question && kept === form.text && place === `#${form.at}` && left && silent,
+      `вопрос ${question}; в поле «${kept}»; адрес ${place}; после записи ушли ${left}, без вопроса ${silent}`,
+    )
+  }
+
+  // ─ Отвергнутая оценка остаётся в поле — и считается набранной.
+  await go('/')
+  await tap('Уход: пункт дополнен')
+  await type('input[name=plan-estimate]', '0')
+  await submit('input[name=plan-estimate]')
+  await back()
+  const refusedAsked = await asked()
+  await stay()
+  const refusedKept = await value('input[name=plan-estimate]')
+  await type('input[name=plan-estimate]', '')
+  check('отвергнутая оценка — тоже набранное: «Назад» спрашивает — Р-132', refusedAsked && refusedKept === '0', `в поле «${refusedKept}»`)
+
+  // ─ Соседняя строка: «Остаться» — карточка на месте, «Уйти» — открыта соседняя.
+  await type('textarea[name=plan-note-text]', 'набрано в пункте')
+  await tap('Уход: сосед')
+  const nearAsked = await asked()
+  await stay()
+  const nearKept = await value('textarea[name=plan-note-text]')
+  await tap('Уход: сосед')
+  await asked()
+  await leave()
+  const nearOpened = await value('textarea[name=plan-note-text]')
+  check(
+    'соседняя строка при набранной карточке: вопрос; «Остаться» — текст на месте, «Уйти» — открыта соседняя — Р-132',
+    nearAsked && nearKept === 'набрано в пункте' && nearOpened === 'Уход: сосед',
+    `«${nearKept}» → «${nearOpened}»`,
+  )
+
+  // ─ ☆: спросить до записи.
+  await type('textarea[name=plan-note-text]', 'набрано у соседа')
+  await label('Сделать главным: Уход: сосед')
+  const starAsked = await asked()
+  const starEarly = (await stored('beside')).main === true
+  await stay()
+  const starKept = await value('textarea[name=plan-note-text]')
+  await label('Сделать главным: Уход: сосед')
+  await asked()
+  await leave()
+  await sleep(500)
+  const starred = await stored('beside')
+  check(
+    '☆ при набранном тексте: вопрос до записи; «Уйти» — главное выбрано, текст прежний — Р-132',
+    starAsked && !starEarly && starKept === 'набрано у соседа' && starred.main === true && starred.text === 'Уход: сосед',
+    `записано до ответа: ${starEarly}; после — главное ${starred.main}, «${starred.text}»`,
+  )
+
+  // ─ Галочка и ↷: своя набранная карточка — вопрос, чужая — нет.
+  await tap('Уход: сосед')
+  await type('textarea[name=plan-note-text]', 'набрано у соседа')
+  await label('Сделано: Уход: добавлено')
+  const strangerSilent = await quiet()
+  await label('Сделано: Уход: сосед')
+  const doneAsked = await asked()
+  await stay()
+  await label('Перенести: Уход: сосед')
+  await press('.plan-move button', 'На завтра')
+  const moveAsked = await asked()
+  await stay()
+  const untouched = await stored('beside')
+  check(
+    'галочка и перенос спрашивают у своей набранной карточки, у чужой строки — нет; до ответа не записано — Р-132',
+    strangerSilent && doneAsked && moveAsked && untouched.status === 'open' && untouched.plannedFor === localDay(),
+    `чужая без вопроса ${strangerSilent}; галочка ${doneAsked}; перенос ${moveAsked}; ${untouched.status}, ${untouched.plannedFor}`,
+  )
+  await type('textarea[name=plan-note-text]', 'Уход: сосед')
+
+  // ─ «Впереди»: «+» у другого дня и свёртка блока заголовком.
+  await unfold('Впереди')
+  const plus = (index) => act(`document.querySelectorAll('.ahead__day')[${index}]?.querySelector('.icon-btn')?.click()`)
+  const head = (title) => press('.fold__btn', title)
+  await plus(2)
+  await type('input[name=ahead-text]', 'набрано на день')
+  await plus(3)
+  const plusAsked = await asked()
+  await stay()
+  await head('Впереди')
+  const aheadAsked = await asked()
+  await stay()
+  const aheadKept = await value('input[name=ahead-text]')
+  await type('input[name=ahead-text]', '')
+  await tap('Уход: на день')
+  await act(`set(document.querySelector('.ahead__day textarea[name=plan-note-text]'), 'набрано впереди')`)
+  await sleep(300)
+  await head('Впереди')
+  const cardAsked = await asked()
+  await leave()
+  check(
+    '«Впереди»: «+» у другого дня и заголовок блока спрашивают — о поле и о карточке внутри — Р-132',
+    plusAsked && aheadAsked && aheadKept === 'набрано на день' && cardAsked,
+    `«+» ${plusAsked}; заголовок ${aheadAsked}, в поле «${aheadKept}»; о карточке ${cardAsked}`,
+  )
+
+  await go('/goal/leave-goal')
+  await unfold('Править замысел')
+  await type('textarea[name=goal-text]', 'набрано в замысле')
+  await head('Править замысел')
+  const goalAsked = await asked()
+  await stay()
+  const goalKept = await value('textarea[name=goal-text]')
+  await type('textarea[name=goal-text]', 'Уход: замысел дополнен')
+  check('«Править замысел» с набранным: заголовок блока спрашивает — Р-132', goalAsked && goalKept === 'набрано в замысле', `в поле «${goalKept}»`)
+
+  // ─ «Заметки»: мысль наверху не мешает чистым карточкам; набранная карточка — спрашивает.
+  await go('/inbox')
+  await type('textarea[name=text]', 'мысль наверху')
+  await tap('Уход: соседка')
+  const cleanSilent = await quiet()
+  const cleanOpened = await value('textarea[name=note-text]')
+  check(
+    'набрана мысль, раскрыли чистую карточку — вопроса нет — Р-132',
+    cleanSilent && cleanOpened === 'Уход: соседка',
+    `без вопроса ${cleanSilent}; открыта «${cleanOpened}»`,
+  )
+  await type('textarea[name=text]', '')
+
+  await type('textarea[name=note-text]', 'набрано в заметке')
+  const noteAsks = []
+  const noteAsk = async (what, act) => {
+    await act()
+    const question = await asked()
+    if (question) await stay()
+    if (!question || (await value('textarea[name=note-text]')) !== 'набрано в заметке') noteAsks.push(what)
+  }
+  await noteAsk('На сегодня', () => press('.note__card button', 'На сегодня'))
+  await noteAsk('Сделано', () => press('.note__card button', 'Сделано'))
+  await noteAsk('Замысел', () => press('.note__card button', 'Замысел'))
+  await noteAsk('поиск', () => type('input[name=search]', 'уход'))
+  await noteAsk('отбор', () => act(`startsWith('[aria-label="Отбор по виду"] button', 'Дела')?.click()`))
+  const near = await stored('near')
+  const search = await value('input[name=search]')
+  check(
+    '«Заметки»: «На сегодня», «Сделано», вид «Замысел», поиск и отбор спрашивают; до ответа ничего не записано — Р-132',
+    noteAsks.length === 0 && near.plannedFor === null && near.status === 'open' && near.kind === 'task' && search === '',
+    noteAsks.length === 0 ? `${near.kind}, ${near.status}, в поиске «${search}»` : `без вопроса или без текста: ${noteAsks.join(', ')}`,
+  )
+  // Вид «Мысль» карточку не переносит — набранный текст остаётся, и спрашивать не о чем.
+  await press('.note__card button', 'Мысль')
+  const kindSilent = await quiet()
+  const kindKept = await value('textarea[name=note-text]')
+  check('вид «Мысль» — касанием и без вопроса, набранный текст на месте — Р-30, Р-132', kindSilent && kindKept === 'набрано в заметке', `«${kindKept}»`)
+  await type('textarea[name=note-text]', 'Уход: соседка')
+
+  // ─ «Повторять»: само правило о себе не спрашивает, набранный рядом текст — спрашивает.
+  await tap('Уход: правило')
+  await press('.note__card button', 'Повторять')
+  await press('.note__card button', 'Каждые N дней')
+  await type('input[name=repeat-step]', '5')
+  await type('textarea[name=note-text]', 'набрано у правила')
+  await submit('input[name=repeat-step]')
+  const ruleAsked = await asked()
+  await stay()
+  const ruleEarly = (await stored('rule')).repeat !== undefined
+  await type('textarea[name=note-text]', 'Уход: правило')
+  await submit('input[name=repeat-step]')
+  const ruleSilent = await quiet()
+  const rule = await stored('rule')
+  check(
+    '«Повторять»: набран ещё и текст — вопрос до записи; одно правило уходит без вопроса — Р-132',
+    ruleAsked && !ruleEarly && ruleSilent && rule.repeat?.step === 5,
+    `вопрос ${ruleAsked}; без текста без вопроса ${ruleSilent}; шаг ${rule.repeat?.step}`,
+  )
+
+  // ─ «Поделиться»: записали, ушли вкладкой, «Назад» — поле пустое.
+  await go('/help')
+  await go(`/inbox?shared=${encodeURIComponent('Уход: поделились')}`)
+  await submit('textarea[name=text]')
+  await sleep(600)
+  await act(`document.querySelector('nav a[href="#/"]')?.click()`)
+  await waitFor(`location.hash === '#/'`, 5000)
+  await sleep(500)
+  await back()
+  await waitFor(`location.hash.startsWith('#/inbox')`, 5000)
+  await sleep(500)
+  const afterTab = `${await hash()} «${await captureField()}»`
+  check(
+    'записали пришедшее из «Поделиться», ушли вкладкой, «Назад» — поле пустое, вопроса нет — Р-132',
+    (await quiet()) && afterTab === '#/inbox «»',
+    afterTab,
+  )
+
+  // ─ «Поделиться» открыло приложение: до него в истории ничего, «Назад» некуда — форма закрывается.
+  const url = `${APP}?text=${encodeURIComponent('Уход: не записано')}`
+  await send('Page.navigate', { url: 'about:blank' })
+  await waitFor(`location.href === 'about:blank'`, 5000)
+  await send('Page.resetNavigationHistory')
+  await probe(`location.replace(${JSON.stringify(url)})`)
+  const arrived = await waitFor(`document.querySelector('textarea[name=text]')?.value === 'Уход: не записано'`)
+  await sleep(500)
+  await back()
+  const sharedAsked = await asked()
+  await probe('window.__smokeOld = true')
+  await act(`byText('dialog.leave button', 'Уйти без сохранения')?.click()`)
+  const reopened = await settle(`document.querySelector('textarea[name=text]')`)
+  const sharedAfter = `${await hash()} «${await captureField()}»`
+  const sharedSilent = await quiet()
+  check(
+    '«Поделиться» → «Назад» → «Уйти»: поле пустое, второй раз не спрашивает — Р-132',
+    arrived && sharedAsked && reopened && sharedAfter === '#/inbox «»' && sharedSilent,
+    `вопрос ${sharedAsked}; ${sharedAfter}; потом без вопроса ${sharedSilent}`,
+  )
+}
+
 async function unfoldAll() {
   for (let round = 0; round < 3; round++) {
     await act(`document.querySelectorAll('.fold__btn[aria-expanded="false"]').forEach((el) => el.click())`)
@@ -6010,6 +6379,8 @@ const PARTS = {
   ],
   // Замер в «Настройках» и на «Учёте» кладёт всё своё сам; здесь — потому что часть короче прочих.
   work: [seedReview, productivityScenario, remindOnlyScenario],
+  // Уход с набранным (Р-132): свои записи и чистая история вкладки — отдельно от прочих.
+  leave: [seedNotes, leaveScenario],
   // Соседа кладёт «Рядом», «Порядок один» — доведение: демо проверяет, что в нём их нет.
   polish: [seedPolish, polishScenario, nearbyScenario, demoScenario, offlineScenario],
 }

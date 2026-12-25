@@ -4,6 +4,8 @@ import type { DateStr } from '../../shared/core/dates.ts'
 import { db } from '../../app/core.ts'
 import type { DayTemplate, Note } from '../../app/model.ts'
 import { Fold } from '../../shared/ui/Fold.tsx'
+import { differs } from '../../shared/ui/leave.ts'
+import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
 import { appliedText, templateSavedLine, TEMPLATES_TITLE } from './labels.ts'
 import type { DayPlan } from './plan.ts'
 import {
@@ -25,9 +27,21 @@ function describe(error: unknown): string {
  * в сегодняшний план, «Сохранить план как шаблон» заводит новый из того,
  * что уже собрано. Правка — на экране шаблонов.
  */
-export function PlanTemplates({ notes, plan, today }: { notes: readonly Note[]; plan: DayPlan; today: DateStr }) {
+export function PlanTemplates({
+  notes,
+  plan,
+  today,
+  onRemove,
+}: {
+  notes: readonly Note[]
+  plan: DayPlan
+  today: DateStr
+  /** «Отменить» уберёт эти пункты: карточку с набранным держит `PlanDay`, спрашивает он (Р-132). */
+  onRemove: (ids: readonly string[], go: () => void) => void
+}) {
   const read = useTemplates()
   const [name, setName] = useState('')
+  useUnsaved(differs('', name))
   const [saved, setSaved] = useState('')
   const [error, setError] = useState('')
   /** Последнее применение — его снимает «Отменить». */
@@ -96,7 +110,7 @@ export function PlanTemplates({ notes, plan, today }: { notes: readonly Note[]; 
         <p className="added">
           <span>{appliedText(applied.name, applied.ids.length, applied.present)}</span>
           {applied.ids.length > 0 && (
-            <button type="button" className="link-btn" onClick={() => void undo()}>
+            <button type="button" className="link-btn" onClick={() => onRemove(applied.ids, () => void undo())}>
               Отменить
             </button>
           )}

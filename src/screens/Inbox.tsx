@@ -38,6 +38,9 @@ import { REPEAT_LABEL, RepeatItem, REPEATS_TITLE, RuleFields } from '../modules/
 import { fromSomeday, somedayOf } from '../modules/notes/review.ts'
 import { useNotes } from '../modules/notes/useNotes.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
+import { differs } from '../shared/ui/leave.ts'
+import { useUnsaved } from '../shared/ui/useUnsaved.ts'
+import { useCards } from '../ui/card.ts'
 import { monthFoldedByDefault } from '../shared/ui/monthFold.ts'
 import { useScreenNames } from '../ui/useScreenNames.ts'
 import { useToday } from '../shared/ui/useToday.ts'
@@ -79,6 +82,8 @@ export function Inbox() {
   const shared = params.get('shared') ?? ''
   const field = useRef<HTMLTextAreaElement>(null)
   const [text, setText] = useState(shared)
+  // И пришедшее через «Поделиться»: оно ещё нигде не записано.
+  useUnsaved(differs('', text))
   const [kind, setKind] = useState<NoteKind>(DEFAULT_KIND)
   /** Куда дело при записи (Р-73, Р-108): null — во входящие. */
   const [when, setWhen] = useState<Choice | null>(null)
@@ -93,6 +98,8 @@ export function Inbox() {
   const [query, setQuery] = useState('')
   const [only, setOnly] = useState<NoteKind | null>(null)
   const [openId, setOpenId] = useState<string | null>(null)
+  /** Набранное в открытой карточке: то, что её закроет или перенесёт, спрашивает до записи (Р-132). */
+  const cards = useCards(() => setOpenId(null))
   /** Последнее «Сделано» — его снимает «Отменить». */
   const [finished, setFinished] = useState<Note | null>(null)
   /** Последнее «В план» — его тоже снимает «Отменить». */
@@ -295,17 +302,27 @@ export function Inbox() {
   const repeats = patternsOf(all)
   const words = queryWords(query)
   const goals = goalsOf(all)
-  const shownGoals = goals.filter((goal) => matchesQuery(goal, words))
+  // У дела ищется и название его замысла: «испанский» находит его дела.
+  const fits = (note: Note) =>
+    note.kind === 'goal'
+      ? matchesQuery(note, words)
+      : (only === null || note.kind === only) && matchesQuery(note, words, goalOf(note, all)?.text)
+  const shownGoals = goals.filter(fits)
   // Наблюдения недели — итог, не разбор: в неразобранное не идут (Р-106).
   const unsorted = inboxOf(all, observedIds(reviews.reviews ?? []))
   const counts = kindCounts(unsorted)
   const waiting = plannedCount(all)
-  // У дела ищется и название его замысла: «испанский» находит его дела.
-  const shown = unsorted.filter(
-    (note) => (only === null || note.kind === only) && matchesQuery(note, words, goalOf(note, all)?.text),
-  )
+  const shown = unsorted.filter(fits)
   // Поиск и отбор раскрывают все месяцы: найденное не прячется (Р-78).
   const filtering = words.length > 0 || only !== null
+
+  const toggle = (note: Note) => cards.ask(() => setOpenId(openId === note.id ? null : note.id))
+
+  /** Поиск и отбор пересобирают неразобранное и замыслы; «Повторы» — нет, их карточке ничего не грозит. */
+  function refilter(go: () => void) {
+    if (repeats.some((note) => note.id === openId)) go()
+    else cards.ask(go)
+  }
 
   const item = (note: Note) => (
     <NoteItem
@@ -315,7 +332,9 @@ export function Inbox() {
       goals={goals}
       today={today}
       open={openId === note.id}
-      onToggle={() => setOpenId(openId === note.id ? null : note.id)}
+      cards={cards}
+      leaves={(next) => (next.kind === 'goal') !== (note.kind === 'goal') || !fits(next)}
+      onToggle={() => toggle(note)}
       onDone={(done) => void finish(done)}
       onPlan={(next) => void plan(next)}
       onError={setError}
@@ -454,7 +473,11 @@ export function Inbox() {
           <span>
             Повтор: {patternLine(repeated)} — в блоке «{REPEATS_TITLE}»
           </span>
-          <button type="button" className="link-btn" onClick={() => void unrepeat()}>
+          <button
+            type="button"
+            className="link-btn"
+            onClick={() => (openId === repeated.id ? cards.ask(() => void unrepeat()) : void unrepeat())}
+          >
             Отменить
           </button>
         </p>
@@ -472,7 +495,10 @@ export function Inbox() {
               className="search"
               value={query}
               placeholder="Поиск: слова в любом порядке, «март», 12.03.2026"
-              onChange={(event) => setQuery(event.target.value)}
+              onChange={(event) => {
+                const next = event.target.value
+                refilter(() => setQuery(next))
+              }}
             />
           )}
 
@@ -502,7 +528,7 @@ export function Inbox() {
                     type="button"
                     className={only === null ? 'chip chip--on' : 'chip'}
                     aria-pressed={only === null}
-                    onClick={() => setOnly(null)}
+                    onClick={() => refilter(() => setOnly(null))}
                   >
                     Все {unsorted.length}
                   </button>
@@ -512,7 +538,7 @@ export function Inbox() {
                       type="button"
                       className={only === each ? 'chip chip--on' : 'chip'}
                       aria-pressed={only === each}
-                      onClick={() => setOnly(only === each ? null : each)}
+                      onClick={() => refilter(() => setOnly(only === each ? null : each))}
                     >
                       {KIND_PLURALS[each]} {counts[each]}
                     </button>
@@ -572,7 +598,8 @@ export function Inbox() {
                     notes={all}
                     today={today}
                     open={openId === note.id}
-                    onToggle={() => setOpenId(openId === note.id ? null : note.id)}
+                    cards={cards}
+                    onToggle={() => toggle(note)}
                     onError={setError}
                     anchor={noteAnchor(note.id)}
                   />

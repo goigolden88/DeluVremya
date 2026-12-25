@@ -3,6 +3,9 @@ import { Link } from 'react-router-dom'
 import { isDateStr, type DateStr } from '../../shared/core/dates.ts'
 import { db } from '../../app/core.ts'
 import type { Note, NoteRepeat } from '../../app/model.ts'
+import { differs } from '../../shared/ui/leave.ts'
+import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
+import { Card, type Cards } from '../../ui/card.ts'
 import { withText } from './inbox.ts'
 import { durationText } from './labels.ts'
 import { ESTIMATE_CHOICES, readEstimate, withEstimate } from './plan.ts'
@@ -136,11 +139,15 @@ function RuleForm({
   rule: NoteRepeat | null
   from: DateStr
   submit: string
-  onSave: (rule: NoteRepeat) => void
+  /** `typed` — в самом правиле есть несохранённое: отправляя его, о нём не спрашивают (Р-132). */
+  onSave: (rule: NoteRepeat, typed: boolean) => void
   onCancel?: () => void
 }) {
   const [draft, setDraft] = useState<RuleDraft>(() => draftOfRule(rule, from))
+  const [start] = useState(draft)
   const [error, setError] = useState('')
+  const typed = differs(start, draft)
+  useUnsaved(typed)
   const change = (part: Partial<RuleDraft>) => {
     setError('')
     setDraft({ ...draft, ...part })
@@ -152,7 +159,7 @@ function RuleForm({
       setError(read.error)
       return
     }
-    onSave(read.rule)
+    onSave(read.rule, typed)
   }
 
   return (
@@ -183,9 +190,21 @@ function RuleForm({
 /**
  * «Повторять» в карточке дела — на «Заметках» и в плане (Р-107). Дело
  * становится повтором: уходит в блок «Повторы», а в план встают его пункты.
- * Первый день — день, на который дело стоит, иначе сегодня.
+ * Первый день — день, на который дело стоит, иначе сегодня. Карточка при этом
+ * закрывается: набраны ещё текст или оценка — сначала вопрос (Р-132).
  */
-export function RepeatSetup({ note, today, onError }: { note: Note; today: DateStr; onError: (message: string) => void }) {
+export function RepeatSetup({
+  note,
+  today,
+  cards,
+  onError,
+}: {
+  note: Note
+  today: DateStr
+  /** Счёт набранного в карточке, где стоит форма. */
+  cards: Cards
+  onError: (message: string) => void
+}) {
   const [open, setOpen] = useState(false)
   const from = note.plannedFor !== null && isDateStr(note.plannedFor) ? note.plannedFor : today
 
@@ -213,7 +232,7 @@ export function RepeatSetup({ note, today, onError }: { note: Note; today: DateS
         rule={null}
         from={from}
         submit="Повторять"
-        onSave={(rule) => void save(rule)}
+        onSave={(rule, typed) => cards.ask(() => void save(rule), typed)}
         onCancel={() => setOpen(false)}
       />
     </>
@@ -235,6 +254,8 @@ type ItemProps = {
   notes: readonly Note[]
   today: DateStr
   open: boolean
+  /** Счёт набранного у списка, который держит открытую карточку (Р-132). */
+  cards: Cards
   onToggle: () => void
   onError: (message: string) => void
   /** Якорь строки — к нему прокручивает переход из плана и ленты. */
@@ -242,7 +263,7 @@ type ItemProps = {
 }
 
 /** Строка повтора в блоке «Повторы»: текст и правило словами, тап — правка (Р-107). */
-export function RepeatItem({ pattern, notes, today, open, onToggle, onError, anchor }: ItemProps) {
+export function RepeatItem({ pattern, notes, today, open, cards, onToggle, onError, anchor }: ItemProps) {
   const meta = [patternLine(pattern)]
   if (pattern.estMin !== undefined) meta.push(durationText(pattern.estMin))
   if (pattern.main) meta.push('главное')
@@ -252,7 +273,11 @@ export function RepeatItem({ pattern, notes, today, open, onToggle, onError, anc
         <span className="note__text">{pattern.text}</span>
       </button>
       <span className="muted note__meta">{meta.join(' · ')}</span>
-      {open && <RepeatCard pattern={pattern} notes={notes} today={today} onError={onError} />}
+      {open && (
+        <Card cards={cards}>
+          <RepeatCard pattern={pattern} notes={notes} today={today} onError={onError} />
+        </Card>
+      )}
     </li>
   )
 }
@@ -277,6 +302,7 @@ function RepeatCard({
   const [estimate, setEstimate] = useState('')
   const [estimateError, setEstimateError] = useState('')
   const [ruleOpen, setRuleOpen] = useState(false)
+  useUnsaved(differs(pattern.text, text) || differs('', estimate))
   const edited = withText(pattern, text)
   const rule = ruleOf(pattern)
 
