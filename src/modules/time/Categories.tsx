@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { db } from '../../app/core.ts'
 import { ulid } from '../../shared/core/id.ts'
+import type { Edited } from '../../shared/core/edited.ts'
 import type { Category, Preset } from '../../app/model.ts'
+import { EditedNote } from '../../shared/ui/EditedNote.tsx'
 import { Fold } from '../../shared/ui/Fold.tsx'
 import { differs } from '../../shared/ui/leave.ts'
 import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
@@ -49,10 +51,11 @@ import {
   presetLabel,
 } from './labels.ts'
 import { normInput, normSince, readNorm, withNorm, type NormInput } from './period.ts'
+import { useFollowing } from '../../ui/following.ts'
 import { useToday } from '../../shared/ui/useToday.ts'
 import { useBlocks } from './useBlocks.ts'
 import { useCatalog } from './useCatalog.ts'
-import { Card, useCards, type Cards } from '../../ui/card.ts'
+import { Card, useCards, useTyped, type Cards } from '../../ui/card.ts'
 import { quoted } from '../../ui/screenNames.ts'
 import { useScreenNames } from '../../ui/useScreenNames.ts'
 
@@ -69,6 +72,16 @@ function describe(error: unknown): string {
 function categoryAnchor(id: string): string {
   return `category-${id}`
 }
+
+/**
+ * Кнопка в одно касание (Р-134): правит категорию, какая лежит сейчас, а не ту,
+ * что на экране. Удалённую в другом окне не возвращает.
+ */
+const change = (id: string, patch: Partial<Category>) =>
+  db.update('categories', id, (fresh) => ({ ...fresh, ...patch }))
+
+/** То же для порядка и групп: они живут в нескольких категориях сразу. */
+const rearrange = (plan: (fresh: Category[]) => Category[]) => db.updateMany('categories', plan)
 
 /** Блоки — первыми: прерванная посередине запись оставит живую категорию без блоков, а не блоки без категории. */
 async function writeRemoval(plan: RemovePlan): Promise<void> {
@@ -92,7 +105,15 @@ export function Categories() {
   const names = useScreenNames()
   const [open, setOpen] = useState<string | null>(null)
   /** Набранное в раскрытой карточке (Р-132); «Новая категория» и имя группы — не в счёт. */
-  const cards = useCards(() => setOpen(null))
+  const { cards, typed } = useTyped(useCards(() => setOpen(null)))
+  /**
+   * Где стоит раскрытая карточка (Р-134). Пока в ней набрано, она остаётся там
+   * же: удаление, архив или другая группа из соседнего окна унесли бы её вместе
+   * с набранным.
+   */
+  const [place, setPlace] = useState<Category | null>(null)
+  const opened = catalog.categories.find((each) => each.id === open) ?? null
+  if (!typed && place !== opened) setPlace(opened)
   const [error, setError] = useState('')
   const [params, setParams] = useSearchParams()
 
@@ -132,17 +153,27 @@ export function Categories() {
     }
   }
 
-  const active = activeCategories(catalog.categories)
-  const archived = archivedCategories(catalog.categories)
-  // По группам (Р-81), если они есть; иначе — одним списком, как прежде.
-  const grouped = hasGroups(catalog.categories)
-  const groups = byGroup(active, catalog.categories, (category) => category.id)
+  const laid =
+    typed && place !== null
+      ? catalog.categories.map((each) =>
+          each.id === place.id
+            ? { ...each, group: place.group, archived: place.archived, deleted: place.deleted }
+            : each,
+        )
+      : catalog.categories
+  const active = activeCategories(laid)
+  const archived = archivedCategories(laid)
+  // По группам (Р-81), если они есть; иначе — одним списком без заголовка, как
+  // прежде. Список тот же: первая группа карточку на месте не пересоздаёт.
+  const grouped = hasGroups(laid)
+  const groups = byGroup(active, laid, (category) => category.id)
   const named = groups.filter((group) => group.key !== null).length
 
   const row = (category: Category, index: number, list: readonly Category[], blocks: TimeBlock[]) => (
     <CategoryRow
       key={category.id}
-      category={category}
+      // Сама запись, а не её копия с удержанным местом: по ней карточка узнаёт о правке.
+      category={catalog.categories.find((each) => each.id === category.id) ?? category}
       categories={catalog.categories}
       presets={catalog.presets}
       blocks={blocks}
@@ -157,7 +188,14 @@ export function Categories() {
 
   /** Первая группа меняет раскладку экрана целиком, и раскрытая карточка создаётся заново. */
   function restore(category: Category) {
-    const go = () => void save(() => db.put('categories', restoreCategory(catalog.categories, category)))
+    const go = () =>
+      void save(() =>
+        rearrange((fresh) =>
+          fresh
+            .filter((each) => each.id === category.id && each.archived)
+            .map((each) => restoreCategory(fresh, each)),
+        ),
+      )
     if (!grouped && category.group) cards.ask(go)
     else go()
   }
@@ -184,27 +222,16 @@ export function Categories() {
       {/* Без блоков не посчитать, что удаление перенесёт: ждём и их. */}
       {catalog.status === 'ready' && time.status === 'ready' && (
         <>
-          {grouped ? (
-            groups.map((group, index) => (
-              <section className="block" key={group.key ?? ''}>
-                <GroupHead
-                  group={group}
-                  categories={catalog.categories}
-                  first={index === 0}
-                  last={index >= named - 1}
-                  cards={cards}
-                  save={save}
-                />
-                <ul className="plain">
-                  {group.items.map((category, place) => row(category, place, group.items, time.blocks))}
-                </ul>
-              </section>
-            ))
-          ) : (
-            <section className="block">
-              <ul className="plain">{active.map((category, place) => row(category, place, active, time.blocks))}</ul>
+          {groups.map((group, index) => (
+            <section className="block" key={group.key ?? ''}>
+              {grouped && (
+                <GroupHead group={group} first={index === 0} last={index >= named - 1} cards={cards} save={save} />
+              )}
+              <ul className="plain">
+                {group.items.map((category, at) => row(category, at, group.items, time.blocks))}
+              </ul>
             </section>
-          )}
+          ))}
 
           <NewCategory categories={catalog.categories} save={save} />
 
@@ -265,7 +292,7 @@ function CategoryRow({
   const own = presetsOf(presets, category.id)
 
   function move(step: -1 | 1) {
-    void save(() => db.putMany('categories', moveInGroup(categories, category.id, step)))
+    void save(() => rearrange((fresh) => moveInGroup(fresh, category.id, step)))
   }
 
   return (
@@ -331,19 +358,31 @@ function CategoryCard({
   cards: Cards
   save: Save
 }) {
-  const [name, setName] = useState(category.name)
+  // Не тронули — в поле нынешнее имя, и писать нечего (Р-134).
+  const name = useFollowing(category, (each) => each.name, !category.deleted)
+  const [renamed, setRenamed] = useState<Edited<Category> | null>(null)
   const [minutes, setMinutes] = useState('')
   const [problem, setProblem] = useState('')
-  useUnsaved(differs(category.name, name) || differs('', minutes))
+  useUnsaved(name.dirty || differs('', minutes))
 
-  function rename() {
-    const found = nameProblem(categories, name, category.id)
+  function rename(revive = false) {
+    setRenamed(null)
+    const found = nameProblem(categories, name.draft, category.id)
     if (found) {
       setProblem(NAME_PROBLEMS[found])
       return
     }
     setProblem('')
-    if (name.trim() !== category.name) void save(() => db.put('categories', { ...category, name: name.trim() }))
+    void save(async () => {
+      const saved = await db.putEdited(
+        'categories',
+        name.opened,
+        { ...name.opened, name: name.draft.trim() },
+        { untouched: { ...name.opened, name: name.start.trim() }, revive },
+      )
+      if (saved.kind !== 'gone') name.written(saved.record, name.draft)
+      setRenamed(saved)
+    })
   }
 
   function addPreset() {
@@ -369,11 +408,20 @@ function CategoryCard({
           rename()
         }}
       >
-        <input name="name" aria-label="Название" value={name} onChange={(event) => setName(event.target.value)} />
+        <input name="name" aria-label="Название" value={name.draft} onChange={(event) => name.set(event.target.value)} />
         <button type="submit" className="btn">
           Переименовать
         </button>
       </form>
+      <EditedNote
+        result={renamed}
+        names={{ name: 'название' }}
+        onRevive={() => rename(true)}
+        onClose={() => {
+          setRenamed(null)
+          if (renamed?.kind === 'gone') name.reset()
+        }}
+      />
 
       <GroupPicker category={category} categories={categories} cards={cards} save={save} />
 
@@ -383,7 +431,7 @@ function CategoryCard({
           name="kind"
           value={category.kind}
           onChange={(event) =>
-            void save(() => db.put('categories', { ...category, kind: event.target.value as CategoryKind }))
+            void save(() => change(category.id, { kind: event.target.value as CategoryKind }))
           }
         >
           {KINDS.map((kind) => (
@@ -444,7 +492,7 @@ function CategoryCard({
         <button
           type="button"
           className="btn"
-          onClick={() => cards.ask(() => void save(() => db.put('categories', { ...category, archived: true })))}
+          onClick={() => cards.ask(() => void save(() => change(category.id, { archived: true })))}
         >
           В архив
         </button>
@@ -532,26 +580,34 @@ function RemoveCategory({
 /**
  * Норма недели (Р-45): дней с блоком не меньше, часов не меньше, часов не
  * больше. Пустое поле — без этого правила; все пустые — нормы нет.
- * noValidate: пределы проверяет `readNorm` и называет причину.
+ * noValidate: пределы проверяет `readNorm` и называет причину. Нетронутая
+ * идёт за записью, набранное остаётся (Р-134).
  */
 function NormForm({ category, save }: { category: Category; save: Save }) {
   const today = useToday()
-  const [input, setInput] = useState<NormInput>(() => normInput(category.norm))
+  // Записанное пишется иначе, чем набрано: «1.5» — «1,5». Форма остаётся и сравнивает с ним.
+  const form = useFollowing(category, (each) => normInput(each.norm), !category.deleted)
   const [problem, setProblem] = useState('')
-  useUnsaved(differs(normInput(category.norm), input))
+  const [result, setResult] = useState<Edited<Category> | null>(null)
+  useUnsaved(form.dirty)
   const since = category.norm ? normSince(category) : null
 
-  function submit() {
-    const read = readNorm(input)
+  function submit(revive = false) {
+    setResult(null)
+    const read = readNorm(form.draft)
     if ('problem' in read) {
       setProblem(NORM_PROBLEMS[read.problem])
       return
     }
     setProblem('')
+    const clean = readNorm(form.start)
     void save(async () => {
-      await db.put('categories', withNorm(category, read.norm, today))
-      // Записанное пишется иначе, чем набрано: «1.5» — «1,5». Форма остаётся и сравнивает с ним.
-      setInput(normInput(read.norm ?? undefined))
+      const saved = await db.putEdited('categories', form.opened, withNorm(form.opened, read.norm, today), {
+        untouched: 'problem' in clean ? undefined : withNorm(form.opened, clean.norm, today),
+        revive,
+      })
+      if (saved.kind !== 'gone') form.written(saved.record, form.draft)
+      setResult(saved)
     })
   }
 
@@ -561,8 +617,8 @@ function NormForm({ category, save }: { category: Category; save: Save }) {
       <input
         name={`norm-${key}`}
         inputMode={mode}
-        value={input[key]}
-        onChange={(event) => setInput({ ...input, [key]: event.target.value })}
+        value={form.draft[key]}
+        onChange={(event) => form.set({ ...form.draft, [key]: event.target.value })}
       />
     </label>
   )
@@ -587,6 +643,15 @@ function NormForm({ category, save }: { category: Category; save: Save }) {
       {field('minHours', 'Часов — не меньше', 'decimal')}
       {field('maxHours', 'Часов — не больше', 'decimal')}
       {problem && <p className="error">{problem}</p>}
+      <EditedNote
+        result={result}
+        names={{ norm: 'норма недели' }}
+        onRevive={() => submit(true)}
+        onClose={() => {
+          setResult(null)
+          if (result?.kind === 'gone') form.reset()
+        }}
+      />
       <div className="form__actions">
         <button type="submit" className="btn">
           Сохранить норму
@@ -658,7 +723,7 @@ function GroupPicker({
   /** Другая группа — другой список: карточка создаётся заново, и набранное в ней — сначала вопрос. */
   function choose(name: string | null, own = false) {
     const go = () => {
-      void save(() => db.putMany('categories', setGroup(categories, category.id, name)))
+      void save(() => rearrange((all) => setGroup(all, category.id, name)))
       if (own) setFresh('')
     }
     if ((name === null ? null : groupKey(name)) === current) go()
@@ -718,14 +783,12 @@ function GroupPicker({
  */
 function GroupHead({
   group,
-  categories,
   first,
   last,
   cards,
   save,
 }: {
   group: Group<Category>
-  categories: Category[]
   first: boolean
   last: boolean
   /** Счёт набранного в карточках: с новым именем группы и без группы они создаются заново (Р-132). */
@@ -747,7 +810,7 @@ function GroupHead({
     setProblem('')
     cards.ask(() => {
       setRenaming(false)
-      void save(() => db.putMany('categories', renameGroup(categories, target, name)))
+      void save(() => rearrange((fresh) => renameGroup(fresh, target, name)))
     })
   }
 
@@ -760,7 +823,7 @@ function GroupHead({
           className="icon-btn"
           aria-label={`Группа «${group.name}» — выше`}
           disabled={first}
-          onClick={() => void save(() => db.putMany('categories', moveGroup(categories, key, -1)))}
+          onClick={() => void save(() => rearrange((fresh) => moveGroup(fresh, key, -1)))}
         >
           ↑
         </button>
@@ -769,7 +832,7 @@ function GroupHead({
           className="icon-btn"
           aria-label={`Группа «${group.name}» — ниже`}
           disabled={last}
-          onClick={() => void save(() => db.putMany('categories', moveGroup(categories, key, 1)))}
+          onClick={() => void save(() => rearrange((fresh) => moveGroup(fresh, key, 1)))}
         >
           ↓
         </button>
@@ -781,7 +844,7 @@ function GroupHead({
         <button
           type="button"
           className="link-btn"
-          onClick={() => cards.ask(() => void save(() => db.putMany('categories', ungroup(categories, key))))}
+          onClick={() => cards.ask(() => void save(() => rearrange((fresh) => ungroup(fresh, key))))}
         >
           Убрать группу
         </button>

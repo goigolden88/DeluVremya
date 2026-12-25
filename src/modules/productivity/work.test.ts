@@ -282,6 +282,17 @@ describe('форма записи', () => {
     expect(saved.methods).toBeUndefined()
     expect(saved.partnerId).toBeUndefined()
   })
+
+  it('открыли и сохранили без правок — та же запись — Р-134', () => {
+    const kind = { ...READING, methods: ['forecast'] }
+    const entries = [
+      entry({}),
+      entry({ amount: 2.5, minutes: 30, partnerId: 'p1', methods: { forecast: 25, difficulty: 3, later: 'x' } }),
+    ]
+    for (const each of entries) {
+      expect(entryFromDraft(draftOf('2026-10-16', [kind], each), kind, each)).toEqual(each)
+    }
+  })
 })
 
 describe('прогноз по темпу (Р-124)', () => {
@@ -397,6 +408,13 @@ describe('справочники', () => {
     const kind = { ...READING, methods: ['difficulty', 'later'] }
     expect(kindFromForm({ name: 'Чтение', unit: 'стр.', methods: [] }, [kind], kind).methods).toEqual(['later'])
     expect(kindFromForm({ name: 'Чтение', unit: 'стр.', methods: [] }, [READING], READING).methods).toBeUndefined()
+  })
+
+  it('вид: сохранили без правок — та же запись, в каком порядке ни стоят галочки — Р-134', () => {
+    const kind = { ...READING, methods: ['difficulty', 'forecast', 'later'] }
+    const form = { name: 'Чтение', unit: 'стр.', methods: ['forecast', 'difficulty'] }
+    expect(kindFromForm(form, [ARTICLE, kind], kind)).toEqual(kind)
+    expect(kindFromForm({ ...form, methods: [] }, [READING], READING)).toEqual(READING)
   })
 
   it('имя: пустое и занятое — называются, своё — не спорит с собой', () => {

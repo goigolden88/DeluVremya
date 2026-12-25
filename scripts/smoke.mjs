@@ -6719,6 +6719,342 @@ async function midnightScenario() {
   )
 }
 
+/**
+ * Вторая вкладка того же браузера: база и канал между окнами — настоящие.
+ * Отдаёт `there(шаги)` — те же шаги, но в ней: помощники говорят с той
+ * вкладкой, чей сокет сейчас стоит.
+ */
+async function secondTab(ready) {
+  const port = readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0]
+  const tab = await fetch(`http://127.0.0.1:${port}/json/new?${encodeURIComponent(APP)}`, { method: 'PUT' }).then((r) => r.json())
+  const here = socket
+  await connect(tab.webSocketDebuggerUrl)
+  const other = socket
+  await send('Runtime.enable')
+  await settle(ready)
+  socket = here
+  return async (steps) => {
+    socket = other
+    try {
+      return await steps()
+    } finally {
+      socket = here
+      // Соседнее окно перечитывает базу по сообщению — дать ему дойти.
+      await sleep(500)
+    }
+  }
+}
+
+/**
+ * Одна запись в двух окнах (Р-134): форма пишет только изменённое, удалённое не
+ * возвращает, набранное чужая правка не стирает. Здесь — первая вкладка, там —
+ * вторая. Новая форма правки — новая проверка здесь. Записи — свои.
+ */
+async function windowsScenario() {
+  const { value, press, type, submit, back, quiet, stored } = leaving
+  const updatedAt = new Date().toISOString()
+  const [yesterday, trip, tripEnd, marked] = [localDay(-1), localDay(-9), localDay(-8), localDay(-3)]
+  const block = (id, more = {}) => ({
+    id: `windows-${id}`, updatedAt, date: yesterday, categoryId: 'windows-cat', minutes: 30, note: `Окна: ${id}`, ...more,
+  })
+  await leaving.put({
+    categories: [
+      { id: 'windows-cat', updatedAt, name: 'Окна: категория', order: 900, kind: 'neutral' },
+      { id: 'windows-free', updatedAt, name: 'Окна: пустая', order: 901, kind: 'neutral' },
+    ],
+    time: [block('блок'), block('снятый'), block('догадка', { refs: [`draft:${yesterday}`] })],
+    specials: [{ id: 'windows-trip', updatedAt, from: trip, to: trip, title: 'Окна: поездка' }],
+    sleep: [{ id: `sleep:${marked}`, updatedAt, day: marked, wake: '07:10', bed: '23:10' }],
+    workKinds: [{ id: 'windows-kind', updatedAt, name: 'Окна: вид', unit: 'знаков', order: 0 }],
+    partners: [{ id: 'windows-partner', updatedAt, name: 'Окна: напарник' }],
+    work: [{ id: 'windows-work', updatedAt, date: yesterday, kindId: 'windows-kind', amount: 11, minutes: 20 }],
+  })
+  const there = await secondTab(hasOnPage('Сегодня'))
+
+  const tap = async (selector, text) => {
+    await waitFor(`[...document.querySelectorAll(${JSON.stringify(selector)})].some((el) => el.textContent.trim().startsWith(${JSON.stringify(text)}))`, 5000)
+    await act(`startsWith(${JSON.stringify(selector)}, ${JSON.stringify(text)})?.click()`)
+    await sleep(400)
+  }
+  /** Экран — в обеих вкладках. */
+  const both = async (route, open = async () => {}) => {
+    await go(route)
+    await open()
+    await there(async () => {
+      await go(route)
+      await open()
+    })
+  }
+  const inBlock = async (note, selector) => {
+    await unfold('Блоки дня')
+    await act(`
+      const found = [...document.querySelectorAll('.tblock__note')].find((el) => el.textContent.trim() === ${JSON.stringify(note)});
+      found?.closest('li').querySelector(${JSON.stringify(selector)}).click();
+    `)
+    await sleep(400)
+  }
+  const openBlock = (note) => inBlock(note, '.tblock__main')
+  /** Ответ формы: «Записано. Пока форма была открыта…» или вопрос об удалённом. */
+  const told = () => run(`document.querySelector('[role=alert]')?.innerText.replace(/\\s+/g, ' ') ?? ''`)
+  const GONE = 'эту запись удалили'
+  const NOTE = 'li textarea[name=block-note]'
+  const MINUTES = 'li input[name=block-minutes]'
+  const DAY = `/time?day=${yesterday}`
+
+  // ─ Блок: там минуты, здесь заметка.
+  await both(DAY, () => openBlock('Окна: блок'))
+  await there(async () => {
+    await type(MINUTES, '45')
+    await submit(MINUTES)
+  })
+  await type(NOTE, 'Окна: блок, дописан')
+  await submit(NOTE)
+  const merged = await stored('time', 'windows-блок')
+  const mergedClosed = await run(`document.querySelector(${JSON.stringify(NOTE)}) === null`)
+  check(
+    'блок: там поправили минуты, здесь — заметку; записано и то и другое, форма закрылась — Р-134',
+    merged.minutes === 45 && merged.note === 'Окна: блок, дописан' && mergedClosed === true,
+    `${merged.minutes} мин, «${merged.note}»`,
+  )
+
+  // ─ Одно поле и там и тут: остаётся набранное, форма говорит; вернули прежнее — пишется и оно.
+  await both(DAY, () => openBlock('Окна: блок, дописан'))
+  await there(async () => {
+    await type(MINUTES, '50')
+    await submit(MINUTES)
+  })
+  await type(MINUTES, '60')
+  await submit(MINUTES)
+  const overText = await told()
+  const overMinutes = (await stored('time', 'windows-блок')).minutes
+  await type(MINUTES, '45')
+  await submit(MINUTES)
+  const returned = (await stored('time', 'windows-блок')).minutes
+  check(
+    'блок: минуты поправили и там и тут — остались здешние, сказано; вернули прежние — записались — Р-134',
+    has(overText, 'Записано.') && has(overText, 'минуты') && overMinutes === 60 && returned === 45,
+    `«${overText}»; ${overMinutes} → ${returned}`,
+  )
+
+  // ─ После ответа форма о несохранённом молчит.
+  await go(leaving.AWAY.slice(1))
+  await both(DAY, () => openBlock('Окна: блок, дописан'))
+  await there(async () => {
+    await type(MINUTES, '55')
+    await submit(MINUTES)
+  })
+  await type(MINUTES, '65')
+  await submit(MINUTES)
+  const stillTold = await told()
+  await back()
+  const left = await waitFor(`location.hash === ${JSON.stringify(leaving.AWAY)}`, 5000)
+  const silent = await quiet()
+  check('ответ на экране, а набранное записано: «Назад» без вопроса — Р-134', has(stillTold, 'минуты') && left && silent, `«${stillTold}»; ушли ${left}, без вопроса ${silent}`)
+
+  // ─ Сохранили без правки — запись прежняя, догадка черновика — тоже.
+  const guess = await stored('time', 'windows-догадка')
+  await go(DAY)
+  await openBlock('Окна: догадка')
+  await submit(NOTE)
+  const same = await stored('time', 'windows-догадка')
+  check('блок черновика сохранили без правки — запись та же, время правки прежнее — Р-134', JSON.stringify(same) === JSON.stringify(guess), JSON.stringify(same))
+
+  // ─ Удалили там: не воскрес, набранное на месте, вопрос; «Вернуть» — с правкой, «Оставить» — нет.
+  await both(DAY, () => openBlock('Окна: снятый'))
+  await there(() => inBlock('Окна: снятый', '.tblock .link-btn'))
+  await type(NOTE, 'Окна: снятый, дописан')
+  await submit(NOTE)
+  const goneText = await told()
+  const goneKept = await value(NOTE)
+  const goneRecord = await stored('time', 'windows-снятый')
+  await press('[role=alert] button', 'Вернуть с моей правкой')
+  await sleep(500)
+  const revived = await stored('time', 'windows-снятый')
+  await there(() => inBlock('Окна: снятый, дописан', '.tblock .link-btn'))
+  const rowGone = await run(`![...document.querySelectorAll('.tblock__note')].some((el) => el.textContent.startsWith('Окна: снятый'))`)
+  check(
+    'блок удалили там: «Сохранить» не воскрешает и спрашивает, набранное на месте; «Вернуть» — вернулся с правкой — Р-134',
+    has(goneText, GONE) && goneKept === 'Окна: снятый, дописан' && goneRecord.deleted === true &&
+      !revived.deleted && revived.note === 'Окна: снятый, дописан' && rowGone === true,
+    `«${goneText}»; удалён ${goneRecord.deleted} → ${revived.deleted ?? false}, «${revived.note}»`,
+  )
+
+  // ─ Особый период: там название, здесь конец; удалили там — второй такой же не заводится.
+  const openTrip = () => tap('button.special', 'Окна:')
+  await both(`/time?day=${trip}`, openTrip)
+  await there(async () => {
+    await type('input[name=special-title]', 'Окна: поход')
+    await submit('input[name=special-title]')
+  })
+  await type('input[name=special-to]', tripEnd)
+  await submit('input[name=special-to]')
+  const tripMerged = await stored('specials', 'windows-trip')
+  await openTrip()
+  await there(async () => {
+    await openTrip()
+    await press('.special-day button', 'Убрать')
+  })
+  await type('input[name=special-title]', 'Окна: набрано')
+  await submit('input[name=special-title]')
+  const tripText = await told()
+  const tripKept = await value('input[name=special-title]')
+  await press('[role=alert] button', 'Оставить удалённой')
+  const tripGone = await stored('specials', 'windows-trip')
+  const free = await waitFor(`[...document.querySelectorAll('.special-day button')].some((el) => el.textContent.trim() === 'Особый день')`, 3000)
+  check(
+    'особый период: там название, здесь конец — верно оба; удалили там — вопрос, период не вернулся и второй не завёлся — Р-134',
+    tripMerged.title === 'Окна: поход' && tripMerged.from === trip && tripMerged.to === tripEnd &&
+      has(tripText, GONE) && tripKept === 'Окна: набрано' && tripGone.deleted === true && free,
+    `«${tripMerged.title}» по ${tripMerged.to}; «${tripText}»; день свободен ${free}`,
+  )
+
+  // ─ Запись о работе: там минуты, здесь объём; удалили там.
+  await both('/productivity', () => tap('button.work-entry', 'Окна: вид: 11'))
+  await there(async () => {
+    await type('li input[name=work-minutes]', '33')
+    await submit('li input[name=work-minutes]')
+  })
+  await type('li input[name=work-amount]', '12')
+  await submit('li input[name=work-amount]')
+  const workMerged = await stored('work', 'windows-work')
+  await tap('button.work-entry', 'Окна: вид: 12')
+  await there(async () => {
+    await tap('button.work-entry', 'Окна: вид: 12')
+    await press('li button', 'Убрать')
+  })
+  await type('li input[name=work-minutes]', '44')
+  await submit('li input[name=work-minutes]')
+  const workText = await told()
+  const workKept = await value('li input[name=work-minutes]')
+  const workGone = await stored('work', 'windows-work')
+  await press('[role=alert] button', 'Оставить удалённой')
+  check(
+    'запись о работе: там минуты, здесь объём — верно оба; удалили там — вопрос, набранное на месте, запись не вернулась — Р-134',
+    workMerged.amount === 12 && workMerged.minutes === 33 && has(workText, GONE) && workKept === '44' && workGone.deleted === true,
+    `${workMerged.amount} за ${workMerged.minutes}; «${workText}»; в поле «${workKept}»`,
+  )
+
+  // ─ Вид работы и напарник.
+  await both('/productivity/kinds', () => tap('button.work-entry', 'Окна: вид'))
+  await there(async () => {
+    await type('input[name=kind-unit]', 'листов')
+    await submit('input[name=kind-unit]')
+  })
+  await type('input[name=kind-name]', 'Окна: вид иначе')
+  await submit('input[name=kind-name]')
+  const kindMerged = await stored('workKinds', 'windows-kind')
+  await tap('button.work-entry', 'Окна: напарник')
+  const renamePartner = async (name) => {
+    await tap('button.work-entry', 'Окна: напарн')
+    await type('input[name=partner-name]', name)
+    await submit('input[name=partner-name]')
+  }
+  await there(() => renamePartner('Окна: напарница'))
+  const followed = await value('input[name=partner-name]')
+  await submit('input[name=partner-name]')
+  const partner = await stored('partners', 'windows-partner')
+  check(
+    'вид работы: там единица, здесь название — верно оба; имя напарника не тронули — в поле новое, «Сохранить» его не возвращает — Р-134',
+    kindMerged.unit === 'листов' && kindMerged.name === 'Окна: вид иначе' && followed === 'Окна: напарница' && partner.name === 'Окна: напарница',
+    `«${kindMerged.name}», ${kindMerged.unit}; в поле «${followed}», записан «${partner.name}»`,
+  )
+
+  // ─ Категория: там норма, здесь название; нетронутая норма идёт за записью.
+  await both('/time/categories', () => tap('button.cat__name', 'Окна: категория'))
+  await type('input[name=name]', 'Окна: имя')
+  await there(async () => {
+    await type('input[name=norm-minHours]', '2')
+    await submit('input[name=norm-minHours]')
+  })
+  const normShown = await value('input[name=norm-minHours]')
+  // Другая группа из соседнего окна карточку с набранным не уносит.
+  await there(async () => {
+    await type('input[name=new-group]', 'Окна, группа')
+    await submit('input[name=new-group]')
+  })
+  const nameKept = await value('input[name=name]')
+  await submit('input[name=name]')
+  const category = await stored('categories', 'windows-cat')
+  check(
+    'категория: там норма и группа, здесь название — верно всё, набранное на месте, нетронутая норма — новая — Р-134',
+    normShown === '2' && nameKept === 'Окна: имя' && category.name === 'Окна: имя' && category.norm?.minMinutes === 120 && category.group === 'Окна, группа',
+    `норма в поле «${normShown}»; «${category.name}», ${category.norm?.minMinutes} мин, «${category.group}»`,
+  )
+  await go('/')
+  await go('/time/categories')
+  await tap('button.cat__name', 'Окна: пустая')
+  await type('input[name=name]', 'Окна: набрано')
+  await there(async () => {
+    await run('window.confirm = () => true')
+    await tap('button.cat__name', 'Окна: пустая')
+    await act(`document.querySelector('[aria-label="Удалить категорию «Окна: пустая»"]')?.click()`)
+    await sleep(700)
+  })
+  await submit('input[name=name]')
+  const categoryText = await told()
+  const categoryKept = await value('input[name=name]')
+  const categoryGone = await stored('categories', 'windows-free')
+  await press('[role=alert] button', 'Оставить удалённой')
+  const categoryRow = await waitFor(`document.querySelector('input[name=name]') === null`, 3000)
+  check(
+    'категорию удалили там: название не записано, набранное на месте, вопрос; «Оставить удалённой» — строки нет — Р-134',
+    has(categoryText, GONE) && categoryKept === 'Окна: набрано' && categoryGone.deleted === true && categoryRow,
+    `«${categoryText}»; в поле «${categoryKept}»; удалена ${categoryGone.deleted}`,
+  )
+
+  // ─ Сон дня: нетронутая форма идёт за записью, набранное остаётся.
+  const WAKE = 'input[name=mark-wake]'
+  const BED = 'input[name=mark-bed]'
+  const openSleep = () => tap('.day-sleep button', 'Подъём')
+  const wakeThere = (time) => there(async () => {
+    await openSleep()
+    await type(WAKE, time)
+    await submit(WAKE)
+  })
+  await go(`/time?day=${marked}`)
+  await openSleep()
+  await there(() => go(`/time?day=${marked}`))
+  await wakeThere('08:20')
+  const wakeFollowed = await value(WAKE)
+  await type(BED, '23:50')
+  await wakeThere('09:05')
+  const sleepKept = [await value(WAKE), await value(BED)]
+  await submit(BED)
+  const sleepText = await told()
+  const mark = await stored('sleep', `sleep:${marked}`)
+  check(
+    'подъём и отбой дня: не тронуто — время из другого окна; набрано, а там поправили — набранное на месте, записано парой, сказано — Р-134',
+    wakeFollowed === '08:20' && sleepKept.join() === '08:20,23:50' && has(sleepText, 'подъём') && mark.wake === '08:20' && mark.bed === '23:50',
+    `${wakeFollowed}; ${sleepKept.join('–')}; «${sleepText}»; ${mark.wake}–${mark.bed}`,
+  )
+
+  // ─ Распорядок: то же, форма остаётся на экране.
+  const ROUTINE = 'input[name=routine-wake]'
+  const routineThere = (time) => there(async () => {
+    await type(ROUTINE, time)
+    await submit(ROUTINE)
+  })
+  await both('/settings', () => unfold('Распорядок'))
+  await routineThere('06:10')
+  const routineFollowed = await value(ROUTINE)
+  await type('input[name=routine-bed]', '23:40')
+  await routineThere('06:20')
+  const routineKept = await value('input[name=routine-bed]')
+  await submit(ROUTINE)
+  const routineText = await told()
+  const routine = await stored('sleep', `routine:${localDay()}`)
+  const routineSeen = await there(async () => {
+    await sleep(500)
+    return [await value(ROUTINE), await value('input[name=routine-bed]')]
+  })
+  check(
+    'распорядок: не тронут — действующий; набрано — остаётся и пишется парой, сказано; в другом окне — новый — Р-134',
+    routineFollowed === '06:10' && routineKept === '23:40' && has(routineText, 'подъём') &&
+      routine.wake === '06:10' && routine.bed === '23:40' && routineSeen.join() === '06:10,23:40',
+    `${routineFollowed}; отбой ${routineKept}; «${routineText}»; ${routine.wake}–${routine.bed}; там ${routineSeen.join('–')}`,
+  )
+}
+
 async function unfoldAll() {
   for (let round = 0; round < 3; round++) {
     await act(`document.querySelectorAll('.fold__btn[aria-expanded="false"]').forEach((el) => el.click())`)
@@ -6952,6 +7288,8 @@ const PARTS = {
   leave: [seedNotes, leaveScenario],
   // Остальные экраны — второй частью: вместе с первой не уложились бы в предел времени.
   leaveMore: [seedNotes, leaveMoreScenario, midnightScenario],
+  // Одна запись в двух окнах (Р-134): вторая вкладка — только здесь.
+  windows: [seedNotes, windowsScenario],
   // Соседа кладёт «Рядом», «Порядок один» — доведение: демо проверяет, что в нём их нет.
   polish: [seedPolish, polishScenario, nearbyScenario, demoScenario, offlineScenario],
 }

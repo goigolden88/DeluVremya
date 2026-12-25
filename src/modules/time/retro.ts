@@ -6,6 +6,7 @@
  */
 
 import { addDays, isDateStr, nowIso, type DateStr } from '../../shared/core/dates.ts'
+import { sameValue } from '../../shared/core/edited.ts'
 import { ulid } from '../../shared/core/id.ts'
 import type { TimeBlock } from '../../app/model.ts'
 import { isMinutes } from './categories.ts'
@@ -90,6 +91,18 @@ export function blockFromDraft(draft: BlockDraft, existing?: TimeBlock): TimeBlo
   if (draft.note) block.note = draft.note
   else delete block.note
   return block
+}
+
+/**
+ * Тот же блок из нетронутых полей (`start`) — от него считается, что изменил
+ * человек (Я-68 «FamilyCore»). Метку черновика сборка снимает всегда, а правка
+ * это, только если изменено поле: тогда метка стоит здесь, как в открытом
+ * блоке, и снимается вместе с ним. Не менял ничего — блок остаётся догадкой.
+ */
+export function untouchedBlock(start: BlockDraft, draft: BlockDraft, opened: TimeBlock): TimeBlock {
+  const clean = blockFromDraft(start, opened)
+  if (opened.refs === undefined || sameValue(clean, blockFromDraft(draft, opened))) return clean
+  return { ...clean, refs: opened.refs }
 }
 
 /** Кнопки у поля даты: «сегодня» и «вчера» (Р-19). */

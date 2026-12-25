@@ -2,14 +2,37 @@ import { useState } from 'react'
 import { db } from '../../app/core.ts'
 import type { DateStr } from '../../shared/core/dates.ts'
 import type { Category, Preset, TimeBlock } from '../../app/model.ts'
+import type { Edited } from '../../shared/core/edited.ts'
+import { EditedNote } from '../../shared/ui/EditedNote.tsx'
 import { differs } from '../../shared/ui/leave.ts'
 import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
 import { activeCategories, MINUTES_PER_DAY, presetsOf } from './categories.ts'
 import { BLOCK_PROBLEMS } from './labels.ts'
-import { blockFromDraft, blockProblem, DEFAULT_MINUTES, medianMinutes, quickDates } from './retro.ts'
+import {
+  blockFromDraft,
+  blockProblem,
+  DEFAULT_MINUTES,
+  medianMinutes,
+  quickDates,
+  untouchedBlock,
+  type BlockDraft,
+} from './retro.ts'
 
 function describe(error: unknown): string {
   return error instanceof Error ? error.message : 'Неизвестная ошибка'
+}
+
+type Fields = { categoryId: string; minutes: string; date: string; background: string; note: string }
+
+/** Поля формы — в черновик блока: пустые фоновая и заметка — без них. */
+function draftOf({ categoryId, minutes, date, background, note }: Fields): BlockDraft {
+  return {
+    categoryId,
+    minutes: Number(minutes),
+    date,
+    ...(background ? { bgCategoryId: background } : {}),
+    ...(note.trim() ? { note: note.trim() } : {}),
+  }
 }
 
 /**
@@ -19,9 +42,12 @@ function describe(error: unknown): string {
  * самой короткой кнопкой категории (01-Проект, модуль 3). У даты — кнопки
  * «сегодня» и «вчера» (Р-19).
  *
+ * Правка пишет только изменённые поля — поверх блока, какой лежит сейчас
+ * (Р-134): `existing` берётся один раз, при открытии, форме — свой `key`.
+ *
  * `onDone` — записано (блок) или отменено (null). `onRemove` — «Убрать»
  * правимого блока: снимает и откликается вызывающий, у него строка
- * с «Отменить» (Р-109). Отдаётся блок, каким он был до правок в форме.
+ * с «Отменить» (Р-109).
  */
 export function BlockForm({
   categories,
@@ -42,64 +68,79 @@ export function BlockForm({
   defaultDate?: DateStr
   existing?: TimeBlock
   onDone: (saved: TimeBlock | null) => void
-  onRemove?: (block: TimeBlock) => void
+  onRemove?: () => void
 }) {
+  // Не сам пропс: он меняется с правкой в другом окне, а набранное — нет.
+  const [opened, setOpened] = useState(existing)
   // Архивная категория правимого блока остаётся в выборе: иначе форма
   // молча переписала бы его на первую попавшуюся.
   const active = activeCategories(categories)
-  const own = existing && !active.some((each) => each.id === existing.categoryId)
-    ? categories.filter((each) => each.id === existing.categoryId)
+  const own = opened && !active.some((each) => each.id === opened.categoryId)
+    ? categories.filter((each) => each.id === opened.categoryId)
     : []
   const choices = [...active, ...own]
 
   const suggest = (categoryId: string) =>
     medianMinutes(blocks, categoryId, presetsOf(presets, categoryId)[0]?.minutes ?? DEFAULT_MINUTES)
 
-  const [categoryId, setCategoryId] = useState(existing?.categoryId ?? choices[0]?.id ?? '')
-  const [minutes, setMinutes] = useState(String(existing?.minutes ?? (categoryId ? suggest(categoryId) : DEFAULT_MINUTES)))
-  const [date, setDate] = useState(existing?.date ?? defaultDate ?? today)
-  const [background, setBackground] = useState(existing?.bgCategoryId ?? '')
-  const [note, setNote] = useState(existing?.note ?? '')
+  const [categoryId, setCategoryId] = useState(opened?.categoryId ?? choices[0]?.id ?? '')
+  const [minutes, setMinutes] = useState(String(opened?.minutes ?? (categoryId ? suggest(categoryId) : DEFAULT_MINUTES)))
+  const [date, setDate] = useState(opened?.date ?? defaultDate ?? today)
+  const [background, setBackground] = useState(opened?.bgCategoryId ?? '')
+  const [note, setNote] = useState(opened?.note ?? '')
   const [problem, setProblem] = useState('')
+  const [result, setResult] = useState<Edited<TimeBlock> | null>(null)
   const [busy, setBusy] = useState(false)
 
   const draft = { categoryId, minutes, date, background, note }
-  const [start] = useState(draft)
+  const [start, setStart] = useState(draft)
   // Подставленные минуты помнятся, а не считаются заново: кнопка учёта рядом
   // меняет медиану, и нетронутая форма числилась бы набранной (Р-132).
   const [suggested, setSuggested] = useState(minutes)
-  useUnsaved(existing ? differs(start, draft) : differs('', note) || differs(suggested, minutes))
+  const dirty = opened ? differs(start, draft) : differs('', note) || differs(suggested, minutes)
+  useUnsaved(dirty)
 
   // Фоном — любая другая рабочая категория; архивная фоновая правимого
   // блока остаётся в выборе по той же причине, что и основная.
   const ownBackground =
-    existing?.bgCategoryId && !active.some((each) => each.id === existing.bgCategoryId)
-      ? categories.filter((each) => each.id === existing.bgCategoryId)
+    opened?.bgCategoryId && !active.some((each) => each.id === opened.bgCategoryId)
+      ? categories.filter((each) => each.id === opened.bgCategoryId)
       : []
   const backgrounds = [...active, ...ownBackground].filter((each) => each.id !== categoryId)
 
-  async function run(action: () => Promise<TimeBlock | null>) {
-    setBusy(true)
-    setProblem('')
-    try {
-      onDone(await action())
-    } catch (failure) {
-      setProblem(describe(failure))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  function save() {
-    const base = { categoryId, minutes: Number(minutes), date }
-    const withBackground = background ? { ...base, bgCategoryId: background } : base
-    const block = note.trim() ? { ...withBackground, note: note.trim() } : withBackground
+  async function save(revive = false) {
+    setResult(null)
+    const block = draftOf(draft)
     const found = blockProblem(block, today)
     if (found) {
       setProblem(BLOCK_PROBLEMS[found])
       return
     }
-    void run(() => db.put('time', blockFromDraft(block, existing)))
+    setBusy(true)
+    setProblem('')
+    try {
+      if (!opened) {
+        onDone(await db.put('time', blockFromDraft(block)))
+        return
+      }
+      const saved = await db.putEdited('time', opened, blockFromDraft(block, opened), {
+        untouched: untouchedBlock(draftOf(start), block, opened),
+        revive,
+      })
+      if (saved.kind === 'saved') {
+        onDone(saved.record)
+        return
+      }
+      if (saved.kind === 'over') {
+        setOpened(saved.opened)
+        setStart(draft)
+      }
+      setResult(saved)
+    } catch (failure) {
+      setProblem(describe(failure))
+    } finally {
+      setBusy(false)
+    }
   }
 
   // noValidate: пределы полей проверяет `blockProblem` и называет причину
@@ -110,7 +151,7 @@ export function BlockForm({
       noValidate
       onSubmit={(event) => {
         event.preventDefault()
-        save()
+        void save()
       }}
     >
       <label className="field">
@@ -124,7 +165,7 @@ export function BlockForm({
             if (event.target.value === background) setBackground('')
             // Новый блок подсказывает минуты своей категории; правка — нет:
             // там минуты уже записаны человеком.
-            if (!existing) {
+            if (!opened) {
               const next = String(suggest(event.target.value))
               setMinutes(next)
               setSuggested(next)
@@ -194,12 +235,21 @@ export function BlockForm({
       </label>
 
       {problem && <p className="error">{problem}</p>}
+      {/* Категории блока больше нет — возвращать его не к чему: сначала другая. */}
+      <EditedNote
+        result={result}
+        names={{ categoryId: 'категория', bgCategoryId: 'фоновая', minutes: 'минуты', date: 'день', note: 'заметка' }}
+        onRevive={
+          categories.some((each) => each.id === categoryId && !each.deleted) ? () => void save(true) : undefined
+        }
+        onClose={() => (result?.kind === 'over' && dirty ? setResult(null) : onDone(null))}
+      />
 
       <div className="form__actions">
-        {existing && (
+        {opened && (
           <>
             {onRemove && (
-              <button type="button" className="btn btn--danger" disabled={busy} onClick={() => onRemove(existing)}>
+              <button type="button" className="btn btn--danger" disabled={busy} onClick={onRemove}>
                 Убрать
               </button>
             )}
@@ -209,7 +259,7 @@ export function BlockForm({
           </>
         )}
         <button type="submit" className="btn btn--primary" disabled={busy || !categoryId}>
-          {existing ? 'Сохранить' : 'Записать'}
+          {opened ? 'Сохранить' : 'Записать'}
         </button>
       </div>
     </form>

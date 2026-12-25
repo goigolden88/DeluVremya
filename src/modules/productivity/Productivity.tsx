@@ -3,11 +3,14 @@ import { Link } from 'react-router-dom'
 import { db } from '../../app/core.ts'
 import type { Partner, WorkEntry, WorkKind } from '../../app/model.ts'
 import { formatDate, plural, type DateStr } from '../../shared/core/dates.ts'
+import type { Edited } from '../../shared/core/edited.ts'
+import { EditedNote } from '../../shared/ui/EditedNote.tsx'
 import { Fold } from '../../shared/ui/Fold.tsx'
 import { differs } from '../../shared/ui/leave.ts'
 import { useToday } from '../../shared/ui/useToday.ts'
 import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
 import { Card, useCards } from '../../ui/card.ts'
+import { withOpened, type OpenedRow } from '../../ui/openedRow.ts'
 import { methodsOf } from './methods.ts'
 import { minutesText, PACE_WINDOW } from './pace.ts'
 import {
@@ -187,7 +190,10 @@ function PaceBlock({ kinds, partners, entries }: { kinds: WorkKind[]; partners: 
   )
 }
 
-/** Последние записи, новые сверху; тап — правка на месте. */
+/**
+ * Последние записи, новые сверху; тап — правка на месте. Открытую помнит
+ * список: удалённая в другом окне остаётся строкой, пока форму не закрыли (Р-134).
+ */
 function EntryList({
   day,
   kinds,
@@ -206,11 +212,11 @@ function EntryList({
   /** Запись времени в учёт — под исправленной записью. */
   offer: { id: string; content: ReactNode } | null
 }) {
-  const [open, setOpen] = useState<string | null>(null)
+  const [open, setOpen] = useState<OpenedRow<WorkEntry> | null>(null)
   const cards = useCards(() => setOpen(null))
   const [done, setDone] = useState('')
-  if (entries.length === 0) return <p className="muted">Записей пока нет.</p>
-  const shown = [...entries].reverse().slice(0, ENTRIES_SHOWN)
+  const shown = withOpened([...entries].reverse().slice(0, ENTRIES_SHOWN), open ? [open] : [])
+  if (shown.length === 0) return <p className="muted">Записей пока нет.</p>
   return (
     <>
       {done && <p className="muted added">{done}</p>}
@@ -222,8 +228,8 @@ function EntryList({
         </p>
       )}
       <ul className="plain">
-        {shown.map((entry) =>
-          open === entry.id ? (
+        {shown.map((entry, at) =>
+          open?.record.id === entry.id ? (
             <li key={entry.id}>
               <Card cards={cards}>
                 <WorkForm
@@ -248,7 +254,7 @@ function EntryList({
                 className="work-entry"
                 onClick={() =>
                   cards.ask(() => {
-                    setOpen(entry.id)
+                    setOpen({ record: entry, at })
                     setDone('')
                   })
                 }
@@ -367,7 +373,8 @@ function ForecastLine({
  * минуты. Объём и минуты можно оставить пустыми — работа не закончена,
  * допишутся тапом по записи. Новая запись после сохранения — форма снова
  * пустая, вид и кто остаются. Объём есть, минут нет — под ними прогноз
- * и «В план на сегодня» (Р-124).
+ * и «В план на сегодня» (Р-124). Правка пишет только изменённое — поверх
+ * записи, какая лежит сейчас (Р-134).
  */
 function WorkForm({
   day,
@@ -390,8 +397,12 @@ function WorkForm({
   /** Только у правки: строка о сделанном, пустая — отменено. */
   onDone?: (line: string) => void
 }) {
+  const [opened, setOpened] = useState(existing)
   const [draft, setDraft] = useState<WorkDraft>(() => draftOf(day, kinds, existing))
-  const [start] = useState(draft)
+  const [start, setStart] = useState(draft)
+  const [result, setResult] = useState<Edited<WorkEntry> | null>(null)
+  /** Запись, какая она сейчас. Удалена в другом окне — нет: и «Убрать» нечего. */
+  const live = opened && entries.find((entry) => entry.id === opened.id)
   const [problem, setProblem] = useState('')
   const [saved, setSaved] = useState('')
   const [busy, setBusy] = useState(false)
@@ -408,7 +419,8 @@ function WorkForm({
   // У новой записи вид, кто и день после сохранения остаются — набранным считается
   // остальное, и только видимое: поле методики чужого вида с экрана ушло (Р-132).
   const typed = [draft.amount, draft.minutes, ...methods.map((method) => draft.methods[method.id])]
-  useUnsaved(existing ? differs(start, draft) : differs([], typed))
+  const dirty = opened ? differs(start, draft) : differs([], typed)
+  useUnsaved(dirty)
   // Вид и напарник записи могли уйти в надгробие — остаются в выборе своей строкой.
   const kindOptions = liveKinds(kinds)
   if (kind && kind.deleted) kindOptions.push(kind)
@@ -416,11 +428,13 @@ function WorkForm({
   const ownPartner = partners.find((partner) => partner.id === draft.partnerId)
   if (ownPartner && ownPartner.deleted) partnerOptions.push(ownPartner)
 
-  async function run(action: () => Promise<string>) {
+  /** Строка о сделанном; `null` — форма остаётся с ответом. */
+  async function run(action: () => Promise<string | null>) {
     setBusy(true)
     setProblem('')
     try {
       const line = await action()
+      if (line === null) return
       if (onDone) onDone(line)
       else {
         setSaved(line)
@@ -434,18 +448,42 @@ function WorkForm({
     }
   }
 
-  function save() {
-    const found = draftProblem(draft, kind, day, existing)
+  function save(revive = false) {
+    setResult(null)
+    const found = draftProblem(draft, kind, day, opened)
     if (found || !kind) {
       setProblem(found ?? 'Нужен вид работы.')
       return
     }
     void run(async () => {
-      const entry = await db.put('work', entryFromDraft(draft, kind, existing))
-      onSaved(entry.id)
-      return `${existing ? 'Сохранено' : 'Записано'}: ${entryTitle(entry, kinds, partners)}.`
+      if (!opened) {
+        const entry = await db.put('work', entryFromDraft(draft, kind))
+        onSaved(entry.id)
+        return `Записано: ${entryTitle(entry, kinds, partners)}.`
+      }
+      const was = kindOf(kinds, start.kindId)
+      const saved = await db.putEdited('work', opened, entryFromDraft(draft, kind, opened), {
+        untouched: was && entryFromDraft(start, was, opened),
+        // Объём — в единицах вида, методики — у каждого вида свои.
+        together: [['kindId', 'amount', 'methods']],
+        revive,
+      })
+      if (saved.kind === 'gone') {
+        setResult(saved)
+        return null
+      }
+      onSaved(saved.record.id)
+      if (saved.kind === 'saved') return `Сохранено: ${entryTitle(saved.record, kinds, partners)}.`
+      setOpened(saved.opened)
+      setStart(draft)
+      setResult(saved)
+      return null
     })
   }
+
+  // Вида или напарника больше нет — возвращать запись не к чему: сначала другие.
+  const revivable =
+    kind !== undefined && !kind.deleted && (draft.partnerId === '' || (ownPartner !== undefined && !ownPartner.deleted))
 
   // noValidate: числа проверяет `draftProblem` и называет причину по-русски.
   return (
@@ -549,17 +587,30 @@ function WorkForm({
 
       {problem && <p className="error">{problem}</p>}
       {saved && <p className="muted added">{saved}</p>}
+      <EditedNote
+        result={result}
+        names={{
+          date: 'день',
+          kindId: 'вид работы',
+          partnerId: 'кто делал',
+          amount: 'объём',
+          minutes: 'минуты',
+          methods: 'методики',
+        }}
+        onRevive={revivable ? () => save(true) : undefined}
+        onClose={() => (result?.kind === 'over' && dirty ? setResult(null) : onDone?.(''))}
+      />
 
       <div className="form__actions">
-        {existing && (
+        {live && (
           <button
             type="button"
             className="btn btn--danger"
             disabled={busy}
             onClick={() =>
               void run(async () => {
-                await db.remove('work', existing.id)
-                return `Убрано: ${entryTitle(existing, kinds, partners)}.`
+                await db.remove('work', live.id)
+                return `Убрано: ${entryTitle(live, kinds, partners)}.`
               })
             }
           >
@@ -572,7 +623,7 @@ function WorkForm({
           </button>
         )}
         <button type="submit" className="btn btn--primary" disabled={busy}>
-          {existing ? 'Сохранить' : 'Записать'}
+          {opened ? 'Сохранить' : 'Записать'}
         </button>
       </div>
     </form>

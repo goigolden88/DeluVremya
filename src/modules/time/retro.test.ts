@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import type { TimeBlock } from '../../app/model.ts'
-import { blockFromDraft, blockProblem, DEFAULT_MINUTES, MEDIAN_OF, medianMinutes, quickDates } from './retro.ts'
+import { applyEdit } from '../../shared/core/edited.ts'
+import {
+  blockFromDraft,
+  blockProblem,
+  DEFAULT_MINUTES,
+  MEDIAN_OF,
+  medianMinutes,
+  quickDates,
+  untouchedBlock,
+} from './retro.ts'
 
 const AT = '2026-09-13T10:00:00.000Z'
 const TODAY = '2026-09-13'
@@ -97,6 +106,32 @@ describe('блок из черновика', () => {
 
   it('новый с заметкой — заметка в блоке', () => {
     expect(blockFromDraft({ categoryId: 'a', minutes: 30, date: TODAY, note: 'Толстой' }).note).toBe('Толстой')
+  })
+})
+
+describe('правка поверх свежего блока — Р-134', () => {
+  const opened = block('X', 30, { bgCategoryId: 'p', note: 'под подкаст', refs: ['note:n1', `draft:${TODAY}`] })
+  const start = { categoryId: 'a', minutes: 30, date: TODAY, bgCategoryId: 'p', note: 'под подкаст' }
+  const saved = (draft: typeof start, lying = opened) =>
+    applyEdit(lying, opened, blockFromDraft(draft, opened), { untouched: untouchedBlock(start, draft, opened) })
+
+  it('без правок — та же запись; блок черновика остаётся догадкой', () => {
+    const plain = block('X', 30, { note: 'под подкаст', refs: ['r1'] })
+    expect(blockFromDraft({ categoryId: 'a', minutes: 30, date: TODAY, note: 'под подкаст' }, plain)).toEqual(plain)
+    expect(saved(start)).toEqual({ kind: 'saved', record: opened })
+  })
+
+  it('изменили заметку, а там — минуты: верно и то и другое, метка черновика снята', () => {
+    expect(saved({ ...start, note: 'дома' }, { ...opened, minutes: 45 })).toEqual({
+      kind: 'saved',
+      record: { ...opened, minutes: 45, note: 'дома', refs: ['note:n1'] },
+    })
+  })
+
+  it('обе правки сняли метку черновика — это не «изменили и там»', () => {
+    const theirs = { ...opened, minutes: 45, refs: ['note:n1'] }
+    expect(saved({ ...start, note: 'дома' }, theirs).kind).toBe('saved')
+    expect(saved({ ...start, minutes: 60 }, theirs)).toMatchObject({ kind: 'over', fields: ['minutes'] })
   })
 })
 

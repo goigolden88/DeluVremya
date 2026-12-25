@@ -57,6 +57,27 @@ export function useCards(close: () => void): Cards {
 }
 
 /**
+ * Тот же счёт — ещё и состоянием экрана: набрано ли в карточке. Список, где
+ * правка из другого окна переносит строку, держит её по нему на месте (Р-134).
+ */
+export function useTyped(cards: Cards): { cards: Cards; typed: boolean } {
+  const [count, setCount] = useState(0)
+  // Объект — один на всю жизнь экрана: новый заставил бы формы сказать о себе заново.
+  const [counted] = useState<Cards>(() => ({
+    hold() {
+      const free = cards.hold()
+      setCount((now) => now + 1)
+      return () => {
+        free()
+        setCount((now) => now - 1)
+      }
+    },
+    ask: cards.ask,
+  }))
+  return { cards: counted, typed: count > 0 }
+}
+
+/**
  * Место карточки: форма внутри говорит о набранном и списку, и блоку вокруг —
  * иначе свёртка блока перестала бы спрашивать. Счёт нужен один: тем же местом
  * держит день `useHeldDay` (Р-133).

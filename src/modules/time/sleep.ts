@@ -215,6 +215,29 @@ export function routineFrom(draft: Pick<Sleep, 'wake' | 'bed'>, since: DateStr):
   return { id: routineId(since), updatedAt: nowIso(), since, wake: draft.wake, bed: draft.bed }
 }
 
+/** Подъём и отбой верны только вместе: половина своя, половина чужая — окно, которого никто не ставил. */
+export const CLOCK_TOGETHER = [['wake', 'bed']] as const
+
+/**
+ * Поверх какой записи пойдёт «Сохранить» у подъёма и отбоя (Я-68 «FamilyCore»).
+ * `seen` — записи, с которыми форму открыли, `now` — нынешние. Запись завели в
+ * другом окне уже при открытой форме — она же, но с подъёмом и отбоем, которые
+ * форма считала действующими (`shown`): о расхождении ядро скажет. Нет и её —
+ * null: запись новая.
+ */
+export function openedSleep(
+  seen: readonly Sleep[],
+  now: readonly Sleep[],
+  id: string,
+  shown: Pick<Sleep, 'wake' | 'bed'>,
+): Sleep | null {
+  const find = (records: readonly Sleep[]) => records.find((record) => record.id === id && !record.deleted)
+  const known = find(seen)
+  if (known) return known
+  const theirs = find(now)
+  return theirs ? { ...theirs, wake: shown.wake, bed: shown.bed } : null
+}
+
 /** Почему распорядок не сохранить: время не годится, день не выбран или ещё не наступил. */
 export type RoutineProblem = SleepProblem | 'date' | 'future'
 

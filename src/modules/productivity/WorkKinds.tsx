@@ -2,9 +2,13 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { db } from '../../app/core.ts'
 import type { Partner, WorkEntry, WorkKind } from '../../app/model.ts'
+import type { Edited } from '../../shared/core/edited.ts'
+import { EditedNote } from '../../shared/ui/EditedNote.tsx'
 import { Fold } from '../../shared/ui/Fold.tsx'
 import { differs } from '../../shared/ui/leave.ts'
 import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
+import { useFollowing } from '../../ui/following.ts'
+import { withOpened, type OpenedRow } from '../../ui/openedRow.ts'
 import { METHODS, methodsOf } from './methods.ts'
 import {
   DEFAULT_UNIT,
@@ -26,9 +30,14 @@ function describe(error: unknown): string {
  * единица объёма и включённые методики; выключение прячет поля методики
  * в записи, значения не стирает. Напарник — только имя. Убрать вид или
  * напарника можно, пока на них нет записей; переименовать — всегда.
+ *
+ * Открытые помнит список: убранные в другом окне остаются строкой, пока форму
+ * не закрыли, — спросить может только она (Р-134).
  */
 export function WorkKinds() {
   const work = useWork()
+  const [openKinds, kindRow] = useOpened<WorkKind>()
+  const [openPartners, partnerRow] = useOpened<Partner>()
   if (work.status === 'failed') return <p className="error">Продуктивность не прочиталась: {work.error}</p>
   if (work.status !== 'ready') return null
 
@@ -50,9 +59,9 @@ export function WorkKinds() {
           по виду.
         </p>
         <ul className="plain">
-          {kinds.map((kind) => (
+          {withOpened(kinds, openKinds).map((kind, at) => (
             <li key={kind.id}>
-              <KindCard kind={kind} kinds={work.kinds} entries={work.entries} />
+              <KindCard kind={kind} kinds={work.kinds} entries={work.entries} {...kindRow(kind, at)} />
             </li>
           ))}
         </ul>
@@ -65,9 +74,14 @@ export function WorkKinds() {
           делал», без выбора — вы.
         </p>
         <ul className="plain">
-          {partners.map((partner) => (
+          {withOpened(partners, openPartners).map((partner, at) => (
             <li key={partner.id}>
-              <PartnerCard partner={partner} partners={work.partners} entries={work.entries} />
+              <PartnerCard
+                partner={partner}
+                partners={work.partners}
+                entries={work.entries}
+                {...partnerRow(partner, at)}
+              />
             </li>
           ))}
         </ul>
@@ -77,13 +91,33 @@ export function WorkKinds() {
   )
 }
 
+/** Открыта ли строка и чем её открыть и закрыть. */
+type Row = { open: boolean; onOpen: () => void; onClose: () => void }
+
+/** Открытые строки справочника — их бывает несколько разом. */
+function useOpened<T extends { id: string }>(): [OpenedRow<T>[], (record: T, at: number) => Row] {
+  const [opened, setOpened] = useState<OpenedRow<T>[]>([])
+  const row = (record: T, at: number): Row => ({
+    open: opened.some((each) => each.record.id === record.id),
+    onOpen: () => setOpened((now) => [...now, { record, at }]),
+    onClose: () => setOpened((now) => now.filter((each) => each.record.id !== record.id)),
+  })
+  return [opened, row]
+}
+
 /** Строка вида; тап — форма правки. */
-function KindCard({ kind, kinds, entries }: { kind: WorkKind; kinds: WorkKind[]; entries: WorkEntry[] }) {
-  const [open, setOpen] = useState(false)
+function KindCard({
+  kind,
+  kinds,
+  entries,
+  open,
+  onOpen,
+  onClose,
+}: Row & { kind: WorkKind; kinds: WorkKind[]; entries: WorkEntry[] }) {
   const on = methodsOf(kind)
-  if (open) return <KindForm kinds={kinds} existing={kind} entries={entries} onDone={() => setOpen(false)} />
+  if (open) return <KindForm kinds={kinds} existing={kind} entries={entries} onDone={onClose} />
   return (
-    <button type="button" className="work-entry" onClick={() => setOpen(true)}>
+    <button type="button" className="work-entry" onClick={onOpen}>
       <span className="work-entry__title">
         {kind.name} <span className="muted">· {kind.unit}</span>
       </span>
@@ -125,7 +159,10 @@ function AddKind({ kinds }: { kinds: WorkKind[] }) {
   )
 }
 
-/** Форма вида: название, единица, методики переключателями. */
+/**
+ * Форма вида: название, единица, методики переключателями. Правка пишет только
+ * изменённое — поверх вида, какой лежит сейчас (Р-134).
+ */
 function KindForm({
   kinds,
   existing,
@@ -142,17 +179,24 @@ function KindForm({
   const [methods, setMethods] = useState<string[]>(() => methodsOf(existing).map((method) => method.id))
   // По порядку: сняли и вернули галочку — методики те же, а порядок другой.
   const draft = { name, unit, methods: [...methods].sort() }
-  const [start] = useState(draft)
-  useUnsaved(differs(start, draft))
+  const [opened, setOpened] = useState(existing)
+  const [start, setStart] = useState(draft)
+  const dirty = differs(start, draft)
+  useUnsaved(dirty)
+  const [result, setResult] = useState<Edited<WorkKind> | null>(null)
   const [problem, setProblem] = useState('')
   const [busy, setBusy] = useState(false)
-  const used = existing ? entriesUsing(entries, { kindId: existing.id }) : 0
+  /** Вид, какой он сейчас. Убран в другом окне — нет: и «Убрать» нечего. */
+  const live = opened && liveKinds(kinds).find((kind) => kind.id === opened.id)
+  const used = live ? entriesUsing(entries, { kindId: live.id }) : 0
 
-  async function run(action: () => Promise<string>) {
+  /** Строка о сделанном закрывает форму; `null` — форма остаётся с ответом. */
+  async function run(action: () => Promise<string | null>) {
     setBusy(true)
     setProblem('')
     try {
-      onDone(await action())
+      const line = await action()
+      if (line !== null) onDone(line)
     } catch (failure) {
       setProblem(`Не записалось: ${describe(failure)}`)
     } finally {
@@ -160,15 +204,29 @@ function KindForm({
     }
   }
 
-  function save() {
-    const found = nameProblem(name, liveKinds(kinds), existing?.id)
+  function save(revive = false) {
+    setResult(null)
+    const found = nameProblem(name, liveKinds(kinds), opened?.id)
     if (found) {
       setProblem(found)
       return
     }
     void run(async () => {
-      const kind = await db.put('workKinds', kindFromForm({ name, unit, methods }, kinds, existing))
-      return `${existing ? 'Сохранено' : 'Добавлено'}: «${kind.name}».`
+      if (!opened) {
+        const kind = await db.put('workKinds', kindFromForm(draft, kinds))
+        return `Добавлено: «${kind.name}».`
+      }
+      const saved = await db.putEdited('workKinds', opened, kindFromForm(draft, kinds, opened), {
+        untouched: kindFromForm(start, kinds, opened),
+        revive,
+      })
+      if (saved.kind === 'saved') return `Сохранено: «${saved.record.name}».`
+      if (saved.kind === 'over') {
+        setOpened(saved.opened)
+        setStart(draft)
+      }
+      setResult(saved)
+      return null
     })
   }
 
@@ -221,18 +279,24 @@ function KindForm({
       </fieldset>
 
       {problem && <p className="error">{problem}</p>}
-      {existing && used > 0 && <p className="muted">Записей этого вида — {used}: убрать нельзя, переименовать можно.</p>}
+      <EditedNote
+        result={result}
+        names={{ name: 'название', unit: 'единица объёма', methods: 'методики' }}
+        onRevive={() => save(true)}
+        onClose={() => (result?.kind === 'over' && dirty ? setResult(null) : onDone(''))}
+      />
+      {used > 0 && <p className="muted">Записей этого вида — {used}: убрать нельзя, переименовать можно.</p>}
 
       <div className="form__actions">
-        {existing && used === 0 && (
+        {live && used === 0 && (
           <button
             type="button"
             className="btn btn--danger"
             disabled={busy}
             onClick={() =>
               void run(async () => {
-                await db.remove('workKinds', existing.id)
-                return `Убрано: «${existing.name}».`
+                await db.remove('workKinds', live.id)
+                return `Убрано: «${live.name}».`
               })
             }
           >
@@ -243,7 +307,7 @@ function KindForm({
           Отмена
         </button>
         <button type="submit" className="btn btn--primary" disabled={busy}>
-          {existing ? 'Сохранить' : 'Добавить'}
+          {opened ? 'Сохранить' : 'Добавить'}
         </button>
       </div>
     </form>
@@ -251,34 +315,74 @@ function KindForm({
 }
 
 /** Строка напарника; тап — переименовать или убрать. */
-function PartnerCard({ partner, partners, entries }: { partner: Partner; partners: Partner[]; entries: WorkEntry[] }) {
-  const [open, setOpen] = useState(false)
-  const [name, setName] = useState(partner.name)
-  useUnsaved(open && differs(partner.name, name))
+function PartnerCard({
+  partner,
+  partners,
+  entries,
+  open,
+  onOpen,
+  onClose,
+}: Row & { partner: Partner; partners: Partner[]; entries: WorkEntry[] }) {
+  if (open) return <PartnerForm existing={partner} partners={partners} entries={entries} onDone={onClose} />
+  return (
+    <button type="button" className="work-entry" onClick={onOpen}>
+      <span className="work-entry__title">{partner.name}</span>
+      <span className="muted">записей — {entriesUsing(entries, { partnerId: partner.id })}</span>
+    </button>
+  )
+}
+
+/** Имя напарника: не тронули — в поле нынешнее, и писать нечего (Р-134). */
+function PartnerForm({
+  existing,
+  partners,
+  entries,
+  onDone,
+}: {
+  existing: Partner
+  partners: Partner[]
+  entries: WorkEntry[]
+  onDone: () => void
+}) {
+  const named = livePartners(partners)
+  /** Убран в другом окне — нет: и «Убрать» нечего. */
+  const live = named.find((partner) => partner.id === existing.id)
+  const form = useFollowing(live ?? existing, (partner) => partner.name, live !== undefined)
+  useUnsaved(form.dirty)
+  const [result, setResult] = useState<Edited<Partner> | null>(null)
   const [problem, setProblem] = useState('')
   const [busy, setBusy] = useState(false)
-  const used = entriesUsing(entries, { partnerId: partner.id })
+  const used = entriesUsing(entries, { partnerId: existing.id })
 
-  if (!open) {
-    return (
-      <button type="button" className="work-entry" onClick={() => setOpen(true)}>
-        <span className="work-entry__title">{partner.name}</span>
-        <span className="muted">записей — {used}</span>
-      </button>
-    )
-  }
-
-  async function run(action: () => Promise<void>) {
+  /** `true` — закрыть форму. */
+  async function run(action: () => Promise<boolean>) {
     setBusy(true)
     setProblem('')
     try {
-      await action()
-      setOpen(false)
+      if (await action()) onDone()
     } catch (failure) {
       setProblem(`Не записалось: ${describe(failure)}`)
     } finally {
       setBusy(false)
     }
+  }
+
+  function save(revive = false) {
+    setResult(null)
+    const found = nameProblem(form.draft, named, existing.id)
+    if (found) {
+      setProblem(found)
+      return
+    }
+    void run(async () => {
+      const saved = await db.putEdited('partners', form.opened, partnerFromForm(form.draft, form.opened), {
+        untouched: partnerFromForm(form.start, form.opened),
+        revive,
+      })
+      if (saved.kind === 'over') form.written(saved.record, form.draft)
+      if (saved.kind !== 'saved') setResult(saved)
+      return saved.kind === 'saved'
+    })
   }
 
   return (
@@ -287,38 +391,33 @@ function PartnerCard({ partner, partners, entries }: { partner: Partner; partner
       noValidate
       onSubmit={(event) => {
         event.preventDefault()
-        const found = nameProblem(name, livePartners(partners), partner.id)
-        if (found) setProblem(found)
-        else void run(async () => void (await db.put('partners', partnerFromForm(name, partner))))
+        save()
       }}
     >
       <label className="field">
         <span>Имя</span>
-        <input name="partner-name" type="text" value={name} onChange={(event) => setName(event.target.value)} />
+        <input name="partner-name" type="text" value={form.draft} onChange={(event) => form.set(event.target.value)} />
       </label>
       {problem && <p className="error">{problem}</p>}
+      <EditedNote
+        result={result}
+        names={{ name: 'имя' }}
+        onRevive={() => save(true)}
+        onClose={() => (result?.kind === 'over' && form.dirty ? setResult(null) : onDone())}
+      />
       {used > 0 && <p className="muted">Записей с этим напарником — {used}: убрать нельзя, переименовать можно.</p>}
       <div className="form__actions">
-        {used === 0 && (
+        {live && used === 0 && (
           <button
             type="button"
             className="btn btn--danger"
             disabled={busy}
-            onClick={() => void run(async () => void (await db.remove('partners', partner.id)))}
+            onClick={() => void run(async () => (await db.remove('partners', live.id), true))}
           >
             Убрать
           </button>
         )}
-        <button
-          type="button"
-          className="btn"
-          disabled={busy}
-          onClick={() => {
-            setOpen(false)
-            setName(partner.name)
-            setProblem('')
-          }}
-        >
+        <button type="button" className="btn" disabled={busy} onClick={onDone}>
           Отмена
         </button>
         <button type="submit" className="btn btn--primary" disabled={busy}>

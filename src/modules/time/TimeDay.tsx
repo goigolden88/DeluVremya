@@ -4,11 +4,12 @@ import { db } from '../../app/core.ts'
 import type { Category, Preset, TimeBlock } from '../../app/model.ts'
 import { Fold } from '../../shared/ui/Fold.tsx'
 import { Card, useCards } from '../../ui/card.ts'
+import { withOpened, type OpenedRow } from '../../ui/openedRow.ts'
 import { useLongPress } from '../../ui/useLongPress.ts'
 import { BlockForm } from './BlockForm.tsx'
 import { DayDraft, DraftLinks } from './DayDraft.tsx'
 import { DaySleep } from './DaySleep.tsx'
-import { draftedText } from './draft.ts'
+import { draftedText, undoBlocks } from './draft.ts'
 import { categoryEditPath, hiddenPresets, presetLines, shownPresets, type PresetLine } from './categories.ts'
 import { byGroup, groupMinutes, hasGroups } from './groups.ts'
 import {
@@ -89,6 +90,11 @@ export function TimeDay({
   const [retroSaved, setRetroSaved] = useState('')
   /** Категории, у которых раскрыты кнопки сверх первых. */
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set())
+  /** Блок, открытый в списке дня, — каким его открыли (Р-134). */
+  const [editing, setEditing] = useState<OpenedRow<TimeBlock> | null>(null)
+  /** Блоки убраны здесь же — открытая форма одного из них закрывается, спрашивать не о чем. */
+  const forget = (gone: readonly TimeBlock[]) =>
+    setEditing((now) => (now && gone.some((each) => each.id === now.record.id) ? null : now))
   const toggle = (id: string) =>
     setOpened((current) => {
       const next = new Set(current)
@@ -131,6 +137,7 @@ export function TimeDay({
   const remove = (block: TimeBlock) =>
     write(async () => {
       await db.remove('time', block.id)
+      forget([block])
       setLast({ kind: 'removed', block, name: nameOf(block.categoryId) })
     })
 
@@ -139,8 +146,10 @@ export function TimeDay({
   // устройстве возврат не перебьёт.
   const undo = (action: BlockAction) =>
     write(async () => {
-      if (action.kind === 'added') await db.remove('time', action.block.id)
-      else await db.put('time', action.block)
+      if (action.kind === 'added') {
+        await db.remove('time', action.block.id)
+        forget([action.block])
+      } else await db.put('time', action.block)
       setLast(null)
     })
 
@@ -151,6 +160,7 @@ export function TimeDay({
     if (cleared.length === 0 || !window.confirm(clearDayConfirm(cleared.length, day))) return
     void write(async () => {
       await db.putMany('time', cleared)
+      forget(cleared)
       setLast(null)
     })
   }
@@ -291,6 +301,7 @@ export function TimeDay({
               day={day}
               written={drafted}
               onWritten={(blocks) => {
+                if (blocks.length === 0) forget(undoBlocks(drafted, time.blocks))
                 setDrafted(blocks)
                 setLast(null)
               }}
@@ -303,6 +314,8 @@ export function TimeDay({
             categories={catalog.categories}
             presets={catalog.presets}
             today={today}
+            editing={editing}
+            setEditing={setEditing}
             onRemove={(block) => void remove(block)}
             onClear={clear}
           />
@@ -371,6 +384,10 @@ function Summary({
  * что и ввод задним числом; снимается любой, не только последний (Р-20).
  * «Убрать» — и в строке, и в форме — уходит наверх: строка отклика
  * с «Отменить» одна на день (Р-109).
+ *
+ * Открытый блок помнит список: удалённый или перенесённый на другой день в
+ * другом окне, он остаётся строкой, пока форму не закрыли, — спросить может
+ * только она (Р-134). «Убрать» у удалённого нет.
  */
 function DayBlocks({
   blocks,
@@ -378,6 +395,8 @@ function DayBlocks({
   categories,
   presets,
   today,
+  editing,
+  setEditing,
   onRemove,
   onClear,
 }: {
@@ -386,21 +405,25 @@ function DayBlocks({
   categories: Category[]
   presets: Preset[]
   today: string
+  /** Открытый блок. Держит экран дня: убранное им самим закрывается сразу, без вопроса. */
+  editing: OpenedRow<TimeBlock> | null
+  setEditing: (row: OpenedRow<TimeBlock> | null) => void
   onRemove: (block: TimeBlock) => void
   /** «Очистить день»: подтверждение и запись — у вызывающего. */
   onClear: () => void
 }) {
-  const [editing, setEditing] = useState<string | null>(null)
   const cards = useCards(() => setEditing(null))
-  if (blocks.length === 0) return null
+  const rows = withOpened(blocks, editing ? [editing] : [])
+  if (rows.length === 0) return null
 
   return (
     <Fold id="time:day-blocks" title="Блоки дня" summary={`${blocks.length} ${blocksWord(blocks.length)}`}>
       <ul className="plain">
-        {blocks.map((block) => {
+        {rows.map((block, at) => {
           const name = categoryName(categories, block.categoryId) ?? UNKNOWN_CATEGORY
           const background = block.bgCategoryId ? (categoryName(categories, block.bgCategoryId) ?? UNKNOWN_CATEGORY) : null
-          const open = editing === block.id
+          const open = editing?.record.id === block.id
+          const live = all.find((each) => each.id === block.id)
           return (
             <li key={block.id}>
               <div className="tblock">
@@ -408,19 +431,21 @@ function DayBlocks({
                   type="button"
                   className="plain-btn tblock__main"
                   aria-expanded={open}
-                  onClick={() => cards.ask(() => setEditing(open ? null : block.id))}
+                  onClick={() => cards.ask(() => setEditing(open ? null : { record: block, at }))}
                 >
                   {name} · {formatMinutes(block.minutes)}
                   {background && <span className="muted"> · фоном {background}</span>}
                 </button>
-                <button
-                  type="button"
-                  className="link-btn"
-                  aria-label={`Убрать: ${name}, ${formatMinutes(block.minutes)}`}
-                  onClick={() => onRemove(block)}
-                >
-                  Убрать
-                </button>
+                {live && (
+                  <button
+                    type="button"
+                    className="link-btn"
+                    aria-label={`Убрать: ${name}, ${formatMinutes(block.minutes)}`}
+                    onClick={() => onRemove(live)}
+                  >
+                    Убрать
+                  </button>
+                )}
               </div>
               {block.note && <p className="muted tblock__note">{block.note}</p>}
               {open && (
@@ -432,10 +457,7 @@ function DayBlocks({
                     today={today}
                     existing={block}
                     onDone={() => setEditing(null)}
-                    onRemove={(removed) => {
-                      setEditing(null)
-                      onRemove(removed)
-                    }}
+                    onRemove={live && (() => onRemove(live))}
                   />
                 </Card>
               )}
