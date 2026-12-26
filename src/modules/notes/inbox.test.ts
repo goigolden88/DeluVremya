@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { applyEdit } from '../../shared/core/edited.ts'
 import { isUlid } from '../../shared/core/id.ts'
 import type { Note } from '../../app/model.ts'
 import {
@@ -205,6 +206,14 @@ describe('правки из карточки — Р-30', () => {
     expect(withText(one, '  новое ')?.text).toBe('новое')
     expect(withText(one, '  ')).toBeNull()
     expect(withText(one, 'старое')).toBe(one)
+  })
+
+  it('текст поверх чужой правки срока и вида: пишется только он — Р-135', () => {
+    const opened = note('a', { text: 'старое' })
+    const lying = note('a', { text: 'старое', plannedFor: '2026-12-26', kind: 'thought', main: true })
+    const edited = withText(opened, 'новое') ?? opened
+    expect(applyEdit(lying, opened, edited)).toEqual({ kind: 'saved', record: { ...lying, text: 'новое' } })
+    expect(applyEdit({ ...lying, deleted: true }, opened, edited).kind).toBe('gone')
   })
 
   it('смена вида; тот же вид — та же запись', () => {

@@ -7155,6 +7155,300 @@ async function windowsScenario() {
   )
 }
 
+/**
+ * То же для карточек заметок (Р-135): заметка, пункт плана, повтор, замысел,
+ * шаблон дня. Нетронутая показывает правку из второй вкладки, набранная —
+ * остаётся и стоит на месте. Новая карточка — новая проверка здесь. Записи — свои.
+ */
+async function cardWindowsScenario() {
+  const { value, hash, press, label, type, submit, back, quiet, stored } = leaving
+  const updatedAt = new Date().toISOString()
+  const [day, next] = [localDay(), localDay(1)]
+  const note = (id, more = {}) => ({
+    id: `cards-${id}`, updatedAt, text: `Карточки: ${id}`, kind: 'task', capturedOn: day, plannedFor: null, status: 'open', ...more,
+  })
+  const TODAY_ITEM = `cards-повтор:${day}`
+  await leaving.put({
+    notes: [
+      note('живая'), note('срок'), note('спор'), note('удалённая'),
+      note('пункт', { plannedFor: day, order: 1 }),
+      note('звезда', { plannedFor: day, order: 2 }),
+      note('замысел', { kind: 'goal' }),
+      note('повтор', { repeat: { from: day, every: 'days', step: 1 } }),
+      { ...note('повтор', { plannedFor: day, refs: ['repeat:cards-повтор'] }), id: TODAY_ITEM },
+    ],
+    templates: [{
+      id: 'cards-шаблон', updatedAt, name: 'Карточки: шаблон', order: 900,
+      items: [{ title: 'Зарядка', estMin: 15 }, { title: 'Почта' }],
+    }],
+  })
+  const there = await secondTab(hasOnPage('Сегодня'))
+  await there(() => run('window.confirm = () => true'))
+
+  const tap = async (text) => {
+    const row = `[...document.querySelectorAll('button.plan-item__text, button.note__main, button.cat__name')].find((el) => el.textContent.trim() === ${JSON.stringify(text)})`
+    await waitFor(row, 5000)
+    await act(`const found = ${row}; found?.click()`)
+    await sleep(400)
+  }
+  const told = () => run(`document.querySelector('[role=alert]')?.innerText.replace(/\\s+/g, ' ') ?? ''`)
+  const onScreen = (text) => run(hasOnPage(text))
+  const GONE = 'эту запись удалили'
+  const saveText = async () => {
+    await press('button', 'Сохранить текст')
+    await sleep(600)
+  }
+  const thereOn = (route, steps) => there(async () => {
+    await go(route)
+    await steps()
+    await sleep(600)
+  })
+  const NOTE = 'textarea[name=note-text]'
+  const PLAN = 'textarea[name=plan-note-text]'
+  const REPEAT = 'textarea[name=repeat-text]'
+  const GOAL = 'textarea[name=goal-text]'
+
+  // ─ Не тронули: на экране новый текст, «Назад» молчит.
+  await go(leaving.AWAY.slice(1))
+  await go('/inbox')
+  await tap('Карточки: живая')
+  await thereOn('/inbox', async () => {
+    await tap('Карточки: живая')
+    await type(NOTE, 'Карточки: живая, оттуда')
+    await saveText()
+  })
+  const followed = await value(NOTE)
+  const noButton = await run(`![...document.querySelectorAll('.note__card button')].some((el) => el.textContent.trim() === 'Сохранить текст')`)
+  await back()
+  const left = await waitFor(`location.hash === ${JSON.stringify(leaving.AWAY)}`, 5000)
+  const silent = await quiet()
+  check(
+    'заметка: там поправили текст, здесь не тронуто — на экране новый, записывать нечего, «Назад» без вопроса — Р-135',
+    followed === 'Карточки: живая, оттуда' && noButton === true && left && silent,
+    `в поле «${followed}»; ушли ${left}, без вопроса ${silent}`,
+  )
+
+  // ─ Там день, здесь текст: карточка стоит на месте, верно и то и другое.
+  await go('/inbox')
+  await tap('Карточки: срок')
+  await thereOn('/inbox', async () => {
+    await tap('Карточки: срок')
+    await press('.note__card button', 'На завтра')
+  })
+  const stands = await value(NOTE)
+  await type(NOTE, 'Карточки: срок, дополнен')
+  await press('.note__card button', 'Мысль')
+  const kindKept = await value(NOTE)
+  await press('.note__card button', 'Дело')
+  await saveText()
+  const planned = await stored('notes', 'cards-срок')
+  check(
+    'заметка: там поставили день, здесь — текст и вид касанием; карточка на месте, в базе всё — Р-135',
+    stands === 'Карточки: срок' && kindKept === 'Карточки: срок, дополнен' &&
+      planned.text === 'Карточки: срок, дополнен' && planned.plannedFor === next && planned.kind === 'task',
+    `в поле «${stands}» → «${kindKept}»; «${planned.text}» на ${planned.plannedFor}`,
+  )
+
+  // ─ Текст и там и тут: остаётся здешний, сказано.
+  await go('/')
+  await go('/inbox')
+  await tap('Карточки: спор')
+  await type(NOTE, 'Карточки: спор, здесь')
+  await thereOn('/inbox', async () => {
+    await tap('Карточки: спор')
+    await type(NOTE, 'Карточки: спор, там')
+    await saveText()
+  })
+  const disputeKept = await value(NOTE)
+  await saveText()
+  const disputeText = await told()
+  const dispute = await stored('notes', 'cards-спор')
+  await press('[role=alert] button', 'Понятно')
+  check(
+    'заметка: текст поправили и там и тут — набранное на месте, записано здешнее, сказано — Р-135',
+    disputeKept === 'Карточки: спор, здесь' && dispute.text === 'Карточки: спор, здесь' && has(disputeText, 'Осталось ваше') && (await told()) === '',
+    `«${disputeText}»; «${dispute.text}»`,
+  )
+
+  // ─ Удалили там.
+  await tap('Карточки: удалённая')
+  await type(NOTE, 'Карточки: удалённая, набрано')
+  await thereOn('/inbox', async () => {
+    await tap('Карточки: удалённая')
+    await press('.note__card button', 'Удалить')
+  })
+  await saveText()
+  const goneText = await told()
+  const goneKept = await value(NOTE)
+  const gone = await stored('notes', 'cards-удалённая')
+  await press('[role=alert] button', 'Вернуть с моей правкой')
+  await sleep(600)
+  const revived = await stored('notes', 'cards-удалённая')
+  await type(NOTE, 'Карточки: удалённая, снова')
+  await thereOn('/inbox', async () => {
+    await tap('Карточки: удалённая, набрано')
+    await press('.note__card button', 'Удалить')
+  })
+  await saveText()
+  await press('[role=alert] button', 'Оставить удалённой')
+  const rowGone = !(await onScreen('Карточки: удалённая')) && (await value(NOTE)) === null
+  const still = await stored('notes', 'cards-удалённая')
+  check(
+    'заметку удалили там: не воскресла, набранное на месте, вопрос; «Вернуть» — с правкой, «Оставить» — строки нет — Р-135',
+    has(goneText, GONE) && goneKept === 'Карточки: удалённая, набрано' && gone.deleted === true &&
+      !revived.deleted && revived.text === 'Карточки: удалённая, набрано' && rowGone && still.deleted === true,
+    `«${goneText}»; в поле «${goneKept}»; удалена ${gone.deleted} → ${revived.deleted ?? false} → ${still.deleted}, строки нет ${rowGone}`,
+  )
+
+  // ─ Пункт плана: главный здесь набран, там его перенесли и оценили, главным сделали другой.
+  await go('/')
+  await label('Сделать главным: Карточки: пункт')
+  await sleep(500)
+  await tap('Карточки: пункт')
+  await type(PLAN, 'Карточки: пункт, набрано')
+  await thereOn('/', async () => {
+    await label('Сделать главным: Карточки: звезда')
+    await sleep(500)
+    await tap('Карточки: пункт')
+    await press('.plan-card .chip', '1 ч')
+    await press('.plan-card button', 'На завтра')
+  })
+  const itemKept = await value(PLAN)
+  await saveText()
+  const item = await stored('notes', 'cards-пункт')
+  const itemStays = await value(PLAN)
+  await tap('Карточки: пункт, набрано')
+  const itemLeft = await run(`![...document.querySelectorAll('.plan__main button.plan-item__text')].some((el) => el.textContent.startsWith('Карточки: пункт'))`)
+  check(
+    'пункт плана: там перенесли, оценили и сменили главное, здесь набран текст — карточка на месте, в базе всё; закрыли — ушёл в свой день — Р-135',
+    itemKept === 'Карточки: пункт, набрано' && itemStays === itemKept && item.text === itemKept &&
+      item.plannedFor === next && item.estMin === 60 && !item.main && itemLeft === true,
+    `в поле «${itemKept}»; «${item.text}» на ${item.plannedFor}, ${item.estMin} мин, главное ${item.main ?? false}; ушёл ${itemLeft}`,
+  )
+
+  // ─ Повтор: там оценка, здесь текст и правило — и у повтора, и у сегодняшнего пункта.
+  const openRepeat = (text) => async () => {
+    await unfold('Повторы')
+    await tap(text)
+  }
+  await go('/inbox')
+  await openRepeat('Карточки: повтор')()
+  await press('.note__card button', 'Изменить')
+  await type('input[name=repeat-until]', localDay(40))
+  await type(REPEAT, 'Карточки: повтор, здесь')
+  await thereOn('/inbox', async () => {
+    await openRepeat('Карточки: повтор')()
+    await press('.note__card .chip', '30 мин')
+  })
+  await saveText()
+  await submit('input[name=repeat-until]')
+  const pattern = await stored('notes', 'cards-повтор')
+  const patternItem = await stored('notes', TODAY_ITEM)
+  check(
+    'повтор: там оценка, здесь текст и правило — верно всё, у сегодняшнего пункта тоже — Р-135',
+    pattern.text === 'Карточки: повтор, здесь' && pattern.estMin === 30 && pattern.repeat.until === localDay(40) &&
+      patternItem.text === 'Карточки: повтор, здесь' && patternItem.estMin === 30,
+    `«${pattern.text}», ${pattern.estMin} мин, до ${pattern.repeat?.until}; пункт «${patternItem.text}», ${patternItem.estMin} мин`,
+  )
+  await type(REPEAT, 'Карточки: повтор, набрано')
+  // Там его карточка всё ещё открыта.
+  await thereOn('/inbox', () => press('.note__card button', 'Остановить повтор'))
+  await saveText()
+  const stopText = await told()
+  const stopKept = await value(REPEAT)
+  const stopped = [await stored('notes', 'cards-повтор'), await stored('notes', TODAY_ITEM)]
+  await press('[role=alert] button', 'Вернуть с моей правкой')
+  await sleep(600)
+  const returned = [await stored('notes', 'cards-повтор'), await stored('notes', TODAY_ITEM)]
+  check(
+    'повтор остановили там: ни он, ни пункт не вернулись, набранное на месте, вопрос; «Вернуть» — оба, с правкой — Р-135',
+    has(stopText, GONE) && stopKept === 'Карточки: повтор, набрано' && stopped.every((each) => each.deleted === true) &&
+      returned.every((each) => !each.deleted && each.text === 'Карточки: повтор, набрано'),
+    `«${stopText}»; удалены ${stopped.map((each) => each.deleted)}; потом «${returned.map((each) => each.text).join('», «')}»`,
+  )
+
+  // ─ Замысел: нетронутый идёт за записью; удалили там — экран с набранным остаётся.
+  await go('/goal/cards-замысел')
+  await unfold('Править замысел')
+  await thereOn('/goal/cards-замысел', async () => {
+    await unfold('Править замысел')
+    await type(GOAL, 'Карточки: замысел, оттуда')
+    await saveText()
+  })
+  const goalFollowed = await value(GOAL)
+  await type(GOAL, 'Карточки: замысел, набрано')
+  await thereOn('/inbox', async () => {
+    await tap('Карточки: замысел, оттуда')
+    await press('.note__card button', 'Удалить')
+  })
+  await saveText()
+  const goalText = await told()
+  const goalKept = await value(GOAL)
+  const goalGone = await stored('notes', 'cards-замысел')
+  await press('[role=alert] button', 'Оставить удалённой')
+  const goalClosed = await waitFor(hasOnPage('Замысел не найден'), 3000)
+  check(
+    'замысел: не тронут — текст оттуда; удалили там — не воскрес, набранное на месте, вопрос — Р-135',
+    goalFollowed === 'Карточки: замысел, оттуда' && has(goalText, GONE) && goalKept === 'Карточки: замысел, набрано' &&
+      goalGone.deleted === true && goalClosed,
+    `«${goalFollowed}»; «${goalText}»; в поле «${goalKept}»; ${await hash()}`,
+  )
+
+  // ─ Шаблон: набрано здесь, там переименовали; потом список и там и тут; потом удалили там.
+  const NAME = 'input[name=template-name]'
+  const ITEM = 'input[name=template-item]'
+  await go('/templates')
+  await tap('Карточки: шаблон')
+  await thereOn('/templates', async () => {
+    await tap('Карточки: шаблон')
+    await type(NAME, 'Карточки: будни')
+    await submit(NAME)
+  })
+  const nameFollowed = await value(NAME)
+  await type(ITEM, 'Растяжка')
+  await there(async () => {
+    await type(NAME, 'Карточки: рабочий')
+    await submit(NAME)
+  })
+  const itemsKept = await value(ITEM)
+  await submit(NAME)
+  const merged = await stored('templates', 'cards-шаблон')
+  const nameAfter = await value(NAME)
+  const savedLine = await onScreen('Сохранено')
+  check(
+    'шаблон: не тронут — имя оттуда; набран пункт, там переименовали — набранное на месте, после «Сохранить» имя новое и пункты мои — Р-135',
+    nameFollowed === 'Карточки: будни' && itemsKept === 'Растяжка' && merged.name === 'Карточки: рабочий' &&
+      merged.items.map((each) => each.title).join() === 'Растяжка,Почта' && nameAfter === merged.name && savedLine === true,
+    `«${nameFollowed}»; «${merged.name}»: ${merged.items.map((each) => each.title).join(', ')}; в поле «${nameAfter}»`,
+  )
+  await type(ITEM, 'Пробежка')
+  await there(async () => {
+    await type(ITEM, 'Бассейн')
+    await submit(NAME)
+  })
+  await submit(NAME)
+  const listText = await told()
+  const list = await stored('templates', 'cards-шаблон')
+  await press('[role=alert] button', 'Понятно')
+  await type(ITEM, 'Лыжи')
+  await there(async () => {
+    await press('.cat__body button', 'Удалить шаблон')
+    await sleep(500)
+  })
+  await submit(NAME)
+  const templateText = await told()
+  const templateKept = await value(ITEM)
+  const templateGone = await stored('templates', 'cards-шаблон')
+  await press('[role=alert] button', 'Оставить удалённой')
+  const templateRow = await waitFor(`document.querySelector(${JSON.stringify(NAME)}) === null`, 3000)
+  check(
+    'шаблон: список и там и тут — остался здешний, сказано; удалили там — не воскрес, набранное на месте, вопрос — Р-135',
+    has(listText, 'пункты') && list.items[0].title === 'Пробежка' && has(templateText, GONE) && templateKept === 'Лыжи' &&
+      templateGone.deleted === true && templateRow,
+    `«${listText}»; ${list.items[0].title}; «${templateText}»; в поле «${templateKept}»`,
+  )
+}
+
 async function unfoldAll() {
   for (let round = 0; round < 3; round++) {
     await act(`document.querySelectorAll('.fold__btn[aria-expanded="false"]').forEach((el) => el.click())`)
@@ -7388,8 +7682,9 @@ const PARTS = {
   leave: [seedNotes, leaveScenario],
   // Остальные экраны — второй частью: вместе с первой не уложились бы в предел времени.
   leaveMore: [seedNotes, leaveMoreScenario, midnightScenario],
-  // Одна запись в двух окнах (Р-134): вторая вкладка — только здесь.
+  // Одна запись в двух окнах (Р-134, Р-135): вторая вкладка — только в этих двух частях.
   windows: [seedNotes, windowsScenario],
+  cards: [seedNotes, cardWindowsScenario],
   // Соседа кладёт «Рядом», «Порядок один» — доведение: демо проверяет, что в нём их нет.
   polish: [seedPolish, polishScenario, nearbyScenario, demoScenario, offlineScenario],
 }

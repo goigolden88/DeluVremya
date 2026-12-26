@@ -6,7 +6,8 @@ import { Fold } from '../../shared/ui/Fold.tsx'
 import { differs } from '../../shared/ui/leave.ts'
 import { useFold } from '../../shared/ui/useFold.ts'
 import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
-import { useCards } from '../../ui/card.ts'
+import { useCards, useTyped } from '../../ui/card.ts'
+import { liveOf, placed, useHeldNote } from './heldNote.ts'
 import { inboxOf } from './inbox.ts'
 import {
   ageText,
@@ -73,7 +74,9 @@ export function PlanDay({
   const [error, setError] = useState('')
   const [openId, setOpenId] = useState<string | null>(null)
   /** Набранное в открытой карточке: то, что её закроет или перенесёт, спрашивает до записи (Р-132). */
-  const cards = useCards(() => setOpenId(null))
+  const { cards, typed } = useTyped(useCards(() => setOpenId(null)))
+  /** Открытая карточка: правка из соседнего окна её с места не сдвигает (Р-135). */
+  const held = useHeldNote(read, openId, typed)
   useUnsaved(differs('', text))
   /** Последний пункт, у которого поставили или сняли «сделано» (Р-119). */
   const [markedId, setMarkedId] = useState<string | null>(null)
@@ -100,21 +103,27 @@ export function PlanDay({
   if (read.notes === null) return null
 
   const all = read.notes
-  const plan = dayPlan(all, today)
-  const tail = overdue(all, today)
-  const offPlan = doneOffPlan(all, today)
+  /** По ним строки и встают: открытая — на своём месте (Р-135). Сама строка показывает живую запись. */
+  const laid = placed(all, held)
+  const plan = dayPlan(laid, today)
+  const tail = overdue(laid, today)
+  const offPlan = doneOffPlan(laid, today)
   const tasks = inboxOf(all).filter((note) => note.kind === 'task')
   const verdict = realism(plan.all, left)
 
-  /** Несколько записей одним действием: главное и его прежнее, весь хвост разом. */
-  async function write(records: Note[]) {
+  /** Несколько записей одним действием — по тем, что лежат сейчас: главное и его прежнее, весь хвост разом. */
+  async function write(change: (fresh: Note[]) => Note[]) {
     setError('')
     try {
-      await db.putMany('notes', records)
+      await db.updateMany('notes', change)
     } catch (failure) {
       setError(describe(failure))
     }
   }
+
+  /** Одну запись. */
+  const writeOne = (id: string, change: (fresh: Note) => Note) =>
+    write((fresh) => fresh.filter((note) => note.id === id).map(change))
 
   async function add() {
     const draft = planNote(text, today, today)
@@ -140,7 +149,15 @@ export function PlanDay({
   // Звезда: у главного снимает отметку, у другого пункта — переносит её (Р-40).
   // Спрашивает у любого пункта: вместе с отметкой переезжает и прежнее главное.
   const star = (note: Note) => () =>
-    cards.ask(() => void write(note === plan.main ? [withoutMain(note)] : makeMain(note, plan.all)))
+    cards.ask(
+      () =>
+        void (note === plan.main
+          ? writeOne(note.id, withoutMain)
+          : write((fresh) => {
+              const chosen = fresh.find((each) => each.id === note.id)
+              return chosen ? makeMain(chosen, dayPlan(fresh, today).all) : []
+            })),
+    )
 
   // Дело из хвоста или заранее уходит в «Сделано вне плана»: блок раскрывается
   // один раз, чтобы строка под делом была видна; дальше его сворачивает человек.
@@ -150,7 +167,7 @@ export function PlanDay({
   }
 
   const below = (note: Note, apart = false) =>
-    note.id === markedId ? under?.(note, { apart, onClose: () => setMarkedId(null) }) : undefined
+    note.id === markedId ? under?.(liveOf(note, held), { apart, onClose: () => setMarkedId(null) }) : undefined
 
   // Сняли отметку с того, чего в плане нет, — дело ушло в свёрнутый список
   // или в неразобранное, и строка о его блоке стоит отдельно, с названием.
@@ -162,11 +179,12 @@ export function PlanDay({
   const common = (note: Note) => ({
     onMarked: marked,
     below: below(note),
-    note,
+    note: liveOf(note, held),
     today,
     open: openId === note.id,
     cards,
     onToggle: () => cards.ask(() => setOpenId(openId === note.id ? null : note.id)),
+    onClose: () => setOpenId(null),
     onError: setError,
     pattern: patternOf(note, all),
   })
@@ -183,12 +201,15 @@ export function PlanDay({
               <button
                 type="button"
                 className="btn"
-                onClick={() =>
-                  touching(
-                    tail.map((note) => note.id),
-                    () => void write(tail.map((note) => withPlan(note, today))),
-                  )
-                }
+                onClick={() => {
+                  const ids = tail.map((note) => note.id)
+                  // Разобранное тем временем в другом окне из хвоста уже ушло — его не трогаем.
+                  const move = (fresh: Note[]) =>
+                    overdue(fresh, today)
+                      .filter((note) => ids.includes(note.id))
+                      .map((note) => withPlan(note, today))
+                  touching(ids, () => void write(move))
+                }}
               >
                 Всё — на сегодня
               </button>
@@ -206,7 +227,7 @@ export function PlanDay({
                       type="button"
                       className="btn"
                       aria-label={`На сегодня: ${shortText(note.text)}`}
-                      onClick={() => touching([note.id], () => void write([withPlan(note, today)]))}
+                      onClick={() => touching([note.id], () => void writeOne(note.id, (fresh) => withPlan(fresh, today)))}
                     >
                       На сегодня
                     </button>
@@ -214,7 +235,7 @@ export function PlanDay({
                       type="button"
                       className="btn"
                       aria-label={`${TO_UNSORTED}: ${shortText(note.text)}`}
-                      onClick={() => touching([note.id], () => void write([withPlan(note, null)]))}
+                      onClick={() => touching([note.id], () => void writeOne(note.id, (fresh) => withPlan(fresh, null)))}
                     >
                       {TO_UNSORTED}
                     </button>
@@ -279,7 +300,7 @@ export function PlanDay({
                 place={{
                   first: index === 0,
                   last: index === plan.open.length - 1,
-                  onMove: (step) => void write(movePlanItem(plan.open, note.id, step)),
+                  onMove: (step) => void write((fresh) => movePlanItem(dayPlan(fresh, today).open, note.id, step)),
                 }}
               />
             ))}
@@ -300,7 +321,7 @@ export function PlanDay({
         {error && <p className="error">Не записалось: {error}</p>}
       </section>
 
-      <PlanTemplates notes={all} plan={plan} today={today} onRemove={touching} />
+      <PlanTemplates notes={all} plan={dayPlan(all, today)} today={today} onRemove={touching} />
 
       {/* Дело в план одним тапом (План, Этап 4, п. 1). Список бывает длинным — свёрнут. */}
       {tasks.length > 0 && (
@@ -315,7 +336,7 @@ export function PlanDay({
                     type="button"
                     className="icon-btn"
                     aria-label={`В план на сегодня: ${shortText(note.text)}`}
-                    onClick={() => void write([withPlan(note, today)])}
+                    onClick={() => void writeOne(note.id, (fresh) => withPlan(fresh, today))}
                   >
                     +
                   </button>
@@ -327,7 +348,7 @@ export function PlanDay({
       )}
 
       <PlanAhead
-        notes={all}
+        notes={laid}
         today={today}
         row={(note) => <PlanRow key={note.id} {...common(note)} below={undefined} move />}
       />

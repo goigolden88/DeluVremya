@@ -7,6 +7,7 @@
 
 import { nowIso, type DateStr } from '../../shared/core/dates.ts'
 import { ulid } from '../../shared/core/id.ts'
+import { differs } from '../../shared/ui/leave.ts'
 import type { DayTemplate, Note } from '../../app/model.ts'
 import { normalize } from './inbox.ts'
 import { shortText } from './labels.ts'
@@ -185,4 +186,26 @@ export function readDraft(
   }
   if (items.length === 0) return { error: 'В шаблоне нет ни одного пункта' }
   return { name: draft.name.trim(), items }
+}
+
+/**
+ * Правка → шаблон для «Сохранить» (Р-135): нетронутое поле — как у открытого,
+ * оно не правка. Название не меняли — проверяется нынешнее, `live`: прежнее
+ * после переименования в другом окне мог занять другой шаблон.
+ */
+export function readEdited(
+  { opened, start, draft }: { opened: DayTemplate; start: TemplateDraft; draft: TemplateDraft },
+  live: DayTemplate,
+  templates: readonly DayTemplate[],
+): { edited: DayTemplate } | { error: string } {
+  const renamed = differs(start.name, draft.name)
+  const read = readDraft({ ...draft, name: renamed ? draft.name : live.name }, templates, opened.id)
+  if ('error' in read) return read
+  return {
+    edited: {
+      ...opened,
+      name: renamed ? read.name : opened.name,
+      items: differs(start.items, draft.items) ? read.items : opened.items,
+    },
+  }
 }

@@ -93,6 +93,10 @@ const SCREENS = [
   // Ответ формы блока, который тем временем поправили и удалили в другом окне (Р-134), см. `editedScreen`.
   { name: 'time-edited-over', route: '/time?day=2026-10-14', edited: 'over' },
   { name: 'time-edited-gone', route: '/time?day=2026-10-14', edited: 'gone' },
+  // То же в карточке заметки и шаблона (Р-135), см. `cardScreen`.
+  { name: 'inbox-edited-over', route: '/inbox', card: 'over' },
+  { name: 'inbox-edited-gone', route: '/inbox', card: 'gone' },
+  { name: 'templates-edited-over', route: '/templates', card: 'over' },
   // «Мысль из прошлого» (Р-126): длинная с карточкой и без неё, см. `pastScreen`.
   { name: 'today-past', route: '/', past: 'link' },
   { name: 'today-past-text', route: '/', past: 'text' },
@@ -924,6 +928,71 @@ async function editedScreen({ name, route, edited }) {
   await base(`for (const each of window.__shotsTime) time.put(each)`)
 }
 
+/**
+ * Ответ карточки заметки и шаблона (Р-135): соседнее окно — как в `editedScreen`,
+ * запись прямо в базу демо и сообщение каналом. `over` — там поправили то же,
+ * `gone` — удалили. Запись потом возвращается какой была.
+ */
+async function cardScreen({ name, route, card }) {
+  place = name
+  await resize(WIDTHS[1])
+  await go('/help')
+  await go(route)
+  const [store, row, field, save] =
+    route === '/inbox'
+      ? ['notes', 'section .note .note__main', 'textarea[name=note-text]', 'Сохранить текст']
+      : ['templates', '.cat .cat__name', 'input[name=template-item]', 'Сохранить']
+  /** Запись соседнего окна: `change` — выражение от прежней записи `was`. */
+  const there = (change) => run(`new Promise((done, fail) => {
+    const request = indexedDB.open('deluvremya-demo')
+    request.onerror = () => fail(request.error)
+    request.onsuccess = () => {
+      const tx = request.result.transaction('${store}', 'readwrite')
+      const target = tx.objectStore('${store}')
+      target.getAll().onsuccess = (event) => {
+        window.__shotsCard ??= event.target.result.find((each) => !each.deleted && (each.text ?? each.name) === window.__shotsRow)
+        const was = window.__shotsCard
+        target.put(${change})
+      }
+      tx.oncomplete = () => {
+        request.result.close()
+        const channel = new BroadcastChannel('deluvremya-demo:changed')
+        channel.postMessage(['${store}'])
+        channel.close()
+        done(true)
+      }
+      tx.onerror = () => fail(tx.error)
+    }
+  })`)
+  await run(`(() => {
+    const found = document.querySelector('${row}')
+    window.__shotsRow = found.textContent
+    window.__shotsCard = undefined
+    found.click()
+  })()`)
+  await quiet()
+  await run(`(() => {
+    const field = document.querySelector('${field}')
+    Object.getOwnPropertyDescriptor(field.constructor.prototype, 'value').set.call(field, 'Набрано здесь, пока запись правили в другом окне')
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })()`)
+  await quiet()
+  const theirs = store === 'notes' ? `{ ...was, text: 'Поправлено там' }` : `{ ...was, items: [{ title: 'Поправлено там' }] }`
+  await there(card === 'gone' ? '{ ...was, deleted: true }' : theirs)
+  await quiet()
+  await press('button', save)
+  const text = await run(`document.querySelector('[role=alert]')?.innerText ?? ''`)
+  const what = store === 'notes' ? 'текст' : 'пункты'
+  for (const part of card === 'gone' ? ['удалили', 'Вернуть с моей правкой', 'Оставить удалённой'] : ['Записано.', what, 'Понятно']) {
+    if (!text.includes(part)) problem(`в ответе нет «${part}»: «${text}»`)
+  }
+  await run(`document.querySelector('[role=alert]')?.scrollIntoView({ block: 'center' })`)
+  await pass(name, 'open', [320])
+  await touchable(name, '[role=alert] button')
+  await press('[role=alert] button', card === 'gone' ? 'Оставить удалённой' : 'Понятно')
+  await there('was')
+}
+
 /** Не больше стольких строк у мысли, которую можно открыть карточкой (Р-126). */
 const PAST_LINES = 6
 
@@ -1416,8 +1485,8 @@ async function scenario(url) {
   const goal = chosen.some(({ route }) => route === null) ? await findGoal() : null
 
   for (const view of VIEWS) {
-    for (const { name, route, bell, fold, work, done, draft, held, heldMain, edited, past, stuck, ahead, shifts, yearly, measure } of chosen) {
-      if (bell || work || done || draft || held || heldMain || edited || past || stuck || ahead || shifts || yearly ||measure !== undefined || (fold && view === 'all')) continue
+    for (const { name, route, bell, fold, work, done, draft, held, heldMain, edited, card, past, stuck, ahead, shifts, yearly, measure } of chosen) {
+      if (bell || work || done || draft || held || heldMain || edited || card || past || stuck || ahead || shifts || yearly ||measure !== undefined || (fold && view === 'all')) continue
       place = `${name}, ${view}`
       await resize(WIDTHS[1])
       await go(route ?? goal)
@@ -1443,6 +1512,7 @@ async function scenario(url) {
   for (const each of chosen) if (each.held) await heldScreen(each)
   for (const each of chosen) if (each.heldMain) await heldMainScreen(each)
   for (const each of chosen) if (each.edited) await editedScreen(each)
+  for (const each of chosen) if (each.card) await cardScreen(each)
   for (const each of chosen) if (each.past) await pastScreen(each)
   for (const each of chosen) if (each.stuck) await stuckScreen(each)
   for (const each of chosen) if (each.ahead) await aheadScreen(each)

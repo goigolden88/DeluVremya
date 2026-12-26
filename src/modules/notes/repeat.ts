@@ -25,6 +25,7 @@ import {
   weekStart,
   type DateStr,
 } from '../../shared/core/dates.ts'
+import { applyEdit, type Edited, type EditOptions } from '../../shared/core/edited.ts'
 import type { Note, NoteRepeat } from '../../app/model.ts'
 import { compareNotes } from './inbox.ts'
 import { ahead, dayPlan, planLoad, withoutMain, type DayGroup, type PlanLoad } from './plan.ts'
@@ -348,10 +349,12 @@ function sameRule(a: NoteRepeat | undefined, b: NoteRepeat | undefined): boolean
  */
 function returnedToday(before: Note, after: Note, notes: readonly Note[], today: DateStr): Note[] {
   const rule = ruleOf(after)
-  const old = ruleOf(before)
+  const old = before.deleted ? null : ruleOf(before)
   if (rule === null || !fallsOn(rule, today) || (old !== null && fallsOn(old, today))) return []
   const id = occurrenceId(after.id, today)
-  if (!notes.some((note) => note.id === id && note.deleted)) return []
+  const removed = notes.find((note) => note.id === id && note.deleted)
+  // Возвращают остановленный повтор — с ним и пункт, убранный остановкой, но не удалённый рукой раньше.
+  if (!removed || (before.deleted && removed.updatedAt < before.updatedAt)) return []
   const item = occurrence(after, today)
   return [dayPlan(notes, today).main === null ? item : withoutMain(item)]
 }
@@ -393,6 +396,25 @@ export function editPattern(before: Note, after: Note, notes: readonly Note[], t
   changed.push(...returnedToday(before, after, notes, today))
 
   return after === before ? changed : [after, ...changed]
+}
+
+/**
+ * «Сохранить» в карточке повтора — поверх свежих записей (Р-135): изменённое
+ * поле ложится на образец, какой лежит сейчас, и от него же — пунктам.
+ * `fresh` — вместе с удалёнными. Повтор остановили там — `gone`, писать нечего:
+ * ни его, ни пункта; `revive` — человек согласился вернуть.
+ */
+export function amendPattern(
+  fresh: readonly Note[],
+  opened: Note,
+  edited: Note,
+  today: DateStr,
+  options: EditOptions<Note> = {},
+): { result: Edited<Note>; records: Note[] } {
+  const lying = fresh.find((note) => note.id === opened.id)
+  const result = applyEdit(lying, opened, edited, options)
+  if (result.kind === 'gone') return { result, records: [] }
+  return { result, records: lying ? editPattern(lying, result.record, fresh, today) : [result.record] }
 }
 
 /**

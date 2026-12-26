@@ -11,6 +11,7 @@ import {
   moveTemplate,
   NAME_PROBLEM_TEXT,
   readDraft,
+  readEdited,
   templateNameProblem,
   templatesOf,
   withDraftMain,
@@ -52,6 +53,28 @@ describe('шаблоны в порядке кнопок', () => {
     expect(createTemplate([], ' Рабочий ', []).order).toBe(0)
     const made = createTemplate([template('a', { order: 4 }), template('b', { order: 9, deleted: true })], 'Выходной', [])
     expect(made).toMatchObject({ name: 'Выходной', order: 5 })
+  })
+})
+
+describe('правка поверх свежего шаблона — Р-135', () => {
+  const opened = template('a', { name: 'Рабочий', items: [{ title: 'Почта' }, { title: 'Зарядка', estMin: 15 }] })
+  const start = draftOf(opened)
+
+  it('набран список — в правке только он', () => {
+    const draft = { ...start, items: start.items.slice(1) }
+    expect(readEdited({ opened, start, draft }, opened, [opened])).toEqual({
+      edited: { ...opened, items: [{ title: 'Зарядка', estMin: 15 }] },
+    })
+  })
+
+  it('название не трогали, а прежнее после переименования занял другой — не помеха', () => {
+    const live = { ...opened, name: 'Будни' }
+    const other = template('b', { name: 'Рабочий' })
+    const draft = { ...start, items: start.items.slice(1) }
+    expect(readEdited({ opened, start, draft }, live, [live, other])).toMatchObject({ edited: { name: 'Рабочий' } })
+    expect(readEdited({ opened, start, draft: { ...start, name: 'рабочий' } }, live, [live, other])).toEqual({
+      error: NAME_PROBLEM_TEXT.taken,
+    })
   })
 })
 

@@ -2,9 +2,12 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { db } from '../../app/core.ts'
 import type { DayTemplate } from '../../app/model.ts'
-import { differs } from '../../shared/ui/leave.ts'
+import type { Edited } from '../../shared/core/edited.ts'
+import { EditedNote } from '../../shared/ui/EditedNote.tsx'
 import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
-import { Card, useCards, type Cards } from '../../ui/card.ts'
+import { Card, useCards, useTyped, type Cards } from '../../ui/card.ts'
+import { useFollowing } from '../../ui/following.ts'
+import { withOpened, type OpenedRow } from '../../ui/openedRow.ts'
 import { quoted } from '../../ui/screenNames.ts'
 import { useScreenNames } from '../../ui/useScreenNames.ts'
 import { durationText, itemsText } from './labels.ts'
@@ -12,7 +15,7 @@ import {
   draftOf,
   moveDraftItem,
   moveTemplate,
-  readDraft,
+  readEdited,
   templatesOf,
   withDraftMain,
   type ItemDraft,
@@ -32,9 +35,11 @@ function describe(error: unknown): string {
 export function Templates() {
   const read = useTemplates()
   const names = useScreenNames()
-  const [openId, setOpenId] = useState<string | null>(null)
-  const cards = useCards(() => setOpenId(null))
+  const [opened, setOpened] = useState<OpenedRow<DayTemplate> | null>(null)
+  const { cards, typed } = useTyped(useCards(() => setOpened(null)))
   const list = templatesOf(read.templates ?? [])
+  // Набрано, а шаблон удалили в другом окне — строка остаётся: спросить может только форма (Р-135).
+  const rows = withOpened(list, opened && typed ? [opened] : [])
 
   return (
     <>
@@ -51,7 +56,7 @@ export function Templates() {
       </header>
 
       {read.error && <p className="error">Шаблоны не прочитались: {read.error}</p>}
-      {read.templates !== null && list.length === 0 && (
+      {read.templates !== null && rows.length === 0 && (
         <p className="stub">
           Шаблонов пока нет. Заводятся на экране {quoted(names.today)}: соберите план дня и нажмите «Сохранить
           план как шаблон».
@@ -60,16 +65,19 @@ export function Templates() {
 
       <section className="block">
         <ul className="plain">
-          {list.map((template, index) => (
+          {rows.map((template, index) => (
             <TemplateRow
               key={template.id}
-              template={template}
+              template={list.includes(template) ? template : { ...template, deleted: true }}
               templates={list}
               first={index === 0}
-              last={index === list.length - 1}
-              open={openId === template.id}
+              last={index === rows.length - 1}
+              open={opened?.record.id === template.id}
               cards={cards}
-              onToggle={() => cards.ask(() => setOpenId(openId === template.id ? null : template.id))}
+              onToggle={() =>
+                cards.ask(() => setOpened(opened?.record.id === template.id ? null : { record: template, at: index }))
+              }
+              onClose={() => setOpened(null)}
             />
           ))}
         </ul>
@@ -86,6 +94,7 @@ function TemplateRow({
   open,
   cards,
   onToggle,
+  onClose,
 }: {
   template: DayTemplate
   templates: DayTemplate[]
@@ -95,16 +104,18 @@ function TemplateRow({
   /** Счёт набранного у списка, который держит открытую карточку (Р-132). */
   cards: Cards
   onToggle: () => void
+  /** Закрыть карточку без вопроса: шаблон удалили. */
+  onClose: () => void
 }) {
   const [saved, setSaved] = useState(false)
   const [error, setError] = useState('')
 
-  // Порядок шаблонов между собой — порядок кнопок на «Сегодня» (Р-75). Перестановка
-  // меняет время правки, и открытая правка создаётся заново: набранное — сначала вопрос.
+  // Порядок шаблонов между собой — порядок кнопок на «Сегодня» (Р-75). О набранном
+  // перестановка спрашивает, как и прочее, что трогает строку (Р-132).
   async function move(step: -1 | 1) {
     setError('')
     try {
-      await db.putMany('templates', moveTemplate(templates, template.id, step))
+      await db.updateMany('templates', (fresh) => moveTemplate(fresh, template.id, step))
     } catch (failure) {
       setError(describe(failure))
     }
@@ -142,45 +153,56 @@ function TemplateRow({
       </div>
       {saved && <p className="muted">Сохранено</p>}
       {error && <p className="error">Не записалось: {error}</p>}
-      {/* Ключ — время правки: сохранённое или приехавшее с другого устройства
-          пересобирает правку с нуля, а не держит старый черновик. */}
       {open && (
         <Card cards={cards}>
-          <TemplateEditor key={template.updatedAt} template={template} templates={templates} onSaved={() => setSaved(true)} />
+          <TemplateEditor template={template} templates={templates} onSaved={setSaved} onClose={onClose} />
         </Card>
       )}
     </li>
   )
 }
 
+/**
+ * Правка шаблона (Р-135): нетронутая идёт за записью, набранное остаётся.
+ * Название и список пунктов — два поля; список пишется целиком — слить два
+ * списка по строкам, не угадывая, нельзя.
+ */
 function TemplateEditor({
   template,
   templates,
   onSaved,
+  onClose,
 }: {
   template: DayTemplate
   templates: DayTemplate[]
-  onSaved: () => void
+  /** «Сохранено» над формой: `false` — снова сохраняем, прежнее не в счёт. */
+  onSaved: (saved: boolean) => void
+  onClose: () => void
 }) {
-  const [draft, setDraft] = useState<TemplateDraft>(() => draftOf(template))
-  useUnsaved(differs(draftOf(template), draft))
+  const form = useFollowing<DayTemplate, TemplateDraft>(template, draftOf, !template.deleted)
+  const { draft } = form
+  useUnsaved(form.dirty)
   const [error, setError] = useState('')
+  const [answer, setAnswer] = useState<Edited<DayTemplate> | null>(null)
 
-  const setItems = (change: (items: ItemDraft[]) => ItemDraft[]) =>
-    setDraft((prev) => ({ ...prev, items: change(prev.items) }))
+  const setItems = (change: (items: ItemDraft[]) => ItemDraft[]) => form.set({ ...draft, items: change(draft.items) })
   const setItem = (index: number, patch: Partial<ItemDraft>) =>
     setItems((items) => items.map((each, at) => (at === index ? { ...each, ...patch } : each)))
 
-  async function save() {
-    const read = readDraft(draft, templates, template.id)
+  async function save(revive = false) {
+    setAnswer(null)
+    onSaved(false)
+    const read = readEdited(form, template, templates)
     if ('error' in read) {
       setError(read.error)
       return
     }
     setError('')
     try {
-      await db.put('templates', { ...template, name: read.name, items: read.items })
-      onSaved()
+      const saved = await db.putEdited('templates', form.opened, read.edited, { revive })
+      if (saved.kind !== 'gone') form.written(saved.record, draft)
+      if (saved.kind === 'saved') onSaved(true)
+      setAnswer(saved)
     } catch (failure) {
       setError(describe(failure))
     }
@@ -190,6 +212,7 @@ function TemplateEditor({
     if (!window.confirm(`Удалить шаблон «${template.name}»? Пункты, которые он уже поставил в план, останутся.`)) return
     try {
       await db.remove('templates', template.id)
+      onClose()
     } catch (failure) {
       setError(describe(failure))
     }
@@ -210,10 +233,7 @@ function TemplateEditor({
         <input
           name="template-name"
           value={draft.name}
-          onChange={(event) => {
-            const name = event.target.value
-            setDraft((prev) => ({ ...prev, name }))
-          }}
+          onChange={(event) => form.set({ ...draft, name: event.target.value })}
         />
       </label>
 
@@ -286,6 +306,15 @@ function TemplateEditor({
       </button>
 
       {error && <p className="error">{error}</p>}
+      <EditedNote
+        result={answer}
+        names={{ name: 'название', items: 'пункты' }}
+        onRevive={() => void save(true)}
+        onClose={() => {
+          setAnswer(null)
+          if (answer?.kind === 'gone') onClose()
+        }}
+      />
       <div className="form__actions">
         <button type="button" className="btn btn--danger" onClick={() => void remove()}>
           Удалить шаблон

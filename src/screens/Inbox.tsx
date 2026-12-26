@@ -31,6 +31,7 @@ import {
   SOMEDAY_TITLE,
   UNSORTED_TITLE,
 } from '../modules/notes/labels.ts'
+import { liveOf, placed, useHeldNote } from '../modules/notes/heldNote.ts'
 import { noteAnchor, NoteItem } from '../modules/notes/NoteItem.tsx'
 import { plannedCount, withPlan } from '../modules/notes/plan.ts'
 import { draftOfRule, patternLine, patternsOf, stopPattern, type RuleDraft } from '../modules/notes/repeat.ts'
@@ -40,7 +41,7 @@ import { useNotes } from '../modules/notes/useNotes.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
 import { differs } from '../shared/ui/leave.ts'
 import { useUnsaved } from '../shared/ui/useUnsaved.ts'
-import { useCards } from '../ui/card.ts'
+import { useCards, useTyped } from '../ui/card.ts'
 import { monthFoldedByDefault } from '../shared/ui/monthFold.ts'
 import { useScreenNames } from '../ui/useScreenNames.ts'
 import { useToday } from '../shared/ui/useToday.ts'
@@ -99,7 +100,7 @@ export function Inbox() {
   const [only, setOnly] = useState<NoteKind | null>(null)
   const [openId, setOpenId] = useState<string | null>(null)
   /** Набранное в открытой карточке: то, что её закроет или перенесёт, спрашивает до записи (Р-132). */
-  const cards = useCards(() => setOpenId(null))
+  const { cards, typed } = useTyped(useCards(() => setOpenId(null)))
   /** Последнее «Сделано» — его снимает «Отменить». */
   const [finished, setFinished] = useState<Note | null>(null)
   /** Последнее «В план» — его тоже снимает «Отменить». */
@@ -107,6 +108,8 @@ export function Inbox() {
   /** Последний повтор, поставленный при записи, — «Отменить» убирает его целиком. */
   const [repeated, setRepeated] = useState<Note | null>(null)
   const read = useNotes()
+  /** Открытая карточка: правка из соседнего окна её с места не сдвигает (Р-135). */
+  const held = useHeldNote(read, openId, typed)
   const reviews = useReviews()
   const names = useScreenNames()
   const today = useToday()
@@ -227,7 +230,7 @@ export function Inbox() {
   async function finish(note: Note) {
     setError('')
     try {
-      setFinished(await db.put('notes', markDone(note, today)))
+      setFinished(await db.update('notes', note.id, (fresh) => markDone(fresh, today)))
       setPlanned(null)
       setRepeated(null)
       setOpenId(null)
@@ -240,7 +243,7 @@ export function Inbox() {
     if (!finished) return
     setError('')
     try {
-      await db.put('notes', reopen(finished))
+      await db.update('notes', finished.id, reopen)
       setFinished(null)
     } catch (failure) {
       setError(describe(failure))
@@ -249,10 +252,10 @@ export function Inbox() {
 
   // Дело уходит из неразобранного в план дня или на период (Р-37, Р-101) —
   // отклик с «Отменить»; «Отменить» снимает и период.
-  async function plan(next: Note) {
+  async function plan(note: Note, change: (fresh: Note) => Note | null) {
     setError('')
     try {
-      setPlanned(await db.put('notes', next))
+      setPlanned(await db.update('notes', note.id, change))
       setFinished(null)
       setRepeated(null)
       setOpenId(null)
@@ -265,7 +268,7 @@ export function Inbox() {
     if (!planned) return
     setError('')
     try {
-      await db.put('notes', withPlan(planned, null))
+      await db.update('notes', planned.id, (fresh) => withPlan(fresh, null))
       setPlanned(null)
     } catch (failure) {
       setError(describe(failure))
@@ -291,25 +294,30 @@ export function Inbox() {
   async function back(note: Note) {
     setError('')
     try {
-      await db.put('notes', fromSomeday(note))
+      await db.update('notes', note.id, fromSomeday)
     } catch (failure) {
       setError(describe(failure))
     }
   }
 
   const all = read.notes ?? []
-  const someday = somedayOf(all)
-  const repeats = patternsOf(all)
+  /** По ним строки и встают: открытая — на своём месте (Р-135). Сама строка показывает живую запись. */
+  const laid = placed(all, held)
+  const someday = somedayOf(laid)
+  const repeats = patternsOf(laid)
   const words = queryWords(query)
-  const goals = goalsOf(all)
+  const goals = goalsOf(laid)
   // У дела ищется и название его замысла: «испанский» находит его дела.
-  const fits = (note: Note) =>
+  const matches = (note: Note) =>
     note.kind === 'goal'
       ? matchesQuery(note, words)
       : (only === null || note.kind === only) && matchesQuery(note, words, goalOf(note, all)?.text)
+  // Открытую находит и прежний текст: новый, из соседнего окна, не уводит её из-под поиска.
+  const fits = (note: Note) =>
+    matches(note) || (held?.place.id === note.id && matches({ ...note, text: held.place.text }))
   const shownGoals = goals.filter(fits)
   // Наблюдения недели — итог, не разбор: в неразобранное не идут (Р-106).
-  const unsorted = inboxOf(all, observedIds(reviews.reviews ?? []))
+  const unsorted = inboxOf(laid, observedIds(reviews.reviews ?? []))
   const counts = kindCounts(unsorted)
   const waiting = plannedCount(all)
   const shown = unsorted.filter(fits)
@@ -324,19 +332,24 @@ export function Inbox() {
     else cards.ask(go)
   }
 
+  const choices = goalsOf(all)
   const item = (note: Note) => (
     <NoteItem
       key={note.id}
-      note={note}
+      note={liveOf(note, held)}
       notes={all}
-      goals={goals}
+      goals={choices}
       today={today}
       open={openId === note.id}
       cards={cards}
-      leaves={(next) => (next.kind === 'goal') !== (note.kind === 'goal') || !fits(next)}
+      leaves={(change) => {
+        const next = change(note)
+        return (next.kind === 'goal') !== (note.kind === 'goal') || !fits(next)
+      }}
       onToggle={() => toggle(note)}
+      onClose={() => setOpenId(null)}
       onDone={(done) => void finish(done)}
-      onPlan={(next) => void plan(next)}
+      onPlan={(each, change) => void plan(each, change)}
       onError={setError}
     />
   )
@@ -594,12 +607,12 @@ export function Inbox() {
                 {repeats.map((note) => (
                   <RepeatItem
                     key={note.id}
-                    pattern={note}
-                    notes={all}
+                    pattern={liveOf(note, held)}
                     today={today}
                     open={openId === note.id}
                     cards={cards}
                     onToggle={() => toggle(note)}
+                    onClose={() => setOpenId(null)}
                     onError={setError}
                     anchor={noteAnchor(note.id)}
                   />
