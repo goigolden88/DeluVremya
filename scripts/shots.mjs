@@ -88,6 +88,8 @@ const SCREENS = [
   { name: 'time-draft-reason', route: '/time?day=2025-01-12', draft: 'reason' },
   // Полночь прошла, а набран блок задним числом (Р-133), см. `heldScreen`.
   { name: 'time-held', route: '/time', held: true },
+  // То же на «Сегодня» (Р-136): набран отбой, прежний день — в одном блоке учёта, см. `heldMainScreen`.
+  { name: 'today-held', route: '/', heldMain: true },
   // Ответ формы блока, который тем временем поправили и удалили в другом окне (Р-134), см. `editedScreen`.
   { name: 'time-edited-over', route: '/time?day=2026-10-14', edited: 'over' },
   { name: 'time-edited-gone', route: '/time?day=2026-10-14', edited: 'gone' },
@@ -797,6 +799,45 @@ async function draftScreen({ name, route, draft }) {
   for (const part of ['из них по черновику', 'Записано по черновику']) if (!text.includes(part)) problem(`нет «${part}»`)
 }
 
+/** Переводит часы открытой страницы; о новом дне экран узнаёт, как после возврата из фона. */
+const clock = (now) => run(`(() => {
+  globalThis.Date = new Proxy(Date, {
+    construct: (target, args) => (args.length === 0 ? new target(${now}) : new target(...args)),
+  })
+  document.dispatchEvent(new Event('visibilitychange'))
+})()`)
+
+/**
+ * «Сегодня» после полуночи с набранным отбоем (Р-136): в шапке новый день,
+ * в блоке учёта — прежний, строка о нём и подпись кнопок. Потом «Уйти» и часы обратно.
+ */
+async function heldMainScreen({ name, route }) {
+  place = name
+  await resize(WIDTHS[1])
+  await go('/help')
+  await go(route)
+  const line = `document.querySelector('.day-sleep .plain-btn')`
+  await run(`${line}.click()`)
+  await quiet()
+  await run(`(() => {
+    const field = document.querySelector('input[name=mark-bed]')
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, '23:47')
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })()`)
+  await clock(Date.parse(NOW) + 24 * 60 * 60 * 1000)
+  await quiet()
+  const head = await run(`document.querySelector('.screen-head').innerText`)
+  if (!shown(head, '16 октября')) problem(`в шапке не новый день: «${head}»`)
+  const text = await run(`${line}.closest('section').innerText`)
+  for (const part of ['Наступил новый день', 'Кнопки записывают на 15 октября']) if (!shown(text, part)) problem(`в блоке учёта нет «${part}»`)
+  await pass(name, 'open', [320])
+  await run(`${line}.click()`)
+  await quiet()
+  await press('dialog.leave button', 'Уйти без сохранения')
+  await clock(Date.parse(NOW))
+  await quiet()
+}
+
 /**
  * «Учёт» после полуночи с набранным блоком (Р-133): день прежний, под шапкой —
  * строка о новом. Часы страницы — на сутки вперёд и потом обратно; набранное
@@ -813,12 +854,6 @@ async function heldScreen({ name, route }) {
     const field = document.querySelector('textarea[name=block-note]')
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, ${JSON.stringify(text)})
     field.dispatchEvent(new Event('input', { bubbles: true }))
-  })()`)
-  const clock = (now) => run(`(() => {
-    globalThis.Date = new Proxy(Date, {
-      construct: (target, args) => (args.length === 0 ? new target(${now}) : new target(...args)),
-    })
-    document.dispatchEvent(new Event('visibilitychange'))
   })()`)
   await fold(true)
   await quiet()
@@ -1450,8 +1485,8 @@ async function scenario(url) {
   const goal = chosen.some(({ route }) => route === null) ? await findGoal() : null
 
   for (const view of VIEWS) {
-    for (const { name, route, bell, fold, work, done, draft, held, edited, card, past, stuck, ahead, shifts, yearly, measure } of chosen) {
-      if (bell || work || done || draft || held || edited || card || past || stuck || ahead || shifts || yearly ||measure !== undefined || (fold && view === 'all')) continue
+    for (const { name, route, bell, fold, work, done, draft, held, heldMain, edited, card, past, stuck, ahead, shifts, yearly, measure } of chosen) {
+      if (bell || work || done || draft || held || heldMain || edited || card || past || stuck || ahead || shifts || yearly ||measure !== undefined || (fold && view === 'all')) continue
       place = `${name}, ${view}`
       await resize(WIDTHS[1])
       await go(route ?? goal)
@@ -1475,6 +1510,7 @@ async function scenario(url) {
   for (const each of marks) await doneScreen(each)
   for (const each of chosen) if (each.draft) await draftScreen(each)
   for (const each of chosen) if (each.held) await heldScreen(each)
+  for (const each of chosen) if (each.heldMain) await heldMainScreen(each)
   for (const each of chosen) if (each.edited) await editedScreen(each)
   for (const each of chosen) if (each.card) await cardScreen(each)
   for (const each of chosen) if (each.past) await pastScreen(each)

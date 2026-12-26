@@ -6532,8 +6532,8 @@ async function leaveMoreScenario() {
 /**
  * Полночь ждёт набранного (Р-133): часы страницы переводятся на сутки вперёд, и
  * экран узнаёт о новом дне, как после возврата из фона. «Учёт» — блок, особый
- * день, минуты остановки, — «Распорядок» и «Отменить» у «Вопроса недели».
- * Идёт последним: блок и распорядок пишет с завтрашней отметкой правки.
+ * день, минуты остановки, — блок учёта на «Сегодня» (Р-136), «Распорядок»
+ * и «Отменить» у «Вопроса недели». Идёт последним: блок и распорядок пишет с завтрашней отметкой правки.
  */
 async function midnightScenario() {
   const { value, press, type, submit, asked, quiet, stay, leave, stored } = leaving
@@ -6665,6 +6665,106 @@ async function midnightScenario() {
     '«К сегодняшнему дню» с удержанного дня: вопрос; «Остаться» — текст на месте, «Уйти» — новый день с пустой формой — Р-133',
     leaveAsked && isHeld(stayed[0]) && stayed[1] === 'Полночь: передумали' && isNow(gone[0], next) && gone[1] === '' && goneSilent,
     JSON.stringify([leaveAsked, ...stayed, ...gone]),
+  )
+  await clock(0)
+
+  // ─ «Сегодня»: держится один блок учёта (Р-136); шапка, план и вопрос недели — уже на новом дне.
+  const BED = 'input[name=mark-bed]'
+  const PLAN = '[name=plan-text]'
+  const LINE = '.day-sleep .plain-btn'
+  await go('/')
+  await waitFor(`document.querySelector(${JSON.stringify(LINE)})`, 5000)
+  const longDay = (date) =>
+    run(`new Date(${JSON.stringify(date)} + 'T12:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })`)
+  const [dayText, nextText] = [await longDay(day), await longDay(next)]
+  /** Что где стоит: дата экрана, строки блока учёта, отбой в форме (null — закрыта). */
+  const main = async () => {
+    const block = await run(`document.querySelector(${JSON.stringify(LINE)}).closest('section').innerText`)
+    return {
+      head: has(await head(), nextText) ? 'новый' : has(await head(), dayText) ? 'прежний' : 'иной',
+      held: has(block, HELD),
+      writing: has(block, `Кнопки записывают на ${dayText}`),
+      bed: await value(BED),
+    }
+  }
+  const isFree = (seen) => seen.head === 'новый' && !seen.held && !seen.writing
+  const isKept = (seen, bed) => seen.head === 'новый' && seen.held && seen.writing && seen.bed === bed
+  const openMark = async () => {
+    await run(`document.querySelector(${JSON.stringify(LINE)}).click()`)
+    await sleep(400)
+  }
+
+  // Набран отбой — в блоке прежний день; записан — в него, блок на новом.
+  const evening = await main()
+  await openMark()
+  await type(BED, '23:47')
+  await clock(1)
+  const waiting = await main()
+  // Кнопка категории пишет туда же, куда сказано в подписи; форму не трогает.
+  const known = new Set((await blocks()).map((each) => each.id))
+  await run(`document.querySelector('button.preset').click()`)
+  await sleep(700)
+  const tapped = (await blocks()).find((each) => !known.has(each.id))
+  await submit(BED)
+  const marked = await main()
+  const [mark, nextMark] = [await stored('sleep', `sleep:${day}`), await stored('sleep', `sleep:${next}`)]
+  check(
+    'полночь на «Сегодня» при набранном отбое: дата экрана новая, в блоке учёта прежний день, строка о нём и набранное; кнопка и «Сохранить» пишут в прежний, блок — на новом — Р-136',
+    evening.head === 'прежний' && !evening.held && isKept(waiting, '23:47') && tapped?.date === day &&
+      mark.bed === '23:47' && nextMark.id === undefined && isFree(marked) && marked.bed === null,
+    `${JSON.stringify([evening, waiting, marked])}; кнопка на ${tapped?.date}; отбой ${mark.bed}, на новом дне ${nextMark.bed}`,
+  )
+  await clock(0)
+
+  // Стёрли набранное или закрыли форму — блок сам на новом дне.
+  await openMark()
+  await type(BED, '23:15')
+  await clock(1)
+  const typedBack = await main()
+  await type(BED, '23:47')
+  const erased = await main()
+  await clock(0)
+  await openMark()
+  await type(BED, '23:15')
+  await clock(1)
+  await openMark()
+  const closeAsked = await asked()
+  await leave()
+  const shut = await main()
+  check(
+    'полночь на «Сегодня»: вернули отбой как был или закрыли форму («Уйти») — блок сразу на новом дне — Р-136',
+    typedBack.held && isFree(erased) && closeAsked && isFree(shut) && (await stored('sleep', `sleep:${day}`)).bed === '23:47',
+    JSON.stringify([typedBack, erased, closeAsked, shut]),
+  )
+  await clock(0)
+
+  // Соседи друг друга не держат: набранный пункт плана — блок учёта на новом дне; набранный отбой — план на новом.
+  await type(PLAN, 'Полночь: новый пункт')
+  await clock(1)
+  const nearPlan = [await main(), await value(PLAN)]
+  await clock(0)
+  await openMark()
+  await type(BED, '23:15')
+  await clock(1)
+  const nearSleep = await main()
+  await submit(PLAN)
+  const planned = JSON.parse(await run(`new Promise((done) => {
+    const request = indexedDB.open('deluvremya')
+    request.onsuccess = () => {
+      const found = request.result.transaction('notes').objectStore('notes').getAll()
+      found.onsuccess = () => {
+        request.result.close()
+        done(JSON.stringify(found.result.find((each) => each.text === 'Полночь: новый пункт') ?? {}))
+      }
+    }
+  })`))
+  const afterPlan = await main()
+  await type(BED, '23:47')
+  check(
+    'полночь на «Сегодня»: набранный пункт плана блок учёта не держит, набранный отбой — план: пункт лёг в новый день — Р-136',
+    isFree(nearPlan[0]) && nearPlan[1] === 'Полночь: новый пункт' && isKept(nearSleep, '23:15') &&
+      planned.plannedFor === next && isKept(afterPlan, '23:15') && isFree(await main()),
+    `${JSON.stringify([...nearPlan, nearSleep, afterPlan])}; пункт на ${planned.plannedFor}`,
   )
   await clock(0)
 

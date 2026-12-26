@@ -27,6 +27,7 @@ import {
   blocksWord,
   CLEAR_DAY,
   clearDayConfirm,
+  DAY_HELD,
   FEWER_PRESETS,
   formatMinutes,
   morePresetsLabel,
@@ -59,6 +60,7 @@ function describe(error: unknown): string {
  * только петлёй «записал → увидел» (03-План, логика порядка).
  *
  * `compact` — на «Сегодня»: кнопки, идущий таймер и итог, без остального.
+ * Шапки со своим днём у него там нет, и об удержанном дне говорит он сам (Р-136).
  */
 export function TimeDay({
   day,
@@ -217,6 +219,8 @@ export function TimeDay({
     <>
       <section className="block">
         {compact && <TimerLine timer={timer} categories={catalog.categories} />}
+        {/* На «Сегодня» прошлый день — только удержанный (Р-136); на «Учёте» строка под шапкой. */}
+        {compact && !isToday && <p>{DAY_HELD}</p>}
         {!isToday && <p className="muted">{writingFor(day)}</p>}
 
         {lines.length === 0 ? (
@@ -260,9 +264,10 @@ export function TimeDay({
         {/* Подъём и отбой дня — рядом с «неучтено», которое от них считается (Р-96). */}
         {sleep.status === 'failed' && <p className="error">Распорядок не прочитался: {sleep.error}</p>}
         {sleep.status === 'ready' && <DaySleep records={sleep.records} day={day} today={today} />}
-        {/* На «Сегодня» от черновика — только ссылки на него (Р-120). */}
+        {/* На «Сегодня» от черновика — только ссылки на него (Р-120). «Сегодня» и «вчера»
+            в них — настоящие, и когда показан удержанный день: туда они и ведут. */}
         {compact && sleep.status === 'ready' && (
-          <DraftLinks blocks={time.blocks} categories={catalog.categories} sleep={sleep.records} day={day} />
+          <DraftLinks blocks={time.blocks} categories={catalog.categories} sleep={sleep.records} day={today} />
         )}
       </section>
 
