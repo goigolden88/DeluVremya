@@ -18,7 +18,7 @@ export const config: AppConfig<StoreRecord> = {
 
   // Своё имя, не 'dnevniki': все приложения семьи живут на одном origin
   // goigolden88.github.io, а IndexedDB общая на origin и различается только
-  // именем базы (02-Архитектура, «Локальное хранилище»). Не меняется никогда.
+  // именем базы (02-Хранение, «Локальное хранилище»). Не меняется никогда.
   dbName: 'deluvremya',
 
   schemaVersion: SCHEMA_VERSION,
@@ -50,7 +50,7 @@ export const config: AppConfig<StoreRecord> = {
     work: [],
   },
 
-  // 02-Архитектура, «Раскладка данных в репозитории».
+  // 02-Хранение, «Раскладка данных в репозитории».
   places: {
     categories: { split: 'none', path: 'categories.json' },
     presets: { split: 'none', path: 'presets.json' },

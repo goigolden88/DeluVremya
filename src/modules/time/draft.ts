@@ -10,7 +10,7 @@
  *
  * `BlockDraft` в `retro.ts` — другое: поля формы.
  *
- * Чистые функции, без React и без базы (02-Архитектура, «Структура кода»).
+ * Чистые функции, без React и без базы (02-Код, «Структура кода»).
  */
 
 import { addDays, nowIso, plural, type DateStr } from '../../shared/core/dates.ts'
