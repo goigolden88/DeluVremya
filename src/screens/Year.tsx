@@ -5,7 +5,7 @@ import { PeriodNorms } from '../modules/time/Period.tsx'
 import { YearTime } from '../modules/time/YearTime.tsx'
 import { useScreenNames } from '../ui/useScreenNames.ts'
 import { useToday } from '../shared/ui/useToday.ts'
-import { monthChoices, runningText, viewedYear, yearChoices } from './period.ts'
+import { monthChoices, runningText, viewedYear, yearChoices, yearText } from './period.ts'
 import { useRecordDates } from './useRecordDates.ts'
 
 /** Адрес итогов месяца — у экрана, а не у модуля: модули маршрутов не знают. */
@@ -38,7 +38,7 @@ export function Year() {
             type="button"
             className="icon-btn"
             aria-label="Предыдущий год"
-            onClick={() => setParams({ y: String(year - 1) })}
+            onClick={() => setParams({ y: yearText(year - 1) })}
           >
             ‹
           </button>
@@ -47,12 +47,12 @@ export function Year() {
             name="year"
             className="day-nav__date"
             aria-label="Выбрать год"
-            value={String(year)}
+            value={yearText(year)}
             onChange={(event) => setParams({ y: event.target.value })}
           >
             {years.map((each) => (
-              <option key={each} value={String(each)}>
-                {each}
+              <option key={each} value={yearText(each)}>
+                {yearText(each)}
               </option>
             ))}
           </select>
@@ -61,7 +61,7 @@ export function Year() {
             className="icon-btn"
             aria-label="Следующий год"
             disabled={year >= Number(today.slice(0, 4))}
-            onClick={() => setParams({ y: String(year + 1) })}
+            onClick={() => setParams({ y: yearText(year + 1) })}
           >
             ›
           </button>

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { RecordKind } from '../app/model.ts'
-import { exportSpan, monthChoices, monthTitle, yearChoices } from './period.ts'
+import { exportSpan, monthChoices, monthTitle, yearChoices, yearText } from './period.ts'
 import { useRecordDates } from './useRecordDates.ts'
 import { Link } from 'react-router-dom'
 import { CHANGES } from '../changes.ts'
@@ -398,8 +398,8 @@ function DataTransfer({ onChanged }: { onChanged: () => Promise<void> }) {
           <select name="md-period" value={span} onChange={(event) => setSpan(event.target.value)}>
             <option value="">За всё время</option>
             {yearChoices(months).map((year) => (
-              <option key={`y:${year}`} value={`y:${year}`}>
-                {year} год
+              <option key={`y:${year}`} value={`y:${yearText(year)}`}>
+                {yearText(year)} год
               </option>
             ))}
             {months.map((month) => (

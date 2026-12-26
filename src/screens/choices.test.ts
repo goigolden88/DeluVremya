@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { exportSpan, monthChoices, yearChoices } from './period.ts'
+import { exportSpan, monthChoices, viewedYear, yearChoices, yearText } from './period.ts'
 
 describe('выбор месяца и года — Р-77', () => {
   it('от первого месяца с записями до текущего, свежие сверху; кривое и будущее не в счёт', () => {
@@ -27,5 +27,12 @@ describe('период выгрузки — Р-79', () => {
     expect(exportSpan('m:2026-02')).toEqual({ period: { from: '2026-02-01', to: '2026-02-28' }, label: 'февраль 2026' })
     expect(exportSpan('m:2026-13')).toBeNull()
     expect(exportSpan('y:двадцать')).toBeNull()
+  })
+
+  it('год с опечаткой, 0202, — четырьмя знаками: и выгрузка, и адрес «Итогов года» читают его, а не всё время и нынешний', () => {
+    const [year = 0] = yearChoices(monthChoices(['0202-05-01'], '0202-06-10'))
+    expect(yearText(year)).toBe('0202')
+    expect(exportSpan(`y:${yearText(year)}`)).toEqual({ period: { from: '0202-01-01', to: '0202-12-31' }, label: '0202 год' })
+    expect(viewedYear(yearText(year), '2026-12-26')).toBe(202)
   })
 })
