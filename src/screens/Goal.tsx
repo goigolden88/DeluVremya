@@ -15,12 +15,15 @@ import {
   goalTitle,
   goalVision,
 } from '../modules/notes/goal.ts'
-import { compareNotes, goalProgress, groupByMonth, markDone, queryWords, reopen, withGoal, withText } from '../modules/notes/inbox.ts'
+import { compareNotes, goalProgress, groupByMonth, markDone, queryWords, reopen, withGoal } from '../modules/notes/inbox.ts'
 import { DONE_LABELS, doneLine, firstLine, KIND_NAMES, monthHeading, progressText, savedLine } from '../modules/notes/labels.ts'
+import { NoteText, useNoteText } from '../modules/notes/NoteText.tsx'
 import { useNotes } from '../modules/notes/useNotes.ts'
+import type { DateStr } from '../shared/core/dates.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
 import { differs } from '../shared/ui/leave.ts'
 import { useUnsaved } from '../shared/ui/useUnsaved.ts'
+import { Card, useCards, useTyped } from '../ui/card.ts'
 import { useScreenNames } from '../ui/useScreenNames.ts'
 import { useToday } from '../shared/ui/useToday.ts'
 import { observedIds } from './review.ts'
@@ -63,12 +66,20 @@ export function Goal() {
   /** Последнее «Открепить» — запись уже без замысла; его снимает «Отменить». */
   const [detached, setDetached] = useState<Note | null>(null)
   const [error, setError] = useState('')
+  /** Набранное в «Править замысел». */
+  const { cards, typed } = useTyped(useCards(() => undefined))
+  /** Замысел, каким его видели: удалённый там не уносит с экрана набранное (Р-135). */
+  const [seen, setSeen] = useState<Note | null>(null)
+  const found = findGoal(id, read.notes ?? [])
+  if (found !== null && found !== seen) setSeen(found)
 
   if (read.error) return <p className="error">Записи не прочитались: {read.error}</p>
   if (read.notes === null) return null
 
   const all = read.notes
-  const goal = findGoal(id, all)
+  const kept = seen?.id === id && (typed || (adding !== null && differs('', text))) ? seen : null
+  // Стал другим видом — запись есть, и текст ей записать можно; нет её — с меткой.
+  const goal = found ?? (kept && (all.find((note) => note.id === id) ?? { ...kept, deleted: true }))
   if (goal === null) {
     return (
       <>
@@ -119,7 +130,7 @@ export function Goal() {
     setSaved('')
     setError('')
     try {
-      const next = await db.put('notes', withGoal(note, to))
+      const next = await db.update('notes', note.id, (fresh) => withGoal(fresh, to))
       if (to !== null) {
         setPicking(false)
         setQuery('')
@@ -137,27 +148,19 @@ export function Goal() {
     if (!undetachable) return
     setError('')
     try {
-      await db.put('notes', withGoal(undetachable, goalId))
+      await db.update('notes', undetachable.id, (fresh) => withGoal(fresh, goalId))
       setDetached(null)
     } catch (failure) {
       setError(describe(failure))
     }
   }
 
-  async function finish(note: Note) {
-    setError('')
-    try {
-      setFinished(await db.put('notes', markDone(note, today)))
-    } catch (failure) {
-      setError(describe(failure))
-    }
-  }
 
   async function undo() {
     if (!finished) return
     setError('')
     try {
-      await db.put('notes', reopen(finished))
+      await db.update('notes', finished.id, reopen)
       setFinished(null)
     } catch (failure) {
       setError(describe(failure))
@@ -177,7 +180,9 @@ export function Goal() {
 
       {/* Правка — та же, что в карточке на «Заметках»: текст кнопкой, «Достигнут». */}
       <Fold id="goal:edit" title="Править замысел" folded>
-        <GoalEdit key={goal.id} goal={goal} onDone={(note) => void finish(note)} onError={setError} />
+        <Card cards={cards}>
+          <GoalEdit key={goal.id} goal={goal} today={today} onDone={setFinished} onError={setError} />
+        </Card>
       </Fold>
 
       {finished && (
@@ -416,38 +421,38 @@ function AttachPicker({
 }
 
 /** Текст замысла и «Достигнут» — как в его карточке на «Заметках». */
-function GoalEdit({ goal, onDone, onError }: { goal: Note; onDone: (note: Note) => void; onError: (message: string) => void }) {
-  const [text, setText] = useState(goal.text)
-  useUnsaved(differs(goal.text, text))
-  const edited = withText(goal, text)
+function GoalEdit({
+  goal,
+  today,
+  onDone,
+  onError,
+}: {
+  goal: Note
+  today: DateStr
+  /** «Достигнут» записано: отклик с «Отменить» — у экрана. */
+  onDone: (note: Note) => void
+  onError: (message: string) => void
+}) {
+  const text = useNoteText(goal, { onError })
+  useUnsaved(text.dirty)
   const done = DONE_LABELS.goal
 
-  async function save(next: Note) {
-    try {
-      await db.put('notes', next)
-    } catch (failure) {
-      onError(describe(failure))
-    }
+  async function finish() {
+    onError('')
+    const next = await text.touch((fresh) => markDone(fresh, today))
+    if (next) onDone(next)
   }
 
   return (
     <div className="form">
-      <label className="field">
-        <span>Текст: первая строка — название, дальше — видение</span>
-        <textarea name="goal-text" rows={6} value={text} onChange={(event) => setText(event.target.value)} />
-      </label>
-      <div className="row row--wrap">
-        {edited !== null && edited !== goal && (
-          <button type="button" className="btn" onClick={() => void save(edited)}>
-            Сохранить текст
-          </button>
-        )}
-        {done && goal.status === 'open' && (
-          <button type="button" className="btn" onClick={() => onDone(goal)}>
+      <NoteText form={text} name="goal-text" rows={6} label="Текст: первая строка — название, дальше — видение" />
+      {done && goal.status === 'open' && (
+        <div className="row row--wrap">
+          <button type="button" className="btn" onClick={() => void finish()}>
             {done}
           </button>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   )
 }

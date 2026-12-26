@@ -5,9 +5,10 @@ import type { Note } from '../../app/model.ts'
 import { differs } from '../../shared/ui/leave.ts'
 import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
 import { Card, type Cards } from '../../ui/card.ts'
-import { markDone, reopen, withText } from './inbox.ts'
+import { markDone, reopen } from './inbox.ts'
 import { deleteConfirm, durationText, MOVE_TITLE, shortText, SPAN_ERROR, spanText, TO_UNSORTED } from './labels.ts'
-import { changesList, ESTIMATE_CHOICES, readEstimate,spanEnd, withEstimate, withPlan, withSpan } from './plan.ts'
+import { NoteText, useNoteText } from './NoteText.tsx'
+import { changesList, ESTIMATE_CHOICES, readEstimate, spanEnd, withEstimate, withPlan, withSpan } from './plan.ts'
 import { patternIdOf } from './repeat.ts'
 import { RepeatOrigin, RepeatSetup } from './Repeat.tsx'
 
@@ -74,7 +75,7 @@ function MoveButtons({
 }) {
   async function move(day: DateStr | null) {
     try {
-      await db.put('notes', withPlan(note, day))
+      await db.update('notes', note.id, (fresh) => withPlan(fresh, day))
       onMoved?.()
     } catch (failure) {
       onError(describe(failure))
@@ -102,6 +103,8 @@ type RowProps = {
   /** Счёт набранного у списка, который держит открытую карточку (Р-132). */
   cards: Cards
   onToggle: () => void
+  /** Закрыть карточку без вопроса: запись удалили. */
+  onClose: () => void
   onError: (message: string) => void
   /** Галочка «сделано» в строке — у пунктов сегодняшнего дня и сделанного вне плана. */
   check?: boolean
@@ -134,6 +137,7 @@ export function PlanRow({
   open,
   cards,
   onToggle,
+  onClose,
   onError,
   check = false,
   main = false,
@@ -156,10 +160,9 @@ export function PlanRow({
   const ask = (go: () => void) => (open ? cards.ask(go) : go())
 
   async function toggleDone() {
-    const next = done ? reopen(note) : markDone(note, today)
     try {
-      await db.put('notes', next)
-      onMarked?.(next)
+      const next = await db.update('notes', note.id, (fresh) => (done ? reopen(fresh) : markDone(fresh, today)))
+      if (next) onMarked?.(next)
     } catch (failure) {
       onError(describe(failure))
     }
@@ -223,6 +226,7 @@ export function PlanRow({
             place={place}
             pattern={pattern}
             cards={cards}
+            onClose={onClose}
             onError={onError}
             onMarked={onMarked}
           />
@@ -235,7 +239,8 @@ export function PlanRow({
 /**
  * Карточка пункта: текст, оценка, другой день, возврат в неразобранное,
  * «Повторять» — или, у пункта повтора, откуда он (Р-107), — «Сделано»,
- * где в строке нет галочки, и «Удалить».
+ * где в строке нет галочки, и «Удалить». Пишется своё поле поверх свежей
+ * записи (Р-135).
  */
 function PlanCard({
   note,
@@ -244,6 +249,7 @@ function PlanCard({
   place,
   pattern,
   cards,
+  onClose,
   onError,
   onMarked,
 }: {
@@ -253,71 +259,59 @@ function PlanCard({
   place?: Place | undefined
   pattern: Note | null
   cards: Cards
+  onClose: () => void
   onError: (message: string) => void
   onMarked?: ((note: Note) => void) | undefined
 }) {
-  const [text, setText] = useState(note.text)
+  const text = useNoteText(note, { onError, onGone: onClose })
   const [estimate, setEstimate] = useState('')
   const [estimateError, setEstimateError] = useState('')
   const [spanError, setSpanError] = useState('')
   // Отвергнутая оценка остаётся в поле — и считается набранной.
-  useUnsaved(differs(note.text, text) || differs('', estimate))
-  const edited = withText(note, text)
+  useUnsaved(text.dirty || differs('', estimate))
   const isOpen = note.status === 'open'
   // Первый и последний день периода; у кривого дня плана периода не выбрать.
   const from = note.plannedFor !== null && isDateStr(note.plannedFor) ? note.plannedFor : null
   const to = spanEnd(note)
 
-  async function save(next: Note) {
-    if (next === note) return
-    try {
-      await db.put('notes', next)
-      if (next.status !== note.status) onMarked?.(next)
-    } catch (failure) {
-      onError(describe(failure))
-    }
+  async function finish() {
+    const next = await text.touch((fresh) => markDone(fresh, today))
+    if (next) onMarked?.(next)
   }
 
   /** Срок: у обычного пункта карточка на месте, у главного и у хвоста — переезжает (Р-132). */
   function saveSpan(day: DateStr | null) {
-    const next = withSpan(note, day)
-    if (changesList(note, next, today)) cards.ask(() => void save(next))
-    else void save(next)
+    const go = () => void text.touch((fresh) => withSpan(fresh, day))
+    if (changesList(note, withSpan(note, day), today)) cards.ask(go)
+    else go()
   }
 
   async function remove() {
     if (!window.confirm(deleteConfirm(note.text))) return
     try {
       await db.remove('notes', note.id)
+      onClose()
     } catch (failure) {
       onError(describe(failure))
     }
   }
 
-  function saveEstimate() {
+  const putEstimate = (minutes: number | null) => text.touch((fresh) => withEstimate(fresh, minutes))
+
+  async function saveEstimate() {
     const read = readEstimate(estimate)
     if ('error' in read) {
       setEstimateError(read.error)
       return
     }
     setEstimateError('')
-    setEstimate('')
-    void save(withEstimate(note, read.minutes))
+    // Не записалось — набранное остаётся; дописанное, пока писалось, — тоже.
+    if (await putEstimate(read.minutes)) setEstimate((now) => (now === estimate ? '' : now))
   }
 
   return (
     <div className="form plan-card">
-      <label className="field">
-        <span>Текст</span>
-        <textarea name="plan-note-text" rows={2} value={text} onChange={(event) => setText(event.target.value)} />
-      </label>
-      {edited !== null && edited !== note && (
-        <div className="form__actions">
-          <button type="button" className="btn" onClick={() => void save(edited)}>
-            Сохранить текст
-          </button>
-        </div>
-      )}
+      <NoteText form={text} name="plan-note-text" rows={2} />
 
       {/* Оценка необязательна: без неё пункт просто не входит в сумму (Р-35). */}
       <div className="chips" role="group" aria-label="Оценка">
@@ -327,7 +321,7 @@ function PlanCard({
             type="button"
             className={note.estMin === minutes ? 'chip chip--on' : 'chip'}
             aria-pressed={note.estMin === minutes}
-            onClick={() => void save(withEstimate(note, note.estMin === minutes ? null : minutes))}
+            onClick={() => void putEstimate(note.estMin === minutes ? null : minutes)}
           >
             {durationText(minutes)}
           </button>
@@ -338,7 +332,7 @@ function PlanCard({
         noValidate
         onSubmit={(event) => {
           event.preventDefault()
-          saveEstimate()
+          void saveEstimate()
         }}
       >
         <input
@@ -354,7 +348,7 @@ function PlanCard({
       </form>
       {estimateError && <p className="error">{estimateError}</p>}
       {note.estMin !== undefined && (
-        <button type="button" className="link-btn" onClick={() => void save(withEstimate(note, null))}>
+        <button type="button" className="link-btn" onClick={() => void putEstimate(null)}>
           Без оценки
         </button>
       )}
@@ -411,12 +405,12 @@ function PlanCard({
       {pattern !== null ? (
         <RepeatOrigin pattern={pattern} />
       ) : (
-        isOpen && patternIdOf(note) === null && <RepeatSetup note={note} today={today} cards={cards} onError={onError} />
+        isOpen && patternIdOf(note) === null && <RepeatSetup note={note} today={today} cards={cards} onTouch={text.touch} />
       )}
 
       <div className="row row--wrap">
         {withDone && isOpen && (
-          <button type="button" className="btn" onClick={() => cards.ask(() => void save(markDone(note, today)))}>
+          <button type="button" className="btn" onClick={() => cards.ask(() => void finish())}>
             Сделано
           </button>
         )}

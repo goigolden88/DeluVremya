@@ -3,13 +3,17 @@ import { Link } from 'react-router-dom'
 import { isDateStr, type DateStr } from '../../shared/core/dates.ts'
 import { db } from '../../app/core.ts'
 import type { Note, NoteRepeat } from '../../app/model.ts'
+import type { Edited } from '../../shared/core/edited.ts'
+import { EditedNote } from '../../shared/ui/EditedNote.tsx'
 import { differs } from '../../shared/ui/leave.ts'
 import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
 import { Card, type Cards } from '../../ui/card.ts'
-import { withText } from './inbox.ts'
+import { useFollowing } from '../../ui/following.ts'
 import { durationText } from './labels.ts'
+import { NoteText, useNoteText, type NoteStore } from './NoteText.tsx'
 import { ESTIMATE_CHOICES, readEstimate, withEstimate } from './plan.ts'
 import {
+  amendPattern,
   draftOfRule,
   editPattern,
   EVERY_NAMES,
@@ -125,41 +129,68 @@ export function RuleFields({ draft, onChange }: { draft: RuleDraft; onChange: (p
   )
 }
 
+/** Что отдаёт форма правила. */
+type SentRule = {
+  rule: NoteRepeat
+  /** В самом правиле есть несохранённое: отправляя его, о нём не спрашивают (Р-132). */
+  typed: boolean
+  /** Правило, с которым форму открыли, и оно же, собранное из нетронутых полей. */
+  opened: NoteRepeat | null
+  untouched: NoteRepeat | null
+  revive: boolean
+}
+
 /**
  * Правило повтора: поля и кнопка. Кривое — причина под кнопкой,
- * ничего не пишется.
+ * ничего не пишется. Не тронули — в полях нынешнее правило (Р-135).
  */
 function RuleForm({
   rule,
   from,
+  alive = true,
   submit,
   onSave,
   onCancel,
+  onGone,
 }: {
   rule: NoteRepeat | null
   from: DateStr
+  /** Повтор не остановлен в другом окне. */
+  alive?: boolean
   submit: string
-  /** `typed` — в самом правиле есть несохранённое: отправляя его, о нём не спрашивают (Р-132). */
-  onSave: (rule: NoteRepeat, typed: boolean) => void
-  onCancel?: () => void
+  /** Отдаёт, чем кончилось, — форма скажет о помехах. Пусто — отвечает карточка. */
+  onSave: (sent: SentRule) => void | Promise<Edited<Note> | null>
+  onCancel: () => void
+  /** «Оставить удалённым»: закрыть карточку. */
+  onGone?: () => void
 }) {
-  const [draft, setDraft] = useState<RuleDraft>(() => draftOfRule(rule, from))
-  const [start] = useState(draft)
+  const form = useFollowing<NoteRepeat | null, RuleDraft>(rule, (each) => draftOfRule(each, from), alive)
   const [error, setError] = useState('')
-  const typed = differs(start, draft)
-  useUnsaved(typed)
+  const [answer, setAnswer] = useState<Edited<Note> | null>(null)
+  useUnsaved(form.dirty)
   const change = (part: Partial<RuleDraft>) => {
     setError('')
-    setDraft({ ...draft, ...part })
+    form.set({ ...form.draft, ...part })
   }
 
-  function save() {
-    const read = readRule(draft)
+  async function save(revive = false) {
+    setAnswer(null)
+    const read = readRule(form.draft)
     if ('error' in read) {
       setError(read.error)
       return
     }
-    onSave(read.rule, typed)
+    const clean = readRule(form.start)
+    const saved = await onSave({
+      rule: read.rule,
+      typed: form.dirty,
+      opened: form.opened,
+      untouched: 'error' in clean ? null : clean.rule,
+      revive,
+    })
+    if (!saved) return
+    if (saved.kind !== 'gone') form.written(ruleOf(saved.record), form.draft)
+    setAnswer(saved)
   }
 
   return (
@@ -168,20 +199,28 @@ function RuleForm({
       noValidate
       onSubmit={(event) => {
         event.preventDefault()
-        save()
+        void save()
       }}
     >
-      <RuleFields draft={draft} onChange={change} />
+      <RuleFields draft={form.draft} onChange={change} />
       {error && <p className="error">{error}</p>}
+      <EditedNote
+        result={answer}
+        names={{ repeat: 'правило' }}
+        onRevive={() => void save(true)}
+        onClose={() => {
+          setAnswer(null)
+          if (answer?.kind === 'gone') onGone?.()
+          else if (!form.dirty) onCancel()
+        }}
+      />
       <div className="row row--wrap">
         <button type="submit" className="btn">
           {submit}
         </button>
-        {onCancel && (
-          <button type="button" className="link-btn" onClick={onCancel}>
-            Отмена
-          </button>
-        )}
+        <button type="button" className="link-btn" onClick={onCancel}>
+          Отмена
+        </button>
       </div>
     </form>
   )
@@ -197,24 +236,17 @@ export function RepeatSetup({
   note,
   today,
   cards,
-  onError,
+  onTouch,
 }: {
   note: Note
   today: DateStr
   /** Счёт набранного в карточке, где стоит форма. */
   cards: Cards
-  onError: (message: string) => void
+  /** Записать поверх свежей записи; нет её — отвечает карточка. */
+  onTouch: (change: (fresh: Note) => Note) => Promise<unknown>
 }) {
   const [open, setOpen] = useState(false)
   const from = note.plannedFor !== null && isDateStr(note.plannedFor) ? note.plannedFor : today
-
-  async function save(rule: NoteRepeat) {
-    try {
-      await db.put('notes', toPattern(note, rule))
-    } catch (failure) {
-      onError(describe(failure))
-    }
-  }
 
   if (!open) {
     return (
@@ -232,7 +264,7 @@ export function RepeatSetup({
         rule={null}
         from={from}
         submit="Повторять"
-        onSave={(rule, typed) => cards.ask(() => void save(rule), typed)}
+        onSave={({ rule, typed }) => cards.ask(() => void onTouch((fresh) => toPattern(fresh, rule)), typed)}
         onCancel={() => setOpen(false)}
       />
     </>
@@ -251,19 +283,20 @@ export function RepeatOrigin({ pattern }: { pattern: Note }) {
 
 type ItemProps = {
   pattern: Note
-  notes: readonly Note[]
   today: DateStr
   open: boolean
   /** Счёт набранного у списка, который держит открытую карточку (Р-132). */
   cards: Cards
   onToggle: () => void
+  /** Закрыть карточку без вопроса: повтор остановлен. */
+  onClose: () => void
   onError: (message: string) => void
   /** Якорь строки — к нему прокручивает переход из плана и ленты. */
   anchor: string
 }
 
 /** Строка повтора в блоке «Повторы»: текст и правило словами, тап — правка (Р-107). */
-export function RepeatItem({ pattern, notes, today, open, cards, onToggle, onError, anchor }: ItemProps) {
+export function RepeatItem({ pattern, today, open, cards, onToggle, onClose, onError, anchor }: ItemProps) {
   const meta = [patternLine(pattern)]
   if (pattern.estMin !== undefined) meta.push(durationText(pattern.estMin))
   if (pattern.main) meta.push('главное')
@@ -275,11 +308,41 @@ export function RepeatItem({ pattern, notes, today, open, cards, onToggle, onErr
       <span className="muted note__meta">{meta.join(' · ')}</span>
       {open && (
         <Card cards={cards}>
-          <RepeatCard pattern={pattern} notes={notes} today={today} onError={onError} />
+          <RepeatCard pattern={pattern} today={today} onClose={onClose} onError={onError} />
         </Card>
       )}
     </li>
   )
+}
+
+/**
+ * Повтор пишется вместе со своими пунктами — одной транзакцией, по записям,
+ * какие лежат сейчас (Р-135). С удалёнными: правило вернулось в тот же день —
+ * вернётся и сегодняшний пункт (Р-117).
+ */
+function patternStore(today: DateStr): NoteStore {
+  const write = (plan: (fresh: Note[]) => Note[]) => db.updateMany('notes', plan, { includeDeleted: true })
+  return {
+    async edit(opened, edited, options) {
+      let result: Edited<Note> = { kind: 'gone', was: undefined }
+      await write((fresh) => {
+        const amended = amendPattern(fresh, opened, edited, today, options)
+        result = amended.result
+        return amended.records
+      })
+      return result
+    },
+    async update(id, change) {
+      let next: Note | null = null
+      await write((fresh) => {
+        const lying = fresh.find((each) => each.id === id && !each.deleted)
+        if (!lying) return []
+        next = change(lying) ?? lying
+        return editPattern(lying, next, fresh, today)
+      })
+      return next
+    },
+  }
 }
 
 /**
@@ -289,67 +352,70 @@ export function RepeatItem({ pattern, notes, today, open, cards, onToggle, onErr
  */
 function RepeatCard({
   pattern,
-  notes,
   today,
+  onClose,
   onError,
 }: {
   pattern: Note
-  notes: readonly Note[]
   today: DateStr
+  onClose: () => void
   onError: (message: string) => void
 }) {
-  const [text, setText] = useState(pattern.text)
+  const store = patternStore(today)
+  const text = useNoteText(pattern, { onError, onGone: onClose, store })
   const [estimate, setEstimate] = useState('')
   const [estimateError, setEstimateError] = useState('')
   const [ruleOpen, setRuleOpen] = useState(false)
-  useUnsaved(differs(pattern.text, text) || differs('', estimate))
-  const edited = withText(pattern, text)
+  useUnsaved(text.dirty || differs('', estimate))
   const rule = ruleOf(pattern)
 
-  async function save(next: Note) {
-    if (next === pattern) return
+  async function saveRule({ rule: next, opened: before, untouched, revive }: SentRule): Promise<Edited<Note> | null> {
+    // Открывали живой: метка остановки, пришедшая потом, — не то, с чем форму открыли.
+    const { deleted: _deleted, ...alive } = pattern
+    // Правило не читалось — отсчёт от него самого: предложенное вместо него — уже правка.
+    const opened: Note = before === null ? alive : { ...alive, repeat: before }
     try {
-      // С удалёнными: правило вернулось в тот же день — вернётся и сегодняшний пункт (Р-117).
-      const all = await db.getAll('notes', { includeDeleted: true })
-      await db.putMany('notes', editPattern(pattern, next, all, today))
+      const saved = await store.edit(opened, { ...opened, repeat: next }, {
+        untouched: before === null || untouched === null ? opened : { ...opened, repeat: untouched },
+        revive,
+      })
+      if (saved.kind === 'saved') setRuleOpen(false)
+      return saved
     } catch (failure) {
       onError(describe(failure))
+      return null
     }
   }
 
   async function stop() {
     if (!window.confirm(`Остановить повтор «${pattern.text}»? Не отмеченные пункты с сегодняшнего дня уберутся.`)) return
     try {
-      await db.putMany('notes', stopPattern(pattern, notes, today))
+      await db.updateMany('notes', (fresh) => {
+        const lying = fresh.find((each) => each.id === pattern.id)
+        return lying ? stopPattern(lying, fresh, today) : []
+      })
+      onClose()
     } catch (failure) {
       onError(describe(failure))
     }
   }
 
-  function saveEstimate() {
+  const putEstimate = (minutes: number | null) => text.touch((fresh) => withEstimate(fresh, minutes))
+
+  async function saveEstimate() {
     const read = readEstimate(estimate)
     if ('error' in read) {
       setEstimateError(read.error)
       return
     }
     setEstimateError('')
-    setEstimate('')
-    void save(withEstimate(pattern, read.minutes))
+    // Не записалось — набранное остаётся; дописанное, пока писалось, — тоже.
+    if (await putEstimate(read.minutes)) setEstimate((now) => (now === estimate ? '' : now))
   }
 
   return (
     <div className="form note__card">
-      <label className="field">
-        <span>Текст</span>
-        <textarea name="repeat-text" rows={2} value={text} onChange={(event) => setText(event.target.value)} />
-      </label>
-      {edited !== null && edited !== pattern && (
-        <div className="form__actions">
-          <button type="button" className="btn" onClick={() => void save(edited)}>
-            Сохранить текст
-          </button>
-        </div>
-      )}
+      <NoteText form={text} name="repeat-text" rows={2} />
 
       <div className="chips" role="group" aria-label="Оценка">
         {ESTIMATE_CHOICES.map((minutes) => (
@@ -358,7 +424,7 @@ function RepeatCard({
             type="button"
             className={pattern.estMin === minutes ? 'chip chip--on' : 'chip'}
             aria-pressed={pattern.estMin === minutes}
-            onClick={() => void save(withEstimate(pattern, pattern.estMin === minutes ? null : minutes))}
+            onClick={() => void putEstimate(pattern.estMin === minutes ? null : minutes)}
           >
             {durationText(minutes)}
           </button>
@@ -369,7 +435,7 @@ function RepeatCard({
         noValidate
         onSubmit={(event) => {
           event.preventDefault()
-          saveEstimate()
+          void saveEstimate()
         }}
       >
         <input
@@ -390,7 +456,7 @@ function RepeatCard({
           type="button"
           className={pattern.main ? 'chip chip--on' : 'chip'}
           aria-pressed={Boolean(pattern.main)}
-          onClick={() => void save(withPatternMain(pattern, !pattern.main))}
+          onClick={() => void text.touch((fresh) => withPatternMain(fresh, !pattern.main))}
         >
           ★ Главное
         </button>
@@ -401,12 +467,11 @@ function RepeatCard({
         <RuleForm
           rule={rule}
           from={today}
+          alive={!pattern.deleted}
           submit="Сохранить правило"
-          onSave={(next) => {
-            setRuleOpen(false)
-            void save({ ...pattern, repeat: next })
-          }}
+          onSave={saveRule}
           onCancel={() => setRuleOpen(false)}
+          onGone={onClose}
         />
       ) : (
         <div className="row row--wrap">
