@@ -104,6 +104,11 @@ export function yearChoices(months: readonly MonthStr[]): number[] {
   return [...new Set(months.map((month) => Number(month.slice(0, 4))))]
 }
 
+/** Год четырьмя знаками — `0202`: так его читают `exportSpan` и адрес «Итогов года». */
+export function yearText(year: number): string {
+  return String(year).padStart(4, '0')
+}
+
 /** Период выгрузки markdown и его название для шапки файла. Null — за всё время. */
 export type ExportSpan = { period: Period; label: string } | null
 
