@@ -25,7 +25,7 @@ const fullDay: DayFormat = (day) => (isDateStr(day) ? formatDate(day) : day)
 
 /**
  * Вид и состояние: «дело · сделано 14.09», «дело · в плане на 15.09 · главное», «мысль».
- * Дни — `14.09`, если `day` не задан; так же — в ленте замысла.
+ * Дни — `14.09`, если `day` не задан; так же — в выборе «Прикрепить».
  */
 export function stateParts(note: Note, day: DayFormat = shortDay): string[] {
   const parts = [KIND_NAMES[note.kind].toLowerCase()]
@@ -57,7 +57,7 @@ function opensOnNotes(note: Note, observed?: ReadonlySet<string>): boolean {
   return isUnsorted(note, observed) || (note.kind === 'goal' && note.status === 'open') || isPattern(note)
 }
 
-/** Переход к карточке записи на «Заметках» — из ленты и с экрана замысла. Null — её там нет. */
+/** Переход к карточке записи на «Заметках» — из ленты и из «Мысли из прошлого». Null — её там нет. */
 export function notesLink(note: Note, observed?: ReadonlySet<string>): string | null {
   return opensOnNotes(note, observed) ? `/inbox?open=${encodeURIComponent(note.id)}` : null
 }

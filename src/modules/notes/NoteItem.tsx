@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { addDays, isDateStr, type DateStr } from '../../shared/core/dates.ts'
 import { db } from '../../app/core.ts'
@@ -37,6 +37,13 @@ type Props = {
   /** Дело — в план на день или период (Р-37, Р-101): `change` ставит свежую запись; отклик с «Отменить» — у экрана. */
   onPlan: (note: Note, change: (fresh: Note) => Note | null) => void
   onError: (message: string) => void
+  /**
+   * Записать правку, которая уводит запись из списка, — сам экран: у замысла на её
+   * месте встаёт «Откреплено» и «Отменить» (Р-139). Нет — пишет карточка.
+   */
+  onLeave?: (change: (note: Note) => Note) => void
+  /** Свои кнопки экрана — рядом с «Сделано» и «Удалить». */
+  actions?: ReactNode
 }
 
 /** Якорь строки записи: к нему экран прокручивает карточку, открытую из ленты (Р-59). */
@@ -84,8 +91,9 @@ export function NoteItem({ note, notes, goals, today, open, cards, leaves, onTog
  * Карточка записи (Р-30): ссылки, вид, текст, замысел у дела и мысли, дела у замысла,
  * «В план» у дела, «Сделано» и «Удалить». Вид и замысел пишутся тапом сразу,
  * текст — кнопкой; то и другое — поверх записи, какая лежит сейчас (Р-135).
+ * Общая для «Заметок» и экрана замысла.
  */
-function NoteCard({
+export function NoteCard({
   note,
   notes,
   goals,
@@ -96,6 +104,8 @@ function NoteCard({
   onDone,
   onPlan,
   onError,
+  onLeave,
+  actions,
 }: Omit<Props, 'open' | 'onToggle'>) {
   const text = useNoteText(note, { onError, onGone: onClose })
   useUnsaved(text.dirty)
@@ -118,7 +128,7 @@ function NoteCard({
   /** Вид и замысел пишутся касанием; запись уходит из списка или теряет форму правила — сначала вопрос. */
   function choose(change: (note: Note) => Note) {
     const go = () => void text.touch(change)
-    if (leaves(change)) cards.ask(go)
+    if (leaves(change)) cards.ask(onLeave ? () => onLeave(change) : go)
     else if (change(note).kind !== 'task') repeat.ask(go)
     else go()
   }
@@ -172,7 +182,7 @@ function NoteCard({
       {note.kind === 'goal' && (
         <>
           <GoalTasks goal={note} notes={notes} />
-          {/* Видение, дела и мысли по датам, «Добавить» — на экране замысла (Р-103). */}
+          {/* Видение, «Дальше», дела и мысли — на экране замысла (Р-103, Р-139). */}
           <div className="row row--wrap">
             <Link className="btn" to={goalLink(note.id)}>
               Открыть замысел
@@ -215,6 +225,7 @@ function NoteCard({
             {done}
           </button>
         )}
+        {actions}
         <button type="button" className="btn btn--danger" onClick={() => void remove()}>
           Удалить
         </button>

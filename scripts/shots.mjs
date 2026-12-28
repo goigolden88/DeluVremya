@@ -106,6 +106,12 @@ const SCREENS = [
   { name: 'today-stuck-goal', route: '/', stuck: 'goal' },
   // Замысел в строке плана и в карточке пункта (Р-138), см. `planGoalScreen`.
   { name: 'today-plan-goal', route: '/', planGoal: true },
+  // Экран замысла (Р-139): полный, пустой, после «На сегодня», с карточкой, достигнутый, см. `goalScreen`.
+  { name: 'goal-full', route: null, goalState: 'full' },
+  { name: 'goal-empty', route: null, goalState: 'empty' },
+  { name: 'goal-planned', route: null, goalState: 'planned' },
+  { name: 'goal-card', route: null, goalState: 'card' },
+  { name: 'goal-reached', route: null, goalState: 'reached' },
   // «Впереди» (Р-121): свои дела на неделю — потому последним, см. `aheadScreen`.
   { name: 'today-ahead', route: '/', ahead: true },
   // «Что изменилось» (Р-122): свой учёт за два месяца и воскресные часы —
@@ -1166,6 +1172,95 @@ async function planGoalScreen({ name, route }) {
 }
 
 /**
+ * Экран замысла (Р-139). `full` — длинные дела, мысль, повтор, сделанного больше
+ * показанного, отложенное; `empty` — одно название; `planned` — после «На сегодня»;
+ * `card` — раскрытая карточка дела; `reached` — достигнут с незакрытыми делами.
+ * Сверх общего замера: всё нажимаемое — под палец, кнопка справа не сжата
+ * и не налезает на текст. Записи за собой убирает.
+ */
+async function goalScreen({ name, goalState }) {
+  place = name
+  await resize(WIDTHS[1])
+  const GOAL = '01SHOTSGOAL'
+  const note = (id, text, capturedOn, more = {}) => ({
+    id: `${GOAL}${id}`, updatedAt: '2026-10-15T08:00:00.000Z', text, kind: 'task', capturedOn, plannedFor: null, status: 'open',
+    refs: [`note:${GOAL}`], ...more,
+  })
+  const long = 'Договориться с управляющей компанией о перепланировке и получить письменное согласие'
+  const goal = {
+    ...note('', goalState === 'empty' ? 'Мастерская на балконе' : 'Мастерская на балконе\nУгол, где можно пилить и красить, не убирая всё каждый вечер. К весне.', '2026-09-01', { kind: 'goal' }),
+    refs: undefined,
+  }
+  const rows = goalState === 'empty' ? [] : [
+    note('1', 'Разобрать балкон', '2026-09-02'),
+    note('2', 'Измерить нишу под верстак', '2026-09-03'),
+    note('3', long, '2026-09-04'),
+    note('4', 'Спросить у Димы про дверь', '2026-09-05', { plannedFor: '2026-10-21' }),
+    note('5', 'Собрать стеллаж', '2026-09-06', { plannedFor: '2026-10-24', plannedTo: '2026-10-26' }),
+    note('6', 'Протереть инструмент', '2026-09-07', { repeat: { from: '2026-10-01', every: 'week', weekdays: [6] } }),
+    note('7', 'Верстак можно сделать из старой двери', '2026-09-08', { kind: 'thought' }),
+    ...['Вынести старый шкаф', 'Посмотреть, где розетка', 'Купить респиратор', 'Снять старые полки', 'Вымыть окно', 'Нарисовать план']
+      .map((text, i) => note(`8${i}`, text, '2026-09-02', { status: 'done', doneOn: `2026-10-${15 - i}` })),
+    note('9', 'Провести отдельную линию электричества', '2026-09-09', { status: 'someday' }),
+  ]
+  const inBase = (body) => run(`new Promise((done, fail) => {
+    const request = indexedDB.open('deluvremya-demo')
+    request.onerror = () => fail(request.error)
+    request.onsuccess = () => {
+      const tx = request.result.transaction('notes', 'readwrite')
+      for (const each of ${JSON.stringify([goal, ...rows])}) ${body}
+      tx.oncomplete = () => { request.result.close(); done(true) }
+      tx.onerror = () => fail(tx.error)
+    }
+  })`)
+  await inBase(`tx.objectStore('notes').put(each)`)
+  await go('/help')
+  await go(`/goal/${GOAL}`)
+  if (goalState === 'planned') await press('.goal-next button', 'На сегодня')
+  if (goalState === 'card') await press('button.plan-item__text', 'Измерить нишу')
+  if (goalState === 'reached') await press('button', 'Достигнут')
+  // Раскрыт другими снимками — остаётся; за собой блок сворачивает.
+  const someday = (open) => run(`[...document.querySelectorAll('.fold__btn[aria-expanded="${!open}"]')]
+    .find((el) => el.textContent.trim() === 'Когда-нибудь')?.click()`)
+  await someday(goalState === 'full')
+  await quiet()
+  const text =await run(`document.querySelector('#root').innerText.replace(/\\u00A0/g, ' ')`)
+  const expected = {
+    full: ['Разобрать балкон', 'осталось 4', 'в плане на 21.10', 'в плане на 24.10–26.10', 'повтор: каждую сб', 'Сделать делом', 'Ещё 1', 'Вернуть'],
+    empty: ['Написать, зачем', 'Дальше: дела нет', 'Добавить мысль'],
+    planned: ['В плане на сегодня', 'Отменить', 'осталось 4'],
+    card: ['Сделать следующим', 'Открепить', 'Удалить'],
+    reached: ['достигнут 15.10', 'осталось дел 5 — они не закрыты', 'Отменить'],
+  }
+  for (const part of expected[goalState]) if (!shown(text, part)) problem(`нет «${part}»`)
+  const extra = { empty: ['Дела', 'Мысли', 'Сделано', 'Когда-нибудь'], reached: ['Дальше'] }[goalState] ?? []
+  const heads = await run(`[...document.querySelectorAll('h2, .goal-next')].map((el) => el.innerText.trim().toLowerCase()).join('|')`)
+  for (const part of extra) if (heads.split('|').some((head) => head.startsWith(part.toLowerCase()) && head !== 'дальше: дела нет')) problem(`лишний блок «${part}»`)
+  await pass(name, 'open', [320])
+  // Чипы вида и оценки в карточке — каркаса ядра, их высота не здешняя.
+  await touchable(name, '.goal-next button, .plan-item__row button, .goal-reply button, .goal-repeat, .goal__why, .goal-add button, .btn')
+  for (const size of WIDTHS) {
+    place = `${name}, ${size.width} px`
+    await resize(size)
+    await quiet()
+    const bad = await run(`[...document.querySelectorAll('.goal-row')].flatMap((row) => {
+      const text = row.querySelector('.plan-item__text')?.getBoundingClientRect()
+      const button = row.querySelector('.goal-row__btn, .goal-row__day')
+      if (!text || !button) return []
+      const side = button.getBoundingClientRect()
+      const over = side.left < text.right - 0.5 && side.top < text.bottom - 0.5 && side.bottom > text.top + 0.5
+      const lines = button.matches('.goal-row__btn') && side.height > 50
+      return over || lines || button.scrollWidth > button.clientWidth || side.right > row.getBoundingClientRect().right + 0.5
+        ? [row.innerText.slice(0, 40)] : []
+    }).join('; ')`)
+    if (bad) problem(`кнопка справа сжата, вылезла или налезла на текст — ${bad}`)
+  }
+  await someday(false)
+  await inBase(`tx.objectStore('notes').delete(each.id)`)
+  await go('/help')
+}
+
+/**
  * «Впереди» (Р-121): неделя с делами, повторами, делом на период, свободными
  * днями и днём дальше недели; у свободного дня раскрыто «+». Прочие блоки
  * свёрнуты — снимок про этот. Второй ежедневный — с оценкой, а сегодняшний
@@ -1549,11 +1644,11 @@ async function scenario(url) {
 
   await enterDemo(url)
   await addRepeats()
-  const goal = chosen.some(({ route }) => route === null) ? await findGoal() : null
+  const goal = chosen.some(({ route, goalState }) => route === null && !goalState) ? await findGoal() : null
 
   for (const view of VIEWS) {
-    for (const { name, route, bell, fold, work, done, draft, held, heldMain, edited, card, past, stuck, planGoal, ahead, shifts, yearly, measure } of chosen) {
-      if (bell || work || done || draft || held || heldMain || edited || card || past || stuck || planGoal || ahead || shifts || yearly ||measure !== undefined || (fold && view === 'all')) continue
+    for (const { name, route, bell, fold, work, done, draft, held, heldMain, edited, card, past, stuck, planGoal, goalState, ahead, shifts, yearly, measure } of chosen) {
+      if (bell || work || done || draft || held || heldMain || edited || card || past || stuck || planGoal || goalState || ahead || shifts || yearly ||measure !== undefined || (fold && view === 'all')) continue
       place = `${name}, ${view}`
       await resize(WIDTHS[1])
       await go(route ?? goal)
@@ -1583,6 +1678,7 @@ async function scenario(url) {
   for (const each of chosen) if (each.past) await pastScreen(each)
   for (const each of chosen) if (each.stuck) await stuckScreen(each)
   for (const each of chosen) if (each.planGoal) await planGoalScreen(each)
+  for (const each of chosen) if (each.goalState) await goalScreen(each)
   for (const each of chosen) if (each.ahead) await aheadScreen(each)
   const shifted = chosen.filter(({ shifts }) => shifts)
   const measured = chosen.filter(({ measure }) => measure !== undefined)

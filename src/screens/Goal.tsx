@@ -1,73 +1,112 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { feedDateText } from '../shared/core/feed.ts'
 import { db } from '../app/core.ts'
 import type { Note, NoteKind } from '../app/model.ts'
-import { notesLink } from '../modules/notes/feed.ts'
 import {
   attachable,
   attachDetail,
   captureForGoal,
-  entryDetail,
   findAttachable,
   findGoal,
-  goalEntries,
+  goalBoard,
   goalTitle,
   goalVision,
+  replyStands,
+  replyText,
+  SLOT_ORDER,
+  slotOf,
+  undoReply,
+  withNext,
+  type GoalReply,
+  type GoalSlot,
 } from '../modules/notes/goal.ts'
-import { compareNotes, goalProgress, groupByMonth, markDone, queryWords, reopen, withGoal } from '../modules/notes/inbox.ts'
-import { DONE_LABELS, doneLine, firstLine, KIND_NAMES, monthHeading, progressText, savedLine } from '../modules/notes/labels.ts'
+import { GoalRepeat, GoalRow } from '../modules/notes/GoalRow.tsx'
+import { liveOf, placed, useHeldNote } from '../modules/notes/heldNote.ts'
+import { goalProgress, goalsOf, markDone, queryWords, reopen, withGoal, withKind } from '../modules/notes/inbox.ts'
+import {
+  DONE_LABELS,
+  firstLine,
+  KIND_NAMES,
+  KIND_PLURALS,
+  progressText,
+  reachedLine,
+  shortText,
+  SOMEDAY_TITLE,
+} from '../modules/notes/labels.ts'
 import { NoteText, useNoteText } from '../modules/notes/NoteText.tsx'
+import { fromSomeday } from '../modules/notes/review.ts'
 import { useNotes } from '../modules/notes/useNotes.ts'
-import type { DateStr } from '../shared/core/dates.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
 import { differs } from '../shared/ui/leave.ts'
 import { useUnsaved } from '../shared/ui/useUnsaved.ts'
 import { Card, useCards, useTyped } from '../ui/card.ts'
 import { useScreenNames } from '../ui/useScreenNames.ts'
 import { useToday } from '../shared/ui/useToday.ts'
-import { observedIds } from './review.ts'
-import { useReviews } from './useReview.ts'
+
+/** Сколько сделанного видно сразу; остальное — «Ещё N». */
+const DONE_SHOWN = 5
+
+/**
+ * Сколько после ответа не слушать касаний, мс: на месте дела «Дальше» встаёт
+ * следующее, и второе касание двойного поставило бы в план и его.
+ */
+const SETTLE_MS = 500
 
 function describe(error: unknown): string {
   return error instanceof Error ? error.message : 'Неизвестная ошибка'
 }
 
-/** Кнопки «Добавить …» — дело и мысль; замысел к замыслу не относится (Р-31). */
-const ADD_KINDS: readonly NoteKind[] = ['task', 'thought']
-
-/**
- * Экран замысла `#/goal/<id>` (Р-103): сверху название и видение, ниже —
- * его дела и мысли по дням записи, свежие сверху. Отсюда же — новое дело
- * или мысль, сразу к замыслу; уже записанные — «Прикрепить» с поиском,
- * обратно — «Открепить» в строке ленты.
- *
- * Список замыслов — по-прежнему блок на «Заметках»; вход сюда — «Открыть
- * замысел» в карточке и «замыслы без движения» обзора недели. Правка текста
- * и «Достигнут» — те же, что в карточке на «Заметках».
- */
+/** Другой замысел — другой экран: ни набранное, ни «Отменить» к нему не переходят. */
 export function Goal() {
   const { id = '' } = useParams()
+  return <GoalScreen key={id} id={id} />
+}
+
+/**
+ * Экран замысла `#/goal/<id>` (Р-103, Р-139). Сверху вниз: зачем, что дальше,
+ * дела, мысли, сделанное, отложенное; внизу — «Прикрепить», «Править», «Достигнут».
+ *
+ * Карточки раскрываются здесь же (Р-30). «Дальше» и «Дела» — строки одного списка:
+ * дело, которое стало «дальше» или перестало им быть, переезжает вместе с раскрытой
+ * карточкой и набранным в ней.
+ *
+ * Список замыслов — по-прежнему блок на «Заметках»; вход сюда — «Открыть
+ * замысел» в карточке, название замысла в плане и «замыслы без движения» обзора.
+ */
+function GoalScreen({ id }: { id: string }) {
   const read = useNotes()
-  const reviews = useReviews()
   const names = useScreenNames()
   const today = useToday()
-  const [adding, setAdding] = useState<NoteKind | null>(null)
+  /** «Новое дело» и «Мысль»: поле мысли раскрывает кнопка, набранное «Отмена» только прячет. */
+  const [task, setTask] = useState('')
+  const [thought, setThought] = useState('')
+  const [thinking, setThinking] = useState(false)
+  const captured = differs('', task) || (thinking && differs('', thought))
+  useUnsaved(captured)
   /** Открыт выбор «Прикрепить» и что в его поиске. */
-  const [picking, setPicking] = useState(false)
+  const [attaching, setAttaching] = useState(false)
   const [query, setQuery] = useState('')
-  const [text, setText] = useState('')
-  // «Отмена» прячет поле, а текст в нём остаётся: о спрятанном не спрашивают.
-  useUnsaved(adding !== null && differs('', text))
   const [busy, setBusy] = useState(false)
   const [saved, setSaved] = useState('')
-  /** Последнее «Достигнут» — его снимает «Отменить». */
-  const [finished, setFinished] = useState<Note | null>(null)
-  /** Последнее «Открепить» — запись уже без замысла; его снимает «Отменить». */
-  const [detached, setDetached] = useState<Note | null>(null)
   const [error, setError] = useState('')
-  /** Набранное в «Править замысел». */
-  const { cards, typed } = useTyped(useCards(() => undefined))
+  /** Последнее действие с записью — его снимает «Отменить». */
+  const [reply, setReply] = useState<GoalReply | null>(null)
+  /** Последнее «Достигнут» — его снимает «Отменить». */
+  const [reached, setReached] = useState(false)
+  const [openId, setOpenId] = useState<string | null>(null)
+  const { cards, typed } = useTyped(useCards(() => setOpenId(null)))
+  /** Открытая карточка: правка из соседнего окна её с места не сдвигает (Р-135). */
+  const held = useHeldNote(read, openId, typed)
+  /** «Править»: свой счёт набранного — чистым карточкам строк он не помеха. */
+  const [editing, setEditing] = useState(false)
+  const { cards: edits, typed: editTyped } = useTyped(useCards(() => setEditing(false)))
+  /** Сколько раз нажали «Написать, зачем»: каждое ставит курсор в поле. */
+  const [asked, setAsked] = useState(0)
+  /** Всё сделанное, а не последние. */
+  const [allDone, setAllDone] = useState(false)
+  const working = useRef(false)
+  const settledAt = useRef(Number.NEGATIVE_INFINITY)
   /** Замысел, каким его видели: удалённый там не уносит с экрана набранное (Р-135). */
   const [seen, setSeen] = useState<Note | null>(null)
   const found = findGoal(id, read.notes ?? [])
@@ -77,7 +116,7 @@ export function Goal() {
   if (read.notes === null) return null
 
   const all = read.notes
-  const kept = seen?.id === id && (typed || (adding !== null && differs('', text))) ? seen : null
+  const kept = typed || editTyped || captured ? seen : null
   // Стал другим видом — запись есть, и текст ей записать можно; нет её — с меткой.
   const goal = found ?? (kept && (all.find((note) => note.id === id) ?? { ...kept, deleted: true }))
   if (goal === null) {
@@ -95,29 +134,87 @@ export function Goal() {
   }
 
   const goalId = goal.id
+  const active = goal.status === 'open'
   const vision = goalVision(goal)
-  const entries = goalEntries(goalId, all)
-  const observed = observedIds(reviews.reviews ?? [])
-  // Откреплённая стоит на своём месте строкой «Откреплено», пока её не вернули.
-  // Берётся нынешний вид записи: её могли поправить, пока висит «Отменить».
-  const detachedNow = detached && all.find((note) => note.id === detached.id && !note.deleted)
-  const undetachable = detachedNow && !entries.includes(detachedNow) ? detachedNow : null
-  const shown = undetachable ? [...entries, undetachable].sort(compareNotes) : entries
+  /** По ним строки и встают: открытая — на своём месте (Р-135). Сама строка показывает живую запись. */
+  const board = goalBoard(goal, placed(all, held))
+  const goals = goalsOf(all)
   const meta = [progressText(goalProgress(goalId, all))]
-  if (goal.status === 'done') meta.unshift(goal.doneOn ? `достигнут ${feedDateText(goal.doneOn)}` : 'достигнут')
+  if (!active) meta.unshift(goal.doneOn ? `достигнут ${feedDateText(goal.doneOn)}` : 'достигнут')
 
-  async function add() {
-    if (adding === null) return
-    const draft = captureForGoal(text, today, adding, goalId)
+  const shownReply = reply && replyStands(reply, all.find((note) => note.id === reply.after.id), goalId) ? reply : null
+
+  /** Записать одно поле поверх свежей записи. Null — записи нет или ошибка. */
+  async function write(noteId: string, change: (fresh: Note) => Note | null): Promise<Note | null> {
+    setError('')
+    setSaved('')
+    try {
+      const next = await db.update('notes', noteId, change)
+      if (next === null) setError('запись удалили в другом окне или на другом устройстве')
+      return next
+    } catch (failure) {
+      setError(describe(failure))
+      return null
+    }
+  }
+
+  /**
+   * Действие строки. `shifts` — на её место встаёт соседняя: второе касание двойного
+   * досталось бы ей. Галочки подряд не ждут: на месте отмеченного — строка отклика.
+   */
+  async function act(go: () => Promise<void>, shifts: boolean) {
+    if (working.current || performance.now() - settledAt.current < SETTLE_MS) return
+    working.current = true
+    try {
+      await go()
+    } finally {
+      working.current = false
+      if (shifts) settledAt.current = performance.now()
+    }
+  }
+
+  /** Правка записи, после которой есть что отменить. Запись уходит с места — карточка закрывается. */
+  function change(what: GoalReply['act'], before: Note, edit: (fresh: Note) => Note | null) {
+    const next = before.id === board.next?.id
+    return act(async () => {
+      const after = await write(before.id, edit)
+      if (after === null) return
+      setReply({ act: what, before, after, next })
+      setOpenId((now) => (now === before.id ? null : now))
+    }, next)
+  }
+
+  /** Правка, которую отменяют тем же касанием наоборот: снять галочку, «Вернуть». */
+  const putBack = (note: Note, edit: (fresh: Note) => Note) =>
+    act(async () => {
+      if ((await write(note.id, edit)) === null) return
+      setReply(null)
+      setOpenId((now) => (now === note.id ? null : now))
+    }, true)
+
+  /** «Отменить» уносит запись с места: набрано в её карточке — сначала вопрос. */
+  function undo(last: GoalReply) {
+    const go = () =>
+      void act(async () => {
+        if ((await write(last.after.id, (fresh) => undoReply(last, fresh, goalId))) !== null) setReply(null)
+      }, true)
+    if (openId === last.after.id) cards.ask(go)
+    else go()
+  }
+
+  async function add(kind: NoteKind) {
+    const draft = captureForGoal(kind === 'task' ? task : thought, today, kind, goalId)
     if (!draft) return
     setBusy(true)
     setSaved('')
     setError('')
     try {
       await db.put('notes', draft)
-      setText('')
-      setSaved(savedLine(adding))
-      setAdding(null)
+      if (kind === 'task') setTask('')
+      else {
+        setThought('')
+        setThinking(false)
+      }
     } catch (failure) {
       setError(describe(failure))
     } finally {
@@ -125,47 +222,175 @@ export function Goal() {
     }
   }
 
-  /** Прикрепить — или открепить (`null`): связь та же строка в `refs` (Р-31). */
-  async function relink(note: Note, to: string | null) {
-    setSaved('')
-    setError('')
-    try {
-      const next = await db.update('notes', note.id, (fresh) => withGoal(fresh, to))
-      if (to !== null) {
-        setPicking(false)
-        setQuery('')
-        setSaved(`Прикреплено: ${KIND_NAMES[note.kind].toLowerCase()}`)
-      } else {
-        setDetached(next)
+  async function attach(note: Note) {
+    if ((await write(note.id, (fresh) => withGoal(fresh, goalId))) === null) return
+    setAttaching(false)
+    setQuery('')
+    setSaved(`Прикреплено: ${KIND_NAMES[note.kind].toLowerCase()}`)
+  }
+
+  async function reach() {
+    if ((await write(goalId, (fresh) => markDone(fresh, today))) === null) return
+    setReply(null)
+    setReached(true)
+  }
+
+  async function unreach() {
+    if ((await write(goalId, reopen)) !== null) setReached(false)
+  }
+
+  /** «Написать, зачем»: раскрыть «Править» и поставить курсор. */
+  function writeVision() {
+    setEditing(true)
+    setAsked((count) => count + 1)
+  }
+
+  const answer = (last: GoalReply): ReactNode => (
+    <p className="added goal-reply">
+      <span>{replyText(last, goalId, today)}</span>
+      <button type="button" className="link-btn" onClick={() => undo(last)}>
+        Отменить
+      </button>
+    </p>
+  )
+
+  const row = (note: Note, next = false, side?: ReactNode) => (
+    <GoalRow
+      key={note.id}
+      note={liveOf(note, held)}
+      laid={note}
+      goalId={goalId}
+      next={next}
+      notes={all}
+      goals={goals}
+      today={today}
+      open={openId === note.id}
+      cards={cards}
+      onToggle={() => cards.ask(() => setOpenId(openId === note.id ? null : note.id))}
+      onClose={() => setOpenId(null)}
+      onError={setError}
+      onCheck={() =>
+        void (note.status === 'done' ? putBack(note, reopen) : change('done', note, (fresh) => markDone(fresh, today)))
       }
-    } catch (failure) {
-      setError(describe(failure))
-    }
-  }
+      onDone={() => void change('done', note, (fresh) => markDone(fresh, today))}
+      onMarked={(after) => {
+        setReply({ act: 'done', before: note, after, next })
+        setOpenId(null)
+      }}
+      onPlan={(edit) => void change('planned', note, edit)}
+      onLeave={(edit) => void change('moved', note, edit)}
+      onDetach={() => void change('moved', note, (fresh) => withGoal(fresh, null))}
+      onMakeNext={
+        active && !next && slotOf(note) === 'tasks' && note.plannedFor === null
+          ? () => void write(goalId, (fresh) => withNext(fresh, note.id))
+          : undefined
+      }
+      side={side}
+      below={
+        shownReply?.act === 'planned' && shownReply.after.id === note.id && (next || !shownReply.next)
+          ? answer(shownReply)
+          : undefined
+      }
+    />
+  )
 
-  /** Вернуть откреплённое к этому замыслу: место в ленте — по дню записи, то же. */
-  async function undetach() {
-    if (!undetachable) return
-    setError('')
-    try {
-      await db.update('notes', undetachable.id, (fresh) => withGoal(fresh, goalId))
-      setDetached(null)
-    } catch (failure) {
-      setError(describe(failure))
-    }
-  }
+  /** Кнопка справа — действие со своей записью: набрано в её карточке — сначала вопрос. */
+  const side = (note: Note, label: string, title: string, go: () => void) => (
+    <button
+      type="button"
+      className="preset goal-row__btn"
+      aria-label={`${title}: ${shortText(note.text)}`}
+      onClick={() => (openId === note.id ? cards.ask(go) : go())}
+    >
+      {label}
+    </button>
+  )
 
+  /** Ушедшая со своего места запись: строка отклика стоит там, где стояла она. */
+  const ghost = shownReply && shownReply.act !== 'planned' && !shownReply.next ? shownReply : null
+  const listed = (slot: GoalSlot): Note[] =>
+    ghost && slotOf(ghost.before) === slot ? [...board[slot], ghost.before].sort(SLOT_ORDER[slot]) : board[slot]
+  const line = (note: Note, buttons?: (note: Note) => ReactNode) =>
+    ghost && note === ghost.before ? (
+      <li key="reply" className="plan-item">
+        {answer(ghost)}
+      </li>
+    ) : (
+      row(note, false, buttons?.(note))
+    )
 
-  async function undo() {
-    if (!finished) return
-    setError('')
-    try {
-      await db.update('notes', finished.id, reopen)
-      setFinished(null)
-    } catch (failure) {
-      setError(describe(failure))
-    }
+  const tasks = listed('tasks')
+  const thoughts = listed('thoughts')
+  const done = listed('done')
+  const someday = listed('someday')
+  // Раскрытая карточка не прячется, даже когда новые отметки сдвинули её за предел.
+  const doneShown = done.filter((note, index) => allDone || index < DONE_SHOWN || note.id === openId)
+
+  /**
+   * «Дальше» и «Дела» — один массив, а не два блока разметки: ключи React сверяет
+   * внутри массива, и только так раскрытая карточка переезжает с набранным.
+   */
+  const taskList: ReactNode[] = []
+  if (active && board.next) taskList.push(row(board.next, true))
+  else if (active) {
+    taskList.push(
+      <li key="none" className="goal-next">
+        <span className="muted">Дальше: дела нет</span>
+      </li>,
+    )
   }
+  if (shownReply?.next && !(shownReply.act === 'planned' && shownReply.after.id === board.next?.id)) {
+    taskList.push(<li key="reply-next">{answer(shownReply)}</li>)
+  }
+  if (tasks.length > 0 || board.repeats.length > 0) {
+    taskList.push(
+      <li key="head" className="goal-head">
+        <h2>
+          {KIND_PLURALS.task}
+          {board.tasks.length > 0 && <span className="fold__summary"> · осталось {board.tasks.length}</span>}
+        </h2>
+      </li>,
+    )
+  }
+  taskList.push(
+    ...tasks.map((note) => line(note)),
+    ...board.repeats.map((pattern) => <GoalRepeat key={pattern.id} pattern={pattern} />),
+  )
+
+  const thoughtForm = thinking ? (
+    <form
+      className="form goal-think"
+      onSubmit={(event) => {
+        event.preventDefault()
+        void add('thought')
+      }}
+    >
+      <label className="field">
+        <span>Мысль к замыслу</span>
+        <textarea
+          name="goal-thought"
+          className="inbox__field"
+          autoFocus
+          value={thought}
+          onChange={(event) => setThought(event.target.value)}
+        />
+      </label>
+      <div className="form__actions">
+        <button type="submit" className="btn btn--primary" disabled={busy || !thought.trim()}>
+          Записать
+        </button>
+        <button type="button" className="btn" onClick={() => setThinking(false)}>
+          Отмена
+        </button>
+      </div>
+    </form>
+  ) : (
+    <div className="row row--wrap goal-think">
+      <button type="button" className="btn" onClick={() => setThinking(true)}>
+        Добавить мысль
+      </button>
+    </div>
+  )
 
   return (
     <>
@@ -174,183 +399,141 @@ export function Goal() {
           <Link to="/inbox">{names.inbox}</Link> · {KIND_NAMES.goal.toLowerCase()}
         </p>
         <h1 className="goal__title">{goalTitle(goal)}</h1>
-        {vision && <p className="goal__vision">{vision}</p>}
+        {vision ? (
+          <p className="goal__vision">{vision}</p>
+        ) : (
+          <button type="button" className="link-btn goal__why" onClick={writeVision}>
+            Написать, зачем
+          </button>
+        )}
         <p className="muted">{meta.join(' · ')}</p>
       </header>
 
-      {/* Правка — та же, что в карточке на «Заметках»: текст кнопкой, «Достигнут». */}
-      <Fold id="goal:edit" title="Править замысел" folded>
-        <Card cards={cards}>
-          <GoalEdit key={goal.id} goal={goal} today={today} onDone={setFinished} onError={setError} />
-        </Card>
-      </Fold>
+      <section className="block">
+        {/* Не сворачивается: за «Дальше» и делами сюда и приходят. */}
+        <ul className="plain">{taskList}</ul>
 
-      {finished && (
-        <p className="added">
-          <span>{doneLine('goal')}</span>
-          <button type="button" className="link-btn" onClick={() => void undo()}>
-            Отменить
+        <form
+          className="row goal-add"
+          onSubmit={(event) => {
+            event.preventDefault()
+            void add('task')
+          }}
+        >
+          <input
+            name="goal-task"
+            aria-label="Новое дело"
+            placeholder="Новое дело"
+            value={task}
+            onChange={(event) => setTask(event.target.value)}
+          />
+          <button type="submit" className="btn" disabled={busy || !task.trim()}>
+            Добавить
           </button>
-        </p>
+        </form>
+        {error && <p className="error">Не записалось: {error}</p>}
+      </section>
+
+      {thoughts.length > 0 ? (
+        <Fold id="goal:thoughts" title={KIND_PLURALS.thought} summary={board.thoughts.length}>
+          <ul className="plain">
+            {thoughts.map((note) =>
+              line(note, (each) =>
+                side(each, 'Сделать делом', 'Сделать делом', () =>
+                  void change('moved', each, (fresh) => withKind(fresh, 'task')),
+                ),
+              ),
+            )}
+          </ul>
+          {thoughtForm}
+        </Fold>
+      ) : (
+        <section className="block">{thoughtForm}</section>
+      )}
+
+      {done.length > 0 && (
+        <Fold id="goal:done" title="Сделано" summary={board.done.length}>
+          <ul className="plain">{doneShown.map((note) => line(note))}</ul>
+          {doneShown.length < done.length && (
+            <button type="button" className="btn goal-more" onClick={() => setAllDone(true)}>
+              Ещё {done.length - doneShown.length}
+            </button>
+          )}
+        </Fold>
+      )}
+
+      {someday.length > 0 && (
+        <Fold id="goal:someday" title={SOMEDAY_TITLE} summary={board.someday.length} folded>
+          <ul className="plain">
+            {someday.map((note) =>
+              line(note, (each) => side(each, 'Вернуть', 'Вернуть', () => void putBack(each, fromSomeday))),
+            )}
+          </ul>
+        </Fold>
       )}
 
       <section className="block">
-        <h2>Дела и мысли</h2>
-
-        {picking ? (
+        <div className="row row--wrap">
+          <button
+            type="button"
+            className="btn"
+            aria-expanded={attaching}
+            onClick={() => {
+              setAttaching(!attaching)
+              setQuery('')
+              setSaved('')
+            }}
+          >
+            Прикрепить
+          </button>
+          <button
+            type="button"
+            className="btn"
+            aria-expanded={editing}
+            onClick={() =>
+              edits.ask(() => {
+                setEditing(!editing)
+                setAsked(0)
+              })
+            }
+          >
+            Править
+          </button>
+          {active && (
+            <button type="button" className="btn" onClick={() => void reach()}>
+              {DONE_LABELS.goal}
+            </button>
+          )}
+        </div>
+        {saved && <p className="muted goal-reply">{saved}</p>}
+        {reached && !active && (
+          <p className="added goal-reply">
+            <span>{reachedLine(board.left)}</span>
+            <button type="button" className="link-btn" onClick={() => void unreach()}>
+              Отменить
+            </button>
+          </p>
+        )}
+        {attaching && (
           <AttachPicker
             goalId={goalId}
             all={all}
             query={query}
             onQuery={setQuery}
-            onPick={(note) => void relink(note, goalId)}
+            onPick={(note) => void attach(note)}
             onClose={() => {
-              setPicking(false)
+              setAttaching(false)
               setQuery('')
             }}
           />
-        ) : adding === null ? (
-          <div className="row row--wrap">
-            {ADD_KINDS.map((kind) => (
-              <button
-                key={kind}
-                type="button"
-                className="btn"
-                onClick={() => {
-                  setAdding(kind)
-                  setSaved('')
-                }}
-              >
-                Добавить {KIND_NAMES[kind].toLowerCase()}
-              </button>
-            ))}
-            <button
-              type="button"
-              className="btn"
-              onClick={() => {
-                setPicking(true)
-                setSaved('')
-              }}
-            >
-              Прикрепить
-            </button>
-          </div>
-        ) : (
-          <form
-            className="form"
-            onSubmit={(event) => {
-              event.preventDefault()
-              void add()
-            }}
-          >
-            <label className="field">
-              <span>
-                {KIND_NAMES[adding]} к замыслу
-                {adding === 'task' ? ' — ляжет в неразобранное' : ''}
-              </span>
-              <textarea
-                name="goal-entry"
-                className="inbox__field"
-                autoFocus
-                value={text}
-                onChange={(event) => setText(event.target.value)}
-              />
-            </label>
-            <div className="form__actions">
-              <button type="submit" className="btn btn--primary" disabled={busy || !text.trim()}>
-                Записать
-              </button>
-              <button type="button" className="btn" onClick={() => setAdding(null)}>
-                Отмена
-              </button>
-            </div>
-          </form>
         )}
-
-        {saved && <p className="muted">{saved}</p>}
-        {error && <p className="error">Не записалось: {error}</p>}
-
-        {shown.length === 0 ? (
-          <p className="stub">Пока ничего: добавьте дело или мысль.</p>
-        ) : (
-          groupByMonth(shown).map((group) => (
-            <div key={group.month ?? 'без даты'} className="month-group">
-              <h3 className="unit__name">
-                {monthHeading(group.month)}
-                <span className="muted"> · {group.notes.length}</span>
-              </h3>
-              <ul className="feed">
-                {group.notes.map((note) =>
-                  note === undetachable ? (
-                    <li key={note.id} className="goal-entry">
-                      <p className="added feed__row">
-                        <span>Откреплено</span>
-                        <button type="button" className="link-btn" onClick={() => void undetach()}>
-                          Отменить
-                        </button>
-                      </p>
-                    </li>
-                  ) : (
-                    <GoalEntry
-                      key={note.id}
-                      note={note}
-                      observed={observed}
-                      onDetach={() => void relink(note, null)}
-                    />
-                  ),
-                )}
-              </ul>
-            </div>
-          ))
+        {editing && (
+          <Card cards={edits}>
+            <GoalEdit goal={goal} asked={asked} onError={setError} />
+          </Card>
         )}
       </section>
     </>
-  )
-}
-
-/**
- * Строка ленты замысла. Неразобранное ведёт на «Заметки» к своей карточке
- * (Р-59); дело в плане, сделанное и наблюдение недели (Р-106) там не лежат —
- * строка без перехода. Рядом — «Открепить»: запись остаётся в заметках,
- * но без замысла.
- */
-function GoalEntry({
-  note,
-  observed,
-  onDetach,
-}: {
-  note: Note
-  observed: ReadonlySet<string>
-  onDetach: () => void
-}) {
-  const link = notesLink(note, observed)
-  const row = (
-    <>
-      <span className="feed__date">{feedDateText(note.capturedOn ?? '')}</span>
-      <span className="feed__main">
-        <span className="feed__title">{firstLine(note.text)}</span>
-        <span className="feed__detail muted">{entryDetail(note)}</span>
-      </span>
-      {link && (
-        <span className="feed__go muted" aria-hidden="true">
-          ›
-        </span>
-      )}
-    </>
-  )
-  return (
-    <li className="goal-entry">
-      {link ? (
-        <Link className="feed__row" to={link}>
-          {row}
-        </Link>
-      ) : (
-        <div className="feed__row">{row}</div>
-      )}
-      <button type="button" className="link-btn" onClick={onDetach}>
-        Открепить
-      </button>
-    </li>
   )
 }
 
@@ -378,7 +561,7 @@ function AttachPicker({
   const shown = findAttachable(candidates, queryWords(query), all)
 
   return (
-    <div className="form">
+    <div className="form goal-form">
       {candidates.length === 0 ? (
         <p className="muted">Нечего прикрепить: все дела и мысли уже здесь</p>
       ) : (
@@ -420,39 +603,32 @@ function AttachPicker({
   )
 }
 
-/** Текст замысла и «Достигнут» — как в его карточке на «Заметках». */
-function GoalEdit({
-  goal,
-  today,
-  onDone,
-  onError,
-}: {
-  goal: Note
-  today: DateStr
-  /** «Достигнут» записано: отклик с «Отменить» — у экрана. */
-  onDone: (note: Note) => void
-  onError: (message: string) => void
-}) {
+/**
+ * Текст замысла — как в его карточке на «Заметках». `asked` — сколько раз нажали
+ * «Написать, зачем»: курсор встаёт в конец, а видения нет — на новую строку,
+ * иначе набранное дописалось бы к названию.
+ */
+function GoalEdit({ goal, asked, onError }: { goal: Note; asked: number; onError: (message: string) => void }) {
   const text = useNoteText(goal, { onError })
   useUnsaved(text.dirty)
-  const done = DONE_LABELS.goal
+  const field = useRef<HTMLTextAreaElement>(null)
+  /** На какое нажатие курсор уже поставлен. */
+  const [ready, setReady] = useState(0)
 
-  async function finish() {
-    onError('')
-    const next = await text.touch((fresh) => markDone(fresh, today))
-    if (next) onDone(next)
+  if (asked > 0 && ready !== asked) {
+    setReady(asked)
+    if (!text.draft.includes('\n')) text.set(`${text.draft}\n`)
   }
+  useEffect(() => {
+    if (ready === 0 || !field.current) return
+    const end = field.current.value.length
+    field.current.focus()
+    field.current.setSelectionRange(end, end)
+  }, [ready])
 
   return (
-    <div className="form">
-      <NoteText form={text} name="goal-text" rows={6} label="Текст: первая строка — название, дальше — видение" />
-      {done && goal.status === 'open' && (
-        <div className="row row--wrap">
-          <button type="button" className="btn" onClick={() => void finish()}>
-            {done}
-          </button>
-        </div>
-      )}
+    <div className="form goal-form">
+      <NoteText form={text} name="goal-text" rows={6} label="Текст: первая строка — название, дальше — видение" field={field} />
     </div>
   )
 }

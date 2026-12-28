@@ -121,6 +121,18 @@ export function doneLine(kind: NoteKind): string {
   return kind === 'goal' ? 'Замысел достигнут — убран из замыслов' : 'Сделано — убрано из неразобранного'
 }
 
+/** Отклик на «Достигнут» на экране замысла: незакрытые дела названы числом (Р-139). */
+export function reachedLine(left: number): string {
+  const rest = left > 0 ? `; осталось дел ${left} — ${plural(left, ['оно не закрыто', 'они не закрыты', 'они не закрыты'])}` : ''
+  return `${doneLine('goal')}${rest}`
+}
+
+/** У дела замысла вместо кнопки «В план»: «в плане на 30.12», у дела на период — с последним днём. */
+export function inPlanText(note: Note): string {
+  const day = note.plannedFor ?? ''
+  return `в плане на ${spanText(note) ?? (isDateStr(day) ? formatDate(day).slice(0, 5) : day)}`
+}
+
 /** Сколько знаков текста называют запись в вопросе и в отчёте. */
 const SHORT_TEXT = 40
 

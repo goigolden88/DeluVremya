@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type Ref } from 'react'
 import { db } from '../../app/core.ts'
 import type { Note } from '../../app/model.ts'
 import type { Edited, EditOptions } from '../../shared/core/edited.ts'
@@ -90,17 +90,26 @@ export function NoteText({
   name,
   rows,
   label = 'Текст',
+  field,
 }: {
   form: ReturnType<typeof useNoteText>
   name: string
   rows: number
   label?: string
+  /** Само поле — тому, кто ставит в него курсор. */
+  field?: Ref<HTMLTextAreaElement>
 }) {
   return (
     <>
       <label className="field">
         <span>{label}</span>
-        <textarea name={name} rows={rows} value={form.draft} onChange={(event) => form.set(event.target.value)} />
+        <textarea
+          ref={field ?? null}
+          name={name}
+          rows={rows}
+          value={form.draft}
+          onChange={(event) => form.set(event.target.value)}
+        />
       </label>
       {form.ready && (
         <div className="form__actions">
