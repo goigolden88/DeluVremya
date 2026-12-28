@@ -282,7 +282,7 @@
   background: var(--bg);
 }
 
-.goal-next__text {
+.goal-next .goal-next__text {
   width: 100%;
   min-height: 44px;
   font-size: 18px;
@@ -303,7 +303,7 @@
   gap: 8px;
 }
 
-.goal-row__btn {
+.goal-row .goal-row__btn {
   flex: none;
   padding: 0 14px;
   font-size: 14px;
@@ -311,13 +311,17 @@
 
 .goal-row__day {
   flex: none;
-  max-width: 7rem;
+  max-width: 35%;
   font-size: 13px;
   text-align: right;
 }
 
 .goal-row__meta {
   padding: 0 0 4px 42px;
+}
+
+.row + .goal-reply {
+  margin-top: 8px;
 }
 
 /* У мысли надпись кнопки длинная: на узком экране она уходит под текст. */

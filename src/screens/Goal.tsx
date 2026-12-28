@@ -326,6 +326,37 @@ function GoalScreen({ id }: { id: string }) {
   // Раскрытая карточка не прячется, даже когда новые отметки сдвинули её за предел.
   const doneShown = done.filter((note, index) => allDone || index < DONE_SHOWN || note.id === openId)
 
+  /**
+   * «Дальше» и «Дела» — один массив, а не два блока разметки: ключи React сверяет
+   * внутри массива, и только так раскрытая карточка переезжает с набранным.
+   */
+  const taskList: ReactNode[] = []
+  if (active && board.next) taskList.push(row(board.next, true))
+  else if (active) {
+    taskList.push(
+      <li key="none" className="goal-next">
+        <span className="muted">Дальше: дела нет</span>
+      </li>,
+    )
+  }
+  if (shownReply?.next && !(shownReply.act === 'planned' && shownReply.after.id === board.next?.id)) {
+    taskList.push(<li key="reply-next">{answer(shownReply)}</li>)
+  }
+  if (tasks.length > 0 || board.repeats.length > 0) {
+    taskList.push(
+      <li key="head" className="goal-head">
+        <h2>
+          {KIND_PLURALS.task}
+          {board.tasks.length > 0 && <span className="fold__summary"> · осталось {board.tasks.length}</span>}
+        </h2>
+      </li>,
+    )
+  }
+  taskList.push(
+    ...tasks.map((note) => line(note)),
+    ...board.repeats.map((pattern) => <GoalRepeat key={pattern.id} pattern={pattern} />),
+  )
+
   const thoughtForm = thinking ? (
     <form
       className="form goal-think"
@@ -380,31 +411,7 @@ function GoalScreen({ id }: { id: string }) {
 
       <section className="block">
         {/* Не сворачивается: за «Дальше» и делами сюда и приходят. */}
-        <ul className="plain">
-          {active &&
-            (board.next ? (
-              row(board.next, true)
-            ) : (
-              <li key="none" className="goal-next">
-                <span className="muted">Дальше: дела нет</span>
-              </li>
-            ))}
-          {shownReply?.next && !(shownReply.act === 'planned' && shownReply.after.id === board.next?.id) && (
-            <li key="reply-next">{answer(shownReply)}</li>
-          )}
-          {(tasks.length > 0 || board.repeats.length > 0) && (
-            <li key="head" className="goal-head">
-              <h2>
-                {KIND_PLURALS.task}
-                {board.tasks.length > 0 && <span className="fold__summary"> · осталось {board.tasks.length}</span>}
-              </h2>
-            </li>
-          )}
-          {tasks.map((note) => line(note))}
-          {board.repeats.map((pattern) => (
-            <GoalRepeat key={pattern.id} pattern={pattern} />
-          ))}
-        </ul>
+        <ul className="plain">{taskList}</ul>
 
         <form
           className="row goal-add"
