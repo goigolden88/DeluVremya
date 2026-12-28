@@ -9,11 +9,11 @@ import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
 import { useCards, useTyped } from '../../ui/card.ts'
 import { goalPick } from './goal.ts'
 import { liveOf, placed, useHeldNote } from './heldNote.ts'
-import { goalsOf, inboxOf } from './inbox.ts'
+import { GoalSteps } from './GoalSteps.tsx'
+import { takeToday, tasksFromGoals, tasksFromUnsorted } from './goalSteps.ts'
+import { goalsOf } from './inbox.ts'
 import {
-  ageText,
   DONE_OFF_PLAN_TITLE,
-  FROM_UNSORTED_TITLE,
   MAIN_TITLE,
   offPlanMeta,
   OVERDUE_TITLE,
@@ -38,6 +38,7 @@ import {
 } from './plan.ts'
 import { PlanAhead } from './PlanAhead.tsx'
 import { PlanRow } from './PlanItem.tsx'
+import { PlanSources } from './PlanSources.tsx'
 import { PlanTemplates } from './PlanTemplates.tsx'
 import { dueOccurrences, missedOccurrences, patternOf } from './repeat.ts'
 import { useNotes } from './useNotes.ts'
@@ -51,7 +52,8 @@ function describe(error: unknown): string {
 
 /**
  * План дня на «Сегодня» (Р-33): хвост прошлых дней, главное, пункты,
- * реализм, дела из неразобранного, неделя впереди (Р-121), сделанное вне плана.
+ * реализм, откуда взять дело, «Дальше по замыслам» (Р-140), неделя впереди (Р-121),
+ * сделанное вне плана.
  *
  * `left` — сколько минут осталось от окна дня. Окно — дело учёта времени,
  * а модули друг о друге не знают: число передаёт экран (Р-35).
@@ -109,7 +111,8 @@ export function PlanDay({
   const plan = dayPlan(laid, today)
   const tail = overdue(laid, today)
   const offPlan = doneOffPlan(laid, today)
-  const tasks = inboxOf(all).filter((note) => note.kind === 'task')
+  const fromGoals = tasksFromGoals(all, today)
+  const unsorted = tasksFromUnsorted(all)
   const verdict = realism(plan.all, left)
   const goals = goalsOf(all)
 
@@ -291,6 +294,14 @@ export function PlanDay({
           </button>
         </form>
 
+        {/* Дело в план одним тапом — из замыслов и из неразобранного (Р-140). */}
+        <PlanSources
+          fromGoals={fromGoals}
+          unsorted={unsorted}
+          today={today}
+          onPick={(note) => writeOne(note.id, (fresh) => takeToday(fresh, today) ?? fresh)}
+        />
+
         {plan.open.length > 0 && (
           <ul className="plain">
             {plan.open.map((note, index) => (
@@ -319,36 +330,19 @@ export function PlanDay({
         )}
 
         {plan.all.length === 0 && (
-          <p className="muted">В плане пусто — дела из неразобранного ниже или полем выше.</p>
+          <p className="muted">
+            {fromGoals.length + unsorted.length > 0
+              ? 'В плане пусто — дело полем выше или из списков под ним.'
+              : 'В плане пусто — дело полем выше.'}
+          </p>
         )}
         {error && <p className="error">Не записалось: {error}</p>}
       </section>
 
-      <PlanTemplates notes={all} plan={dayPlan(all, today)} today={today} onRemove={touching} />
+      {/* Что дальше по замыслам — сразу под планом (Р-140). Новый день — выбор заново. */}
+      <GoalSteps key={today} notes={all} today={today} touching={touching} />
 
-      {/* Дело в план одним тапом (План, Этап 4, п. 1). Список бывает длинным — свёрнут. */}
-      {tasks.length > 0 && (
-        <Fold id="today:from-unsorted" title={FROM_UNSORTED_TITLE} summary={tasks.length} folded>
-          <ul className="plain">
-            {tasks.map((note) => (
-              <li key={note.id} className="plan-item">
-                <div className="plan-item__row">
-                  <span className="plan-item__text">{note.text}</span>
-                  <span className="muted plan-item__est">{ageText(note, today)}</span>
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    aria-label={`В план на сегодня: ${shortText(note.text)}`}
-                    onClick={() => void writeOne(note.id, (fresh) => withPlan(fresh, today))}
-                  >
-                    +
-                  </button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </Fold>
-      )}
+      <PlanTemplates notes={all} plan={dayPlan(all, today)} today={today} onRemove={touching} />
 
       <PlanAhead
         notes={laid}

@@ -8,7 +8,7 @@ import { goalIdOf } from './inbox.ts'
 import { dayText, inPlanText, planDayText, shortText } from './labels.ts'
 import { NoteCard } from './NoteItem.tsx'
 import { PlanCard } from './PlanItem.tsx'
-import { withPlan } from './plan.ts'
+import { isOverdue, withPlan } from './plan.ts'
 import { patternLine, patternLink, patternOf } from './repeat.ts'
 
 type Props = {
@@ -17,7 +17,7 @@ type Props = {
   /** Она же на своём месте: по ней — список и вид карточки (Р-135). */
   laid: Note
   goalId: string
-  /** Стоит в «Дальше»: крупно, с кнопками дня. */
+  /** Стоит в «Дальше»: крупно; не в плане или просрочено — с кнопками дня. */
   next?: boolean
   notes: readonly Note[]
   /** Замыслы в работе — выбор в карточке. */
@@ -150,7 +150,7 @@ export function GoalRow({
 
       {done && <span className="muted note__meta goal-row__meta">{note.doneOn ? dayText(note.doneOn, today) : 'без даты'}</span>}
       {next && planned && !below && <span className="muted">В плане на {planDayText(note, today)}</span>}
-      {next && !planned && (
+      {next && (!planned || isOverdue(note, today)) && (
         <>
           <div className="row row--wrap">
             <button type="button" className="btn btn--primary" onClick={() => plan(today)}>

@@ -137,7 +137,7 @@ function GoalScreen({ id }: { id: string }) {
   const active = goal.status === 'open'
   const vision = goalVision(goal)
   /** По ним строки и встают: открытая — на своём месте (Р-135). Сама строка показывает живую запись. */
-  const board = goalBoard(goal, placed(all, held))
+  const board = goalBoard(goal, placed(all, held), today)
   const goals = goalsOf(all)
   const meta = [progressText(goalProgress(goalId, all))]
   if (!active) meta.unshift(goal.doneOn ? `достигнут ${feedDateText(goal.doneOn)}` : 'достигнут')

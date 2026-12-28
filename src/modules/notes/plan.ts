@@ -216,20 +216,26 @@ export function readEstimate(input: string): { minutes: number | null } | { erro
 // ─── Другие дни ────────────────────────────────────────────────────────────
 
 /**
- * Хвост прошлых дней (Р-34): открытые пункты, чей день прошёл. Ждут решения,
- * сколько бы дней ни прошло. Старые сверху — ждут дольше. Кривая дата плана —
- * тоже здесь: ни в плане, ни в неразобранном её не было бы вовсе. Дело
- * на период — когда прошёл его последний день (Р-101).
+ * Просрочено: открытый пункт, чей день прошёл. Кривая дата плана — тоже: ни в плане,
+ * ни в неразобранном такого пункта не было бы вовсе. Дело на период — когда прошёл
+ * его последний день (Р-101).
+ */
+export function isOverdue(note: Note, today: DateStr): boolean {
+  return (
+    !note.deleted &&
+    note.status === 'open' &&
+    note.plannedFor !== null &&
+    (!isDateStr(note.plannedFor) || (spanEnd(note) ?? note.plannedFor) < today)
+  )
+}
+
+/**
+ * Хвост прошлых дней (Р-34): просроченные пункты. Ждут решения, сколько бы дней
+ * ни прошло. Старые сверху — ждут дольше.
  */
 export function overdue(notes: readonly Note[], today: DateStr): Note[] {
   return notes
-    .filter(
-      (note) =>
-        !note.deleted &&
-        note.status === 'open' &&
-        note.plannedFor !== null &&
-        (!isDateStr(note.plannedFor) || (spanEnd(note) ?? note.plannedFor) < today),
-    )
+    .filter((note) => isOverdue(note, today))
     .sort((a, b) => (a.plannedFor ?? '').localeCompare(b.plannedFor ?? '') || byPlace(a, b))
 }
 
@@ -239,8 +245,7 @@ export function overdue(notes: readonly Note[], today: DateStr): Note[] {
  * и о набранном в ней спрашивают до записи (Р-132).
  */
 export function changesList(note: Note, next: Note, today: DateStr): boolean {
-  const inTail = (each: Note) => overdue([each], today).length > 0
-  return Boolean(note.main) !== Boolean(next.main) || inTail(note) !== inTail(next)
+  return Boolean(note.main) !== Boolean(next.main) || isOverdue(note, today) !== isOverdue(next, today)
 }
 
 export type DayGroup = { day: DateStr; notes: Note[] }
