@@ -1836,6 +1836,133 @@ async function planScenario() {
   await repeatScenario()
   await aheadScenario()
   await doneToTimeScenario()
+  await planGoalScenario()
+}
+
+/** Замысел в раскрытой карточке пункта плана — выбором по названию; '— без замысла —' снимает. */
+async function pickPlanGoal(title) {
+  await act(`
+    const select = document.querySelector('select[name=plan-goal]');
+    const option = [...select.options].find((each) => each.textContent.trim() === ${JSON.stringify(title)});
+    set(select, option.value);
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  `)
+  await sleep(700)
+}
+
+/** Строка пункта плана по его тексту — выражением на странице. */
+const planRow = (text) =>
+  `[...document.querySelectorAll('li.plan-item')].find((el) => el.querySelector('button.plan-item__text')?.textContent.trim() === ${JSON.stringify(text)})`
+
+/**
+ * Замысел из плана (Р-138): выбор в карточке пункта пишется сразу и набранного
+ * не трогает, в строке — ссылка на экран замысла, с набранным она спрашивает;
+ * у сделанного вне плана достигнутый замысел стоит в выборе, смена меняет счёт;
+ * у пункта повтора меняется он один. Записи — свои, замысел — из начала части.
+ */
+async function planGoalScenario() {
+  const { value, hash, type, asked, stay, stored } = leaving
+  const updatedAt = new Date().toISOString()
+  const today = localDay()
+  const GOAL = 'Выучить испанский'
+  const note = (id, text, more = {}) => ({
+    id: `plan-goal-${id}`, updatedAt, text, kind: 'task', capturedOn: today, plannedFor: null, status: 'open', ...more,
+  })
+  const [task, done, daily] = ['Замысел: глаголы', 'Замысел: словарь куплен', 'Замысел: карточки слов']
+  const dailyItem = `plan-goal-daily:${today}`
+  await leaving.put({
+    notes: [
+      note('reached', 'Замысел: достигнутый', { kind: 'goal', status: 'done', doneOn: localDay(-1) }),
+      note('task', task, { plannedFor: today }),
+      note('done', done, { status: 'done', doneOn: today, refs: ['note:plan-goal-reached'] }),
+      note('daily', daily, { repeat: { from: today, every: 'days', step: 1 } }),
+      { ...note('daily', daily, { plannedFor: today, refs: ['repeat:plan-goal-daily'] }), id: dailyItem },
+    ],
+  })
+  const tap = async (text) => {
+    await waitFor(planRow(text), 5000)
+    await act(`const row = ${planRow(text)}; row?.querySelector('button.plan-item__text')?.click()`)
+    await sleep(400)
+  }
+  const link = (text) =>
+    run(`(() => { const found = ${planRow(text)}?.querySelector('.plan-item__goal a'); return found ? found.textContent + ' ' + found.getAttribute('href') : '' })()`)
+  const follow = async (text) => {
+    await act(`const row = ${planRow(text)}; row?.querySelector('.plan-item__goal a')?.click()`)
+    await sleep(700)
+  }
+  const goalMeta = () => run(`document.querySelector('.screen-head .goal__title ~ .muted')?.textContent ?? ''`)
+  const TEXT = 'textarea[name=plan-note-text]'
+  const ESTIMATE = 'input[name=plan-estimate]'
+  const SELECT = 'select[name=plan-goal]'
+
+  // ─ Набрано и текстом, и оценкой: выбор пишется сразу, карточка на месте, вопроса нет.
+  await go('/')
+  await tap(task)
+  const before = [await value(SELECT), await link(task)]
+  await type(TEXT, `${task}, набрано`)
+  await type(ESTIMATE, '7')
+  await pickPlanGoal(GOAL)
+  const kept = [await value(TEXT), await value(ESTIMATE)]
+  const calm = await leaving.quiet()
+  const goalId = await value(SELECT)
+  const linked = await link(task)
+  const written = await stored('notes', 'plan-goal-task')
+  check(
+    'замысел в карточке пункта плана: записан сразу, набранное на месте, без вопроса; в строке — ссылкой — Р-138',
+    before.join('|') === '|' && kept.join('|') === `${task}, набрано|7` && calm && Boolean(goalId) &&
+      written.refs?.join() === `note:${goalId}` && written.text === task && linked === `${GOAL} #/goal/${goalId}`,
+    `в поле «${kept.join('», «')}»; refs ${written.refs}; строка «${linked}»`,
+  )
+
+  // ─ Ссылка с набранным спрашивает, без него — ведёт на экран замысла, дело там.
+  await follow(task)
+  const question = await asked()
+  await stay()
+  const stayed = [await hash(), await value(TEXT)]
+  await type(TEXT, task)
+  await type(ESTIMATE, '')
+  await follow(task)
+  const opened = await screen()
+  const openedAt = await hash()
+  const openedMeta = await goalMeta()
+  check(
+    'ссылка на замысел из строки плана: набрано — вопрос; нет — экран замысла, дело в нём — Р-138',
+    question && stayed.join('|') === `#/|${task}, набрано` && openedAt === `#/goal/${goalId}` && has(opened, task) &&
+      has(openedMeta, '2 дела, сделано 0'),
+    `вопрос ${question}; ${stayed.join(', ')}; ${openedAt}; ${openedMeta}`,
+  )
+
+  // ─ Сделанное вне плана: достигнутый замысел стоит в выборе, смена — в счёте нового.
+  await go('/')
+  await unfold('Сделано вне плана')
+  await tap(done)
+  const reached = [await value(SELECT), await link(done)]
+  const near = await run(`${planRow(done)}?.querySelector('.plan-item__under')?.innerText ?? ''`)
+  await pickPlanGoal(GOAL)
+  const moved = await stored('notes', 'plan-goal-done')
+  await follow(done)
+  const doneMeta = await goalMeta()
+  check(
+    'сделанное: достигнутый замысел стоит в выборе и рядом с подписью; сменили — новый считает его в «сделано» — Р-138',
+    reached.join('|') === 'plan-goal-reached|Замысел: достигнутый #/goal/plan-goal-reached' && has(near, 'не было в плане') &&
+      moved.refs?.join() === `note:${goalId}` && moved.status === 'done' && has(doneMeta, '3 дела, сделано 1'),
+    `«${reached.join('», «')}»; под текстом «${near.replace(/\s+/g, ' ')}»; ${moved.refs}; ${doneMeta}`,
+  )
+
+  // ─ Пункт повтора: меняется он один.
+  await go('/')
+  await tap(daily)
+  await pickPlanGoal(GOAL)
+  const item = await stored('notes', dailyItem)
+  const pattern = await stored('notes', 'plan-goal-daily')
+  await pickPlanGoal('— без замысла —')
+  const cleared = await stored('notes', dailyItem)
+  check(
+    'пункт повтора: замысел меняется и снимается у него одного, повтор прежний — Р-138',
+    item.refs?.join() === `repeat:plan-goal-daily,note:${goalId}` && pattern.refs === undefined &&
+      cleared.refs?.join() === 'repeat:plan-goal-daily' && (await link(daily)) === '',
+    `пункт ${item.refs}; повтор ${pattern.refs}; снят — ${cleared.refs}`,
+  )
 }
 
 /**
@@ -7173,7 +7300,9 @@ async function cardWindowsScenario() {
       note('живая'), note('срок'), note('спор'), note('удалённая'),
       note('пункт', { plannedFor: day, order: 1 }),
       note('звезда', { plannedFor: day, order: 2 }),
+      note('связь', { plannedFor: day, order: 3, refs: ['note:cards-замысел'] }),
       note('замысел', { kind: 'goal' }),
+      note('другой замысел', { kind: 'goal' }),
       note('повтор', { repeat: { from: day, every: 'days', step: 1 } }),
       { ...note('повтор', { plannedFor: day, refs: ['repeat:cards-повтор'] }), id: TODAY_ITEM },
     ],
@@ -7324,6 +7453,28 @@ async function cardWindowsScenario() {
     itemKept === 'Карточки: пункт, набрано' && itemStays === itemKept && item.text === itemKept &&
       item.plannedFor === next && item.estMin === 60 && !item.main && itemLeft === true,
     `в поле «${itemKept}»; «${item.text}» на ${item.plannedFor}, ${item.estMin} мин, главное ${item.main ?? false}; ушёл ${itemLeft}`,
+  )
+
+  // ─ Замысел пункта сменили там: строка и поле — новые, набранное здесь цело.
+  await tap('Карточки: связь')
+  await type(PLAN, 'Карточки: связь, набрано')
+  const goalSeen = async () => [
+    await value('select[name=plan-goal]'),
+    await run(`${planRow('Карточки: связь')}?.querySelector('.plan-item__goal')?.textContent ?? ''`),
+  ]
+  const goalBefore = await goalSeen()
+  await thereOn('/', async () => {
+    await tap('Карточки: связь')
+    await pickPlanGoal('Карточки: другой замысел')
+  })
+  const goalAfter = await goalSeen()
+  const linkKept = await value(PLAN)
+  await type(PLAN, 'Карточки: связь')
+  check(
+    'пункт плана: замысел сменили там — в строке и в поле новый, набранный текст цел — Р-135, Р-138',
+    goalBefore.join('|') === 'cards-замысел|Карточки: замысел' &&
+      goalAfter.join('|') === 'cards-другой замысел|Карточки: другой замысел' && linkKept === 'Карточки: связь, набрано',
+    `${goalBefore.join(', ')} → ${goalAfter.join(', ')}; в поле «${linkKept}»`,
   )
 
   // ─ Повтор: там оценка, здесь текст и правило — и у повтора, и у сегодняшнего пункта.

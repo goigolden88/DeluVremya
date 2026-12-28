@@ -671,6 +671,44 @@ span.plan-item__text {
   white-space: nowrap;
 }
 
+/* Под текстом пункта: день и замысел (Р-138) рядом. На узком экране после
+   длинного дня замысел уходит на свою строку. */
+.plan-item__under {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  column-gap: 12px;
+}
+
+/* Одному замыслу место — под текстом: галочка с отступом до текста. */
+.plan-item__under--text {
+  padding-left: 38px;
+}
+
+.plan-item__goal {
+  flex: 1 1 8rem;
+  min-width: 0;
+  display: flex;
+}
+
+/* Под палец, а нажимается только само название, не вся строка. */
+.plan-item__goal a {
+  min-width: 44px;
+  min-height: 44px;
+  text-decoration: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Длинное название — одной строкой с многоточием. */
+.plan-item__goal a > span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+  line-clamp: 1;
+  overflow-wrap: anywhere;
+}
+
 .plan-item__actions {
   padding: 2px 0 6px;
 }

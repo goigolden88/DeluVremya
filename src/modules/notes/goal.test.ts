@@ -10,10 +10,11 @@ import {
   findGoal,
   goalEntries,
   goalLink,
+  goalPick,
   goalTitle,
   goalVision,
 } from './goal.ts'
-import { goalIdOf, groupByMonth, isUnsorted, noteRef, queryWords, withGoal } from './inbox.ts'
+import { goalIdOf, goalsOf, groupByMonth, isUnsorted, noteRef, queryWords, withGoal } from './inbox.ts'
 
 function note(id: string, over: Partial<Note> = {}): Note {
   return {
@@ -93,6 +94,54 @@ describe('экран замысла — Р-103', () => {
     expect(goalIdOf(thought)).toBe('g')
     expect(goalEntries('g', [goal, thought]).map((each) => each.id)).toEqual([thought.id])
     expect(captureForGoal('   ', '2026-10-11', 'task', 'g')).toBeNull()
+  })
+})
+
+describe('выбор замысла в карточке — Р-31, Р-138', () => {
+  const second = note('o', { kind: 'goal', text: 'Байкал' })
+  const reached = note('d', { kind: 'goal', text: 'Ремонт', status: 'done', doneOn: '2026-10-11' })
+  const notes = [goal, second, reached]
+  /** Как на экране: замыслы в работе — из тех же записей. */
+  const pick = (each: Note, all: readonly Note[] = notes) => {
+    const { goal: chosen, choices } = goalPick(each, goalsOf(all), all)
+    return { chosen: chosen?.id ?? null, choices: choices.map((one) => one.id) }
+  }
+
+  it('без замысла — стоит пустое, в выборе замыслы в работе', () => {
+    expect(pick(note('t'))).toEqual({ chosen: null, choices: ['o', 'g'] })
+  })
+
+  it('с открытым — стоит он, второй раз в списке его нет; у сделанного дела — так же', () => {
+    expect(pick(of('t'))).toEqual({ chosen: 'g', choices: ['o', 'g'] })
+    expect(pick(of('t', { plannedFor: '2026-10-11', status: 'done', doneOn: '2026-10-11' }))).toEqual({
+      chosen: 'g',
+      choices: ['o', 'g'],
+    })
+  })
+
+  it('с достигнутым — стоит он и есть в выборе; у чужого дела его там нет', () => {
+    expect(pick(note('t', { refs: [noteRef('d')] }))).toEqual({ chosen: 'd', choices: ['d', 'o', 'g'] })
+    // Других замыслов нет — поле у своего дела всё равно есть.
+    expect(pick(note('t', { refs: [noteRef('d')] }), [reached])).toEqual({ chosen: 'd', choices: ['d'] })
+    expect(pick(note('t'), [reached])).toEqual({ chosen: null, choices: [] })
+  })
+
+  it('с удалённым или переделанным в другой вид — как без замысла', () => {
+    expect(pick(of('t'), [{ ...goal, deleted: true }, second])).toEqual({ chosen: null, choices: ['o'] })
+    expect(pick(of('t'), [{ ...goal, kind: 'thought' }, second])).toEqual({ chosen: null, choices: ['o'] })
+    expect(pick(of('t'), [])).toEqual({ chosen: null, choices: [] })
+  })
+
+  it('у самого замысла выбора нет — и у достигнутого в «Сделано вне плана»', () => {
+    expect(pick(goal)).toEqual({ chosen: null, choices: [] })
+    expect(pick(reached)).toEqual({ chosen: null, choices: [] })
+  })
+
+  it('пункт повтора: замысел меняется, ссылка на повтор остаётся', () => {
+    const item = note('r:2026-10-11', { refs: [noteRef('g'), 'repeat:r'] })
+    const moved = withGoal(item, 'o')
+    expect(pick(moved).chosen).toBe('o')
+    expect(moved.refs).toEqual(['repeat:r', noteRef('o')])
   })
 })
 

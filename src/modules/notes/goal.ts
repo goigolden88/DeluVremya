@@ -69,6 +69,27 @@ export function captureForGoal(text: string, today: DateStr, kind: NoteKind, goa
   return draft === null ? null : withGoal(draft, goalId)
 }
 
+// ─── Выбор замысла в карточке ──────────────────────────────────────────────
+
+/** Замысел записи и то, из чего он выбирается: карточка на «Заметках» и карточка пункта плана. */
+export type GoalPick = {
+  /** Что стоит в выборе. Null — без замысла: не отнесена, замысел удалён или переделан в другой вид. */
+  goal: Note | null
+  /** Пусто — выбирать не из чего, поля нет. */
+  choices: readonly Note[]
+}
+
+/**
+ * К замыслу относятся дело и мысль (Р-31, Р-102); замысел к замыслу — нет.
+ * `goals` — замыслы в работе. Достигнутый среди них не стоит, но у своей
+ * записи остаётся в выборе: сам собой он не снимается.
+ */
+export function goalPick(note: Note, goals: readonly Note[], notes: readonly Note[]): GoalPick {
+  if (note.kind === 'goal') return { goal: null, choices: [] }
+  const goal = goalOf(note, notes)
+  return { goal, choices: goal && !goals.some((each) => each.id === goal.id) ? [goal, ...goals] : goals }
+}
+
 // ─── «Прикрепить» и «Открепить» ────────────────────────────────────────────
 
 /**

@@ -5,12 +5,12 @@ import { db } from '../../app/core.ts'
 import type { Note } from '../../app/model.ts'
 import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
 import { Card, useCards, type Cards } from '../../ui/card.ts'
-import { goalOf, goalProgress, linksOf, NOTE_KINDS, tasksOfGoal, withGoal, withKind } from './inbox.ts'
+import { goalProgress, linksOf, NOTE_KINDS, tasksOfGoal, withGoal, withKind } from './inbox.ts'
 import { ageText, deleteConfirm, DONE_LABELS, firstLine, goalLine, KIND_NAMES, progressText, SPAN_ERROR } from './labels.ts'
-import { goalLink } from './goal.ts'
+import { goalLink, goalPick } from './goal.ts'
 import { NoteText, useNoteText } from './NoteText.tsx'
 import { withPlanSpan } from './plan.ts'
-import { PlanButtons } from './PlanItem.tsx'
+import { GoalField, PlanButtons } from './PlanItem.tsx'
 import { RepeatSetup } from './Repeat.tsx'
 
 function describe(error: unknown): string {
@@ -48,13 +48,8 @@ export function noteAnchor(id: string): string {
  * Строка записи: текст, вид и возраст серым. Тап раскрывает карточку
  * на месте (Р-30), а не уводит на другой экран.
  */
-/** К замыслу относятся дело и мысль (Р-31, Р-102); замысел к замыслу — нет. */
-function goalOfItem(note: Note, notes: readonly Note[]): Note | null {
-  return note.kind === 'goal' ? null : goalOf(note, notes)
-}
-
 export function NoteItem({ note, notes, goals, today, open, cards, leaves, onToggle, onClose, onDone, onPlan, onError }: Props) {
-  const goal = goalOfItem(note, notes)
+  const { goal } = goalPick(note, goals, notes)
   const meta = [KIND_NAMES[note.kind].toLowerCase(), ageText(note, today)]
   if (goal) meta.push(goalLine(goal))
   if (note.kind === 'goal') meta.push(progressText(goalProgress(note.id, notes)))
@@ -106,9 +101,6 @@ function NoteCard({
   useUnsaved(text.dirty)
   /** Набранное в правиле повтора: форма есть только у дела, и смена вида убирает её сама (Р-132). */
   const repeat = useCards(() => undefined)
-  const goal = goalOfItem(note, notes)
-  // Достигнутый замысел в выборе не стоит, но у своего дела остаётся виден.
-  const choices = goal && !goals.some((each) => each.id === goal.id) ? [goal, ...goals] : goals
   const links = linksOf(note.text)
   const done = DONE_LABELS[note.kind]
   const [to, setTo] = useState<DateStr | null>(null)
@@ -171,26 +163,11 @@ function NoteCard({
 
       <NoteText form={text} name="note-text" rows={3} />
 
-      {note.kind !== 'goal' && choices.length > 0 && (
-        <label className="field">
-          <span>Замысел</span>
-          <select
-            name="note-goal"
-            value={goal?.id ?? ''}
-            onChange={(event) => {
-              const to = event.target.value || null
-              choose((each) => withGoal(each, to))
-            }}
-          >
-            <option value="">— без замысла —</option>
-            {choices.map((each) => (
-              <option key={each.id} value={each.id}>
-                {firstLine(each.text)}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
+      <GoalField
+        name="note-goal"
+        pick={goalPick(note, goals, notes)}
+        onPick={(id) => choose((each) => withGoal(each, id))}
+      />
 
       {note.kind === 'goal' && (
         <>
