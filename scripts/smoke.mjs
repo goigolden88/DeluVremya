@@ -691,6 +691,8 @@ async function scenario() {
     has(start, 'Посмотреть на демо-данных?') && has(start, 'Открыть демо'),
     line(start, 'демо'),
   )
+  const bare = await run(`[...document.querySelectorAll('.goal-step, .plan-sources')].length + ' ' + document.querySelectorAll('.quick input').length`)
+  check('на пустой базе — ни «Дальше по замыслам», ни чипов, только «Записать» — Р-140', bare === '0 1', bare)
   await act(`byText('button', 'Понятно')?.click()`)
   await sleep(400)
   await reload()
@@ -4949,8 +4951,8 @@ async function nearbyScenario() {
   )
   const place = seen.titles?.indexOf('Рядом') ?? -1
   check(
-    '«Рядом» — сразу под учётом и над «Итогами и историей» — Р-127',
-    place > 0 && seen.titles[place - 1] === 'Учёт' && seen.titles[place + 1] === 'Итоги и история',
+    '«Рядом» — сразу под учётом; «Записать» — под ним, перед «Итогами и историей» — Р-127, Р-140',
+    place > 0 && seen.titles.slice(place - 1).join('|') === 'Учёт|Рядом|Записать|Итоги и история',
     seen.titles?.join(' · '),
   )
   check(
@@ -7141,9 +7143,9 @@ async function midnightScenario() {
   const waiting = await main()
   // Кнопка категории пишет туда же, куда сказано в подписи; форму не трогает.
   const known = new Set((await blocks()).map((each) => each.id))
-  await run(`document.querySelector('button.preset').click()`)
+  await run(`document.querySelector(${JSON.stringify(LINE)}).closest('section').querySelector('button.preset').click()`)
   await sleep(700)
-  const tapped = (await blocks()).find((each) => !known.has(each.id))
+  const tapped= (await blocks()).find((each) => !known.has(each.id))
   await submit(BED)
   const marked = await main()
   const [mark, nextMark] = [await stored('sleep', `sleep:${day}`), await stored('sleep', `sleep:${next}`)]
