@@ -294,9 +294,9 @@ export function PlanRow({
  * Карточка пункта: текст, замысел, оценка, другой день, возврат в неразобранное,
  * «Повторять» — или, у пункта повтора, откуда он (Р-107), — «Сделано»,
  * где в строке нет галочки, и «Удалить». Пишется своё поле поверх свежей
- * записи (Р-135).
+ * записи (Р-135). Общая для «Сегодня» и экрана замысла.
  */
-function PlanCard({
+export function PlanCard({
   note,
   today,
   withDone,
@@ -307,6 +307,8 @@ function PlanCard({
   onClose,
   onError,
   onMarked,
+  onRelink,
+  actions,
 }: {
   note: Note
   today: DateStr
@@ -318,6 +320,13 @@ function PlanCard({
   onClose: () => void
   onError: (message: string) => void
   onMarked?: ((note: Note) => void) | undefined
+  /**
+   * Смена замысла уводит дело со списка — пишет её сам экран (Р-139): `true` — взял
+   * на себя. Нет — пишет карточка: план замысел не меняет.
+   */
+  onRelink?: (change: (note: Note) => Note) => boolean
+  /** Свои кнопки экрана — рядом с «Удалить». */
+  actions?: ReactNode
 }) {
   const text = useNoteText(note, { onError, onGone: onClose })
   const [estimate, setEstimate] = useState('')
@@ -352,6 +361,11 @@ function PlanCard({
     }
   }
 
+  function relink(id: string | null) {
+    const change = (each: Note) => withGoal(each, id)
+    if (!onRelink?.(change)) void text.touch(change)
+  }
+
   const putEstimate = (minutes: number | null) => text.touch((fresh) => withEstimate(fresh, minutes))
 
   async function saveEstimate() {
@@ -369,8 +383,8 @@ function PlanCard({
     <div className="form plan-card">
       <NoteText form={text} name="plan-note-text" rows={2} />
 
-      {/* Списка замысел не меняет, и вопроса о набранном нет. Пункт повтора — только он сам (Р-138). */}
-      <GoalField name="plan-goal" pick={pick} onPick={(id) => void text.touch((fresh) => withGoal(fresh, id))} />
+      {/* В плане замысел списка не меняет, и вопроса о набранном нет. Пункт повтора — только он сам (Р-138). */}
+      <GoalField name="plan-goal" pick={pick} onPick={relink} />
 
       {/* Оценка необязательна: без неё пункт просто не входит в сумму (Р-35). */}
       <div className="chips" role="group" aria-label="Оценка">
@@ -473,6 +487,7 @@ function PlanCard({
             Сделано
           </button>
         )}
+        {actions}
         <button type="button" className="btn btn--danger" onClick={() => void remove()}>
           Удалить
         </button>
