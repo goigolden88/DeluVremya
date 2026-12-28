@@ -7,8 +7,9 @@ import { differs } from '../../shared/ui/leave.ts'
 import { useFold } from '../../shared/ui/useFold.ts'
 import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
 import { useCards, useTyped } from '../../ui/card.ts'
+import { goalPick } from './goal.ts'
 import { liveOf, placed, useHeldNote } from './heldNote.ts'
-import { inboxOf } from './inbox.ts'
+import { goalsOf, inboxOf } from './inbox.ts'
 import {
   ageText,
   DONE_OFF_PLAN_TITLE,
@@ -110,6 +111,7 @@ export function PlanDay({
   const offPlan = doneOffPlan(laid, today)
   const tasks = inboxOf(all).filter((note) => note.kind === 'task')
   const verdict = realism(plan.all, left)
+  const goals = goalsOf(all)
 
   /** Несколько записей одним действием — по тем, что лежат сейчас: главное и его прежнее, весь хвост разом. */
   async function write(change: (fresh: Note[]) => Note[]) {
@@ -187,6 +189,7 @@ export function PlanDay({
     onClose: () => setOpenId(null),
     onError: setError,
     pattern: patternOf(note, all),
+    pick: goalPick(liveOf(note, held), goals, all),
   })
 
   return (

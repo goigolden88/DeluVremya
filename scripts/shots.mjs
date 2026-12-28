@@ -104,6 +104,8 @@ const SCREENS = [
   { name: 'today-stuck', route: '/', stuck: 'task' },
   { name: 'today-stuck-answered', route: '/', stuck: 'answered' },
   { name: 'today-stuck-goal', route: '/', stuck: 'goal' },
+  // Замысел в строке плана и в карточке пункта (Р-138), см. `planGoalScreen`.
+  { name: 'today-plan-goal', route: '/', planGoal: true },
   // «Впереди» (Р-121): свои дела на неделю — потому последним, см. `aheadScreen`.
   { name: 'today-ahead', route: '/', ahead: true },
   // «Что изменилось» (Р-122): свой учёт за два месяца и воскресные часы —
@@ -1099,6 +1101,71 @@ async function stuckScreen({ name, route, stuck }) {
 }
 
 /**
+ * Замысел у пунктов «Сегодня» (Р-138): с длинным названием — у дела плана, у дела
+ * на период и в хвосте, короткий — у сделанного; карточка первого раскрыта. Сверх
+ * общего замера: ссылка — под палец, название — в одну строку и на 320 px обрезано,
+ * подпись дня на месте. Записи за собой убирает.
+ */
+async function planGoalScreen({ name, route }) {
+  place = name
+  await resize(WIDTHS[1])
+  const note = (id, text, more) => ({
+    id: `01SHOTSPG${id}`, updatedAt: '2026-10-15T08:00:00.000Z', text, kind: 'task', capturedOn: '2026-10-10', plannedFor: '2026-10-15',
+    status: 'open', ...more,
+  })
+  const long = { refs: ['note:01SHOTSPGLONG'] }
+  const notes = [
+    note('LONG', 'Подготовиться к международному экзамену по испанскому и сдать его с запасом', { kind: 'goal', plannedFor: null }),
+    note('SHORT', 'Дом', { kind: 'goal', plannedFor: null }),
+    note('1', 'Повторить неправильные глаголы', { ...long, order: -2, estMin: 30 }),
+    note('2', 'Прочитать первую главу без словаря', { ...long, order: -1, plannedFor: '2026-10-14', plannedTo: '2026-10-18' }),
+    note('3', 'Записаться на пробный экзамен', { ...long, plannedFor: '2026-10-12' }),
+    note('4', 'Поменять лампочку в коридоре', { refs: ['note:01SHOTSPGSHORT'], status: 'done', doneOn: '2026-10-15' }),
+  ]
+  const inBase = (body) => run(`new Promise((done, fail) => {
+    const request = indexedDB.open('deluvremya-demo')
+    request.onerror = () => fail(request.error)
+    request.onsuccess = () => {
+      const tx = request.result.transaction('notes', 'readwrite')
+      for (const each of ${JSON.stringify(notes)}) ${body}
+      tx.oncomplete = () => { request.result.close(); done(true) }
+      tx.onerror = () => fail(tx.error)
+    }
+  })`)
+  await inBase(`tx.objectStore('notes').put(each)`)
+  await go('/help')
+  await go(route)
+  await press('button.plan-item__text', 'Повторить неправильные глаголы')
+  const picked = await run(`document.querySelector('select[name=plan-goal]')?.value ?? ''`)
+  if (picked !== '01SHOTSPGLONG') problem(`в поле «Замысел» не тот замысел: «${picked}»`)
+  await pass(name, 'open', [320])
+  await touchable(name, '.plan-item__goal a, select[name=plan-goal]')
+  for (const size of WIDTHS) {
+    place = `${name}, ${size.width} px`
+    await resize(size)
+    await quiet()
+    const rows = JSON.parse(await run(`JSON.stringify([...document.querySelectorAll('li.plan-item')].flatMap((row) => {
+      const goal = row.querySelector('.plan-item__goal a > span')
+      if (!goal) return []
+      return [{
+        text: row.querySelector('.plan-item__text').innerText,
+        meta: row.querySelector('.plan-item__under > .muted')?.innerText ?? '',
+        cut: goal.scrollHeight > goal.clientHeight + 1,
+        lines: Math.round(goal.clientHeight / parseFloat(getComputedStyle(goal).lineHeight)),
+        wide: goal.getBoundingClientRect().right > row.getBoundingClientRect().right + 0.5,
+      }]
+    }))`))
+    const of = (text) => rows.find((row) => row.text.startsWith(text))
+    if (rows.some(({ lines, wide }) => lines !== 1 || wide)) problem(`название замысла не в одну строку или вылезло: ${JSON.stringify(rows)}`)
+    if (size.width === 320 && !of('Повторить')?.cut) problem('длинное название на 320 px не обрезано')
+    if (of('Поменять')?.cut !== false) problem('короткое название обрезано или его нет')
+    if (of('Прочитать')?.meta !== '14.10–18.10' || !of('Записаться')?.meta) problem('у дела на период или в хвосте нет дня рядом с замыслом')
+  }
+  await inBase(`tx.objectStore('notes').delete(each.id)`)
+  await go('/help')
+}
+
+/**
  * «Впереди» (Р-121): неделя с делами, повторами, делом на период, свободными
  * днями и днём дальше недели; у свободного дня раскрыто «+». Прочие блоки
  * свёрнуты — снимок про этот. Второй ежедневный — с оценкой, а сегодняшний
@@ -1485,8 +1552,8 @@ async function scenario(url) {
   const goal = chosen.some(({ route }) => route === null) ? await findGoal() : null
 
   for (const view of VIEWS) {
-    for (const { name, route, bell, fold, work, done, draft, held, heldMain, edited, card, past, stuck, ahead, shifts, yearly, measure } of chosen) {
-      if (bell || work || done || draft || held || heldMain || edited || card || past || stuck || ahead || shifts || yearly ||measure !== undefined || (fold && view === 'all')) continue
+    for (const { name, route, bell, fold, work, done, draft, held, heldMain, edited, card, past, stuck, planGoal, ahead, shifts, yearly, measure } of chosen) {
+      if (bell || work || done || draft || held || heldMain || edited || card || past || stuck || planGoal || ahead || shifts || yearly ||measure !== undefined || (fold && view === 'all')) continue
       place = `${name}, ${view}`
       await resize(WIDTHS[1])
       await go(route ?? goal)
@@ -1515,6 +1582,7 @@ async function scenario(url) {
   for (const each of chosen) if (each.card) await cardScreen(each)
   for (const each of chosen) if (each.past) await pastScreen(each)
   for (const each of chosen) if (each.stuck) await stuckScreen(each)
+  for (const each of chosen) if (each.planGoal) await planGoalScreen(each)
   for (const each of chosen) if (each.ahead) await aheadScreen(each)
   const shifted = chosen.filter(({ shifts }) => shifts)
   const measured = chosen.filter(({ measure }) => measure !== undefined)

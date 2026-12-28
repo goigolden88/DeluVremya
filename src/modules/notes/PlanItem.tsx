@@ -1,12 +1,14 @@
 import { useState, type ReactNode } from 'react'
+import { Link } from 'react-router-dom'
 import { addDays, isDateStr, type DateStr } from '../../shared/core/dates.ts'
 import { db } from '../../app/core.ts'
 import type { Note } from '../../app/model.ts'
 import { differs } from '../../shared/ui/leave.ts'
 import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
 import { Card, type Cards } from '../../ui/card.ts'
-import { markDone, reopen } from './inbox.ts'
-import { deleteConfirm, durationText, MOVE_TITLE, shortText, SPAN_ERROR, spanText, TO_UNSORTED } from './labels.ts'
+import { goalLink, goalTitle, type GoalPick } from './goal.ts'
+import { markDone, reopen, withGoal } from './inbox.ts'
+import { deleteConfirm, durationText, firstLine, MOVE_TITLE, shortText, SPAN_ERROR, spanText, TO_UNSORTED } from './labels.ts'
 import { NoteText, useNoteText } from './NoteText.tsx'
 import { changesList, ESTIMATE_CHOICES, readEstimate, spanEnd, withEstimate, withPlan, withSpan } from './plan.ts'
 import { patternIdOf } from './repeat.ts'
@@ -52,6 +54,47 @@ export function PlanButtons({ note, today, onMove }: { note: Note; today: DateSt
         />
       </label>
     </>
+  )
+}
+
+/**
+ * Поле «Замысел» (Р-31, Р-138): общее для карточки пункта плана и карточки
+ * записи на «Заметках». Выбирать не из чего — поля нет.
+ */
+export function GoalField({
+  name,
+  pick: { goal, choices },
+  onPick,
+}: {
+  name: string
+  pick: GoalPick
+  onPick: (goalId: string | null) => void
+}) {
+  if (choices.length === 0) return null
+  return (
+    <label className="field">
+      <span>Замысел</span>
+      <select name={name} value={goal?.id ?? ''} onChange={(event) => onPick(event.target.value || null)}>
+        <option value="">— без замысла —</option>
+        {choices.map((each) => (
+          <option key={each.id} value={each.id}>
+            {firstLine(each.text)}
+          </option>
+        ))}
+      </select>
+    </label>
+  )
+}
+
+/** Замысел пункта в строке — ссылкой на его экран (Р-138). Обрезан стилями, целиком — в подсказке. */
+function GoalLine({ goal }: { goal: Note }) {
+  const title = goalTitle(goal)
+  return (
+    <span className="plan-item__goal">
+      <Link className="note__meta" to={goalLink(goal.id)} title={title} aria-label={`Замысел: ${title}`}>
+        <span>{title}</span>
+      </Link>
+    </span>
   )
 }
 
@@ -121,6 +164,8 @@ type RowProps = {
   place?: Place
   /** Повтор, из которого встал пункт (Р-107): в карточке — ссылка на его правку. */
   pattern?: Note | null
+  /** Замысел пункта — в строке ссылкой, в карточке выбором (Р-138). */
+  pick: GoalPick
   /** «Сделано» поставлено или снято и записано — галочкой или в карточке; `note` — какой стала (Р-119). */
   onMarked?: ((note: Note) => void) | undefined
   /** Что показать под пунктом — у последнего отмеченного (Р-119). */
@@ -147,6 +192,7 @@ export function PlanRow({
   move = false,
   place,
   pattern = null,
+  pick,
   onMarked,
   below,
 }: RowProps) {
@@ -211,7 +257,14 @@ export function PlanRow({
           </button>
         )}
       </div>
-      {line && <span className="muted note__meta">{line}</span>}
+      {pick.goal === null ? (
+        line && <span className="muted note__meta">{line}</span>
+      ) : (
+        <div className={check && !line ? 'plan-item__under plan-item__under--text' : 'plan-item__under'}>
+          {line && <span className="muted note__meta">{line}</span>}
+          <GoalLine goal={pick.goal} />
+        </div>
+      )}
       {below}
       {actions}
       {movable && moving && (
@@ -225,6 +278,7 @@ export function PlanRow({
             withDone={!check}
             place={place}
             pattern={pattern}
+            pick={pick}
             cards={cards}
             onClose={onClose}
             onError={onError}
@@ -237,7 +291,7 @@ export function PlanRow({
 }
 
 /**
- * Карточка пункта: текст, оценка, другой день, возврат в неразобранное,
+ * Карточка пункта: текст, замысел, оценка, другой день, возврат в неразобранное,
  * «Повторять» — или, у пункта повтора, откуда он (Р-107), — «Сделано»,
  * где в строке нет галочки, и «Удалить». Пишется своё поле поверх свежей
  * записи (Р-135).
@@ -248,6 +302,7 @@ function PlanCard({
   withDone,
   place,
   pattern,
+  pick,
   cards,
   onClose,
   onError,
@@ -258,6 +313,7 @@ function PlanCard({
   withDone: boolean
   place?: Place | undefined
   pattern: Note | null
+  pick: GoalPick
   cards: Cards
   onClose: () => void
   onError: (message: string) => void
@@ -312,6 +368,9 @@ function PlanCard({
   return (
     <div className="form plan-card">
       <NoteText form={text} name="plan-note-text" rows={2} />
+
+      {/* Списка замысел не меняет, и вопроса о набранном нет. Пункт повтора — только он сам (Р-138). */}
+      <GoalField name="plan-goal" pick={pick} onPick={(id) => void text.touch((fresh) => withGoal(fresh, id))} />
 
       {/* Оценка необязательна: без неё пункт просто не входит в сумму (Р-35). */}
       <div className="chips" role="group" aria-label="Оценка">
