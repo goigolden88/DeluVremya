@@ -47,7 +47,8 @@ export function Shelf({
   const rows = (
     <>
       {lines.length === 0 ? (
-        <p className="muted">{total === 0 ? empty : 'Под поиск ничего не подошло.'}</p>
+        // Поиску хватает «0 из 10» у заголовка.
+        total === 0 && <p className="muted">{empty}</p>
       ) : (
         <ul className="plain shelf__list">
           {shown.map(({ note, text }) => (

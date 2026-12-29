@@ -253,14 +253,16 @@
 .note__row .note__main {
   flex: 1;
   min-width: 0;
+  font-weight: 400;
 }
 
-.note__go {
+.note__row .note__go {
   flex: none;
   min-width: 44px;
   min-height: 44px;
-  text-align: right;
   font-size: 20px;
+  font-weight: 400;
+  text-align: right;
 }
 
 /* Полки «Заметок» (Р-144): блок и «Новый» — в одной клетке, кнопка в строке заголовка. */
@@ -271,6 +273,11 @@
 
 .shelf > .block {
   grid-area: 1 / 1 / 2 / 3;
+}
+
+/* Плотнее прочих блоков: под двумя полками должно быть видно «Неразобранное». */
+.shelf > .block:not(.fold--folded) {
+  margin-bottom: 16px;
 }
 
 .shelf .fold__head {
@@ -299,7 +306,7 @@
   align-items: center;
   gap: 12px;
   min-height: 44px;
-  padding: 8px 0;
+  padding: 4px 0;
   border-bottom: 1px solid var(--line);
   color: inherit;
   text-decoration: none;
