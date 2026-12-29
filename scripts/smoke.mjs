@@ -2010,6 +2010,132 @@ async function goalStepsScenario() {
   )
 }
 
+/**
+ * Списки (Р-141): завести с «Сегодня», добавить строкой, «Отменить», «Одним пунктом»,
+ * отметить — двойное касание соседа не трогает, — тридцать строк разом; в неразобранном
+ * пунктов нет, а без списка они снова там. Записи свои.
+ */
+async function listScenario() {
+  const { value, hash, press, type, submit, back, asked, stay, stored } = leaving
+  const FIELD = 'textarea[name=list-text]'
+  const NAME = 'input[name=list-name]'
+  const flat = (selector) => run(`document.querySelector(${JSON.stringify(selector)})?.innerText.replace(/\\s+/g, ' ').trim() ?? ''`)
+  const open = () => run(`[...document.querySelectorAll('.plan-item:not(.plan-item--done) .plan-item__text')].map((el) => el.textContent.trim()).join('|')`)
+  const ticked = () => run(`[...document.querySelectorAll('.plan-item--done .plan-item__text')].map((el) => el.textContent.trim()).join('|')`)
+  const chips = () => run(`[...document.querySelectorAll('.list-chips .chip')].map((el) => el.textContent.trim()).join('|')`)
+  const left = () => flat('.screen-head p:last-child')
+
+  // ─ Завести: набранное название без вопроса не пропадает, «Создать» ведёт на экран списка.
+  await go('/')
+  const none = await chips()
+  await press('.list-chips .chip', 'Новый список')
+  await type(NAME, 'Покупки')
+  await back()
+  const question = await asked()
+  await stay()
+  const kept = await value(NAME)
+  await submit(NAME)
+  const at = await hash()
+  const id = decodeURIComponent(at.replace('#/list/', ''))
+  const record = await stored('notes', id)
+  check(
+    '«Новый список»: с набранным «Назад» спрашивает, «Создать» открывает пустой список — Р-141',
+    none === 'Новый список' && question && kept === 'Покупки' && at.startsWith('#/list/') && (await flat('h1')) === 'Покупки' &&
+      (await left()) === 'пунктов пока нет' && record.list === true && record.status === 'dropped',
+    `чипы «${none}»; вопрос ${question}; ${at}; «${await left()}»; ${record.status}`,
+  )
+
+  // ─ Строка — по пунктам, запятая между цифрами не делит; повтор не встаёт; «Отменить» — только своё.
+  await type(FIELD, 'лампочка, батарейки, краска, молоко 1,5 л')
+  const preview = await flat('.list-add__preview')
+  await submit(FIELD)
+  const four = await open()
+  const added = await flat('.goal-reply')
+  await type(FIELD, 'Батарейки, соль')
+  const again = await flat('.list-add__preview')
+  await submit(FIELD)
+  const five = await open()
+  await press('.goal-reply button', 'Отменить')
+  await sleep(600)
+  const undone = await open()
+  check(
+    'строка в списке: видно, что получится, пункты по порядку, повтор не встаёт, «Отменить» убирает только своё — Р-141',
+    has(preview, 'Добавится 4: лампочка · батарейки · краска · молоко 1,5 л') && four === 'лампочка|батарейки|краска|молоко 1,5 л' &&
+      has(added, 'Добавлено 4') && has(again, 'Добавится 1: соль') && has(again, 'Уже есть: Батарейки') &&
+      five === `${four}|соль` && undone === four,
+    `«${preview}»; ${four}; «${added}»; «${again}»; ${five} → ${undone}`,
+  )
+
+  await type(FIELD, 'Краска белая, 1 л')
+  await press('.list-add button', 'Одним пунктом')
+  await submit(FIELD)
+  check('«Одним пунктом» — запятая остаётся внутри — Р-141', (await open()) === `${four}|Краска белая, 1 л`, await open())
+
+  // ─ Галочка двойным касанием: на место отмеченного встал сосед — его не трогает.
+  const tick = async (text) => {
+    const spot = JSON.parse(await run(`(() => {
+      const button = document.querySelector(${JSON.stringify(`[aria-label="Сделано: ${text}"]`)})
+      button.scrollIntoView({ block: 'center' })
+      const rect = button.getBoundingClientRect()
+      const at = { clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2, bubbles: true }
+      button.dispatchEvent(new MouseEvent('click', at))
+      return JSON.stringify(at)
+    })()`))
+    await sleep(250)
+    await run(`document.elementFromPoint(${spot.clientX}, ${spot.clientY})?.closest('button')?.dispatchEvent(new MouseEvent('click', ${JSON.stringify(spot)}))`)
+    await sleep(700)
+  }
+  await tick('лампочка')
+  const done = [await open(), await ticked(), await left()]
+  await run(`document.querySelector('[aria-label="Не сделано: лампочка"]').click()`)
+  await sleep(700)
+  check(
+    'галочка, хоть двойным касанием, — один пункт в «Сделано», снятая возвращает на место — Р-141',
+    done.join(' / ') === 'батарейки|краска|молоко 1,5 л|Краска белая, 1 л / лампочка / осталось 4' &&
+      (await open()) === `${four}|Краска белая, 1 л` && (await ticked()) === '',
+    `${done.join(' / ')} → ${await open()}`,
+  )
+
+  // ─ В неразобранном пунктов нет, среди замыслов нет списка; чип — с числом; то же название — тот же список.
+  await go('/inbox')
+  const inbox = await screen()
+  await go('/')
+  const chip = await chips()
+  await press('.list-chips .chip', 'Новый список')
+  await type(NAME, ' покупки')
+  await submit(NAME)
+  check(
+    'на «Заметках» ни пунктов, ни списка; чип «Покупки · 5»; «покупки» открывает прежний — Р-141',
+    !has(inbox, 'батарейки') && !has(inbox, 'Покупки') && chip === 'Покупки · 5|Новый список' && (await hash()) === at,
+    `чипы «${chip}»; ${await hash()}`,
+  )
+
+  // ─ Тридцать строк — одним действием, запятая в строке остаётся.
+  const lines = Array.from({ length: 30 }, (_, i) => `позиция ${i + 1}, шт.`)
+  await type(FIELD, lines.join('\n'))
+  const many = await flat('.list-add__preview')
+  await submit(FIELD)
+  const all = (await open()).split('|')
+  check(
+    'вставленные 30 строк — 30 пунктов по порядку, внизу — Р-141',
+    has(many, 'Добавится 30:') && has(many, 'и ещё 20') && all.length === 35 && all.slice(5).join('|') === lines.join('|') &&
+      (await left()) === 'осталось 35',
+    `${many.slice(0, 60)}; пунктов ${all.length}; ${await left()}`,
+  )
+
+  // ─ Списка больше нет: адрес так и говорит, пункты — снова в неразобранном.
+  await leaving.put({ notes: [{ ...(await stored('notes', id)), deleted: true, updatedAt: new Date().toISOString() }] })
+  await go(at.slice(1))
+  const lost = await screen()
+  await go('/inbox')
+  const returned = await screen()
+  check(
+    'удалённый список: «Список не найден», его пункты снова в неразобранном — Р-141',
+    has(lost, 'Список не найден') && has(returned, 'батарейки') && has(returned, 'позиция 30, шт.') && !has(returned, 'Покупки'),
+    lost.replace(/\s+/g, ' ').slice(0, 80),
+  )
+}
+
 /** Замысел в раскрытой карточке пункта плана — выбором по названию; '— без замысла —' снимает. */
 async function pickPlanGoal(title) {
   await act(`
@@ -6304,6 +6430,8 @@ async function leaveScenario() {
     note('beside', 'Уход: сосед', { plannedFor: localDay(), order: 2 }),
     note('goal', 'Уход: замысел', { kind: 'goal' }),
     note('repeat', 'Уход: повтор', { repeat: { from: localDay(1), every: 'days', step: 1 } }),
+    note('list', 'Уход: список', { kind: 'goal', list: true, status: 'dropped' }),
+    note('listed', 'Уход: в списке', { refs: ['list:leave-list'] }),
   ]
   await leaving.put({ notes: records })
 
@@ -6370,6 +6498,14 @@ async function leaveScenario() {
     {
       name: 'правка замысла', at: '/goal/leave-goal', open: () => press('button', 'Править'),
       field: 'textarea[name=goal-text]', text: 'Уход: замысел дополнен', save: saveText('button'),
+    },
+    {
+      name: 'поле списка', at: '/list/leave-list', open: async () => {},
+      field: 'textarea[name=list-text]', text: 'Уход: соль, Уход: хлеб',
+    },
+    {
+      name: 'карточка пункта списка', at: '/list/leave-list', open: () => tap('Уход: в списке'),
+      field: 'textarea[name=note-text]', text: 'Уход: в списке дополнено', save: saveText('.note__card button'),
     },
   ])
 
@@ -8165,8 +8301,8 @@ const PARTS = {
     markScenario,
     routineSinceScenario,
   ],
-  // Замер в «Настройках» и на «Учёте» кладёт всё своё сам; здесь — потому что часть короче прочих.
-  work: [seedReview, productivityScenario, remindOnlyScenario],
+  // Замер в «Настройках» и на «Учёте» и списки кладут всё своё сами; здесь — потому что часть короче прочих.
+  work: [seedReview, productivityScenario, remindOnlyScenario, listScenario],
   // Уход с набранным (Р-132): свои записи и чистая история вкладки — отдельно от прочих.
   leave: [seedNotes, leaveScenario],
   // Остальные экраны — второй частью: вместе с первой не уложились бы в предел времени.

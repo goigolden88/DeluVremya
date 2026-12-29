@@ -43,6 +43,13 @@ import { useScreenNames } from '../ui/useScreenNames.ts'
 
 /** Выше стольких строк поле не растёт: пункты под ним должны быть видны. */
 const FIELD_ROWS = 6
+/** Сколько знаков в строке поля на телефоне — для браузера, который высоту по тексту не ставит. */
+const ROW_CHARS = 24
+
+function rowsOf(text: string): number {
+  const rows = text.split('\n').reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / ROW_CHARS)), 0)
+  return Math.min(FIELD_ROWS, rows)
+}
 
 /** Второе касание двойного — рядом с первым: ближе высоты строки, px. */
 const SAME_SPOT = 44
@@ -284,7 +291,7 @@ function ListScreen({ id }: { id: string }) {
               name="list-text"
               aria-label="Новые пункты"
               placeholder="Лампочка, краска"
-              rows={Math.min(FIELD_ROWS, text.split('\n').length)}
+              rows={rowsOf(text)}
               value={text}
               onChange={(event) => type(event.target.value)}
             />

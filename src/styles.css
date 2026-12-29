@@ -464,6 +464,9 @@
   flex: 1;
   min-width: 0;
   min-height: 44px;
+  /* Высота — по набранному, и перенесённому по словам; где браузер так не умеет — `rows`. */
+  field-sizing: content;
+  max-height: 10rem;
   padding: 9px 12px;
   border: 1px solid var(--line);
   border-radius: 10px;
