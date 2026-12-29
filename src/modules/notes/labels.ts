@@ -193,6 +193,39 @@ export function listLeftText(open: number, done: number): string {
   return done > 0 ? 'всё сделано' : 'пунктов пока нет'
 }
 
+// Действия над всем списком (Р-142).
+export const CLEAR_DONE = 'Убрать сделанное'
+export const PLAN_LIST = 'Весь список — в план'
+/** Вместо кнопки, пока дело «весь список» стоит в сегодняшнем плане открытым. */
+export const LIST_IN_PLAN = 'в плане на сегодня'
+export const EDIT_LIST = 'Править'
+export const DELETE_LIST = 'Удалить список'
+/** Ответы на вопрос об открытых пунктах удаляемого списка. */
+export const KEEP_ITEMS = 'Пункты — в неразобранное'
+export const DROP_ITEMS = 'Удалить и пункты'
+export const LIST_TAKEN = 'Такой список уже есть'
+
+/** Отклик на «Убрать сделанное». */
+export function clearedText(count: number): string {
+  return `Убрано ${count}`
+}
+
+/** Вопрос перед удалением списка. Открытые пункты названы числом. */
+export function listDeleteText(name: string, open: number): string {
+  const question = `Удалить список «${shortText(name)}»?`
+  return open > 0
+    ? `${question} В нём ${counted(open, ['открытый пункт', 'открытых пункта', 'открытых пунктов'])}.`
+    : question
+}
+
+/** Скольких пунктов «Удалить и пункты» не тронет: они нужны и вне списка. Пусто — тронет все. */
+export function listKeptText(kept: number, open: number): string {
+  if (kept === 0) return ''
+  const them = plural(kept, ['его', 'их', 'их'])
+  const who = kept < open ? `Из них ${kept}` : open === 1 ? 'Он' : 'Все они'
+  return `${who} — в плане или у замысла: «${DROP_ITEMS}» ${them} не тронет.`
+}
+
 /** Сколько пунктов названо в «Добавится»; остальные — числом. */
 export const LIST_PREVIEW = 10
 

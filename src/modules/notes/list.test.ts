@@ -16,24 +16,34 @@ import {
   listIds,
   listOf,
   markDone,
+  reopen,
   withGoal,
   withKind,
   withList,
 } from './inbox.ts'
-import { LIST_PREVIEW, listLeftText, listPreviewText, listSkippedText } from './labels.ts'
+import { LIST_PREVIEW, listDeleteText, listKeptText, listLeftText, listPreviewText, listSkippedText } from './labels.ts'
 import {
   addedStands,
   captureForList,
+  clearDone,
+  clearedStands,
   findList,
   listBoard,
   listDraft,
   listNamed,
+  listRemoval,
   listsOf,
   newList,
+  planTrip,
+  removeList,
+  renameList,
   splitItems,
+  tripOf,
+  tripToday,
   undoAdded,
+  undoCleared,
 } from './list.ts'
-import { withPlan } from './plan.ts'
+import { dayPlan, withPlan } from './plan.ts'
 import { occurrence, patternsOf } from './repeat.ts'
 import { NO_STUCK, somedayOf, staleTasks, stuckGoals, stuckQuestion } from './review.ts'
 
@@ -228,6 +238,182 @@ describe('список — не замысел, каким бы ни был ег
     const [row] = noteFeed([list])
     expect([row?.detail, row?.link]).toEqual(['список', '/list/L'])
     expect(noteMarkdown([list])).toContain('Покупки — список')
+  })
+})
+
+describe('«Убрать сделанное» — Р-142', () => {
+  const merged = (notes: readonly Note[], next: readonly Note[]) =>
+    [...notes, ...next.filter((each) => !notes.some((note) => note.id === each.id))].map(
+      (each) => next.find((one) => one.id === each.id) ?? each,
+    )
+  const board = (notes: readonly Note[]) => {
+    const { open, done } = listBoard('L', notes)
+    return `${ids(open)} / ${ids(done)}`
+  }
+  const done = (id: string, over: Partial<Note> = {}) => item(id, { status: 'done', doneOn: TODAY, ...over })
+  const notes = [shop, item('a'), done('b'), done('c', { plannedFor: TODAY, refs: ['list:L', 'note:G'] }), note('x', { status: 'done', refs: ['list:H'] })]
+
+  it('из списка ушли, сами целы: статус, день и план прежние, связь — историей', () => {
+    const gone = clearDone('L', notes)
+    expect(gone.map((each) => [each.id, each.refs])).toEqual([['c', ['note:G', 'was:L']], ['b', ['was:L']]])
+    expect(gone[0]).toMatchObject({ status: 'done', doneOn: TODAY, plannedFor: TODAY })
+    const after = merged(notes, gone)
+    expect(board(after)).toBe('a / ')
+    expect(ids(dayPlan(after, TODAY).done)).toBe('c')
+    expect(noteFeed(after).map((each) => each.id)).toContain('b')
+    expect(clearDone('L', after)).toEqual([])
+  })
+
+  it('тридцать — одним действием', () => {
+    const many = Array.from({ length: 30 }, (_, i) => done(`m${i}`))
+    expect(clearDone('L', [shop, ...many])).toHaveLength(30)
+  })
+
+  it('«Отменить» возвращает убранное; открытое тем временем и удалённое не трогает', () => {
+    const after = merged(notes, clearDone('L', notes))
+    expect(clearedStands('L', ['b', 'c'], after)).toBe(true)
+    expect(board(merged(after, undoCleared('L', ['b', 'c'], after)))).toBe('a / c b')
+    const later = after.map((each) => (each.id === 'b' ? reopen(each) : each.id === 'c' ? { ...each, deleted: true } : each))
+    expect(clearedStands('L', ['b', 'c'], later)).toBe(false)
+    expect(undoCleared('L', ['b', 'c'], later)).toEqual([])
+  })
+
+  it('сняли галочку с убранного — снова в списке; отметили опять — в «Сделано», а не пропало', () => {
+    const [cleared] = clearDone('L', [shop, done('b')])
+    if (!cleared) throw new Error('не убралось')
+    const back = reopen(cleared)
+    expect(listIdOf(back)).toBe('L')
+    expect(board([shop, back])).toBe('b / ')
+    expect(inboxOf([shop, back])).toEqual([])
+    expect(board([shop, markDone(back, TODAY)])).toBe(' / b')
+    // Списка тем временем не стало — открытое в неразобранном.
+    expect(ids(inboxOf([{ ...shop, deleted: true }, back]))).toBe('b')
+    expect(withKind(back, 'thought').refs).toBeUndefined()
+  })
+
+  it('отметка обычного пункта связей не переставляет', () => {
+    expect(markDone(item('a', { refs: ['list:L', 'note:G'] }), TODAY).refs).toEqual(['list:L', 'note:G'])
+  })
+
+  it('два устройства: здесь убрали, там отметили ещё — он в «Сделано», убранные не вернулись', () => {
+    const there = markDone(item('a'), TODAY)
+    expect(board(merged(merged(notes, clearDone('L', notes)), [there]))).toBe(' / a')
+  })
+})
+
+describe('«Весь список — в план» — Р-142', () => {
+  const live = [shop, item('a'), item('b'), item('c', { status: 'done' })]
+
+  it('одно обычное дело с названием списка; второй раз за день не встаёт', () => {
+    const [trip, ...rest] = planTrip('L', live, TODAY)
+    if (!trip) throw new Error('не встало')
+    expect(rest).toEqual([])
+    expect(trip).toMatchObject({ text: 'Покупки', kind: 'task', status: 'open', plannedFor: TODAY, refs: ['trip:L'] })
+    const after = [...live, trip]
+    expect(planTrip('L', after, TODAY)).toEqual([])
+    expect(tripToday('L', after, TODAY)).toBe(trip)
+    // Пунктом списка не считается; из плана — в неразобранное.
+    expect(ids(listBoard('L', after).open)).toBe('a b')
+    expect(ids(inboxOf([...live, withPlan(trip, null)]))).toBe(trip.id)
+  })
+
+  it('сделанное и вчерашнее — не помеха; отметка пунктов не трогает', () => {
+    const [trip] = planTrip('L', live, TODAY)
+    if (!trip) throw new Error('не встало')
+    const after = [...live, markDone(trip, TODAY), { ...trip, id: 'old', plannedFor: '2026-12-28' }]
+    expect(planTrip('L', after, TODAY)).toHaveLength(1)
+    expect(ids(listBoard('L', after).open)).toBe('a b')
+  })
+
+  it('открытых пунктов нет или списка нет — ставить нечего', () => {
+    expect(planTrip('L', [shop, item('c', { status: 'done' })], TODAY)).toEqual([])
+    expect(planTrip('L', [{ ...shop, deleted: true }, item('a')], TODAY)).toEqual([])
+  })
+
+  it('в строке плана — сколько осталось; переименован — тот же список, удалён — обычное дело', () => {
+    const trip = note('t', { text: 'Покупки', plannedFor: TODAY, refs: ['trip:L'] })
+    expect(tripOf(trip, live)).toMatchObject({ list: shop, left: 'осталось 2' })
+    const renamed = { ...shop, text: 'Магазин' }
+    expect(tripOf(trip, [renamed, item('a')])).toMatchObject({ list: renamed, left: 'осталось 1' })
+    expect(tripOf(trip, [{ ...shop, deleted: true }, item('a')])).toBeNull()
+    expect(tripOf(item('a'), live)).toBeNull()
+  })
+})
+
+describe('«Править» список — Р-142', () => {
+  const home = { ...shop, id: 'H', text: 'Дом' }
+  const typed = (text: string) => ({ ...shop, text })
+
+  it('название — одной строкой, поверх свежей записи; своё название не занято', () => {
+    const fresh = [{ ...shop, updatedAt: '2026-12-29T09:00:00.000Z', refs: ['x:1'] }, home]
+    expect(renameList(fresh, shop, typed(' Магазин  у дома '), {})?.records).toEqual([{ ...fresh[0], text: 'Магазин у дома' }])
+    expect(renameList(fresh, shop, typed('покупки'), {})?.records).toHaveLength(1)
+  })
+
+  it('занято другим списком — не пишется; удалённый и замысел — не помеха', () => {
+    expect(renameList([shop, home], shop, typed(' дом'), {})).toBeNull()
+    expect(renameList([shop, { ...home, deleted: true }, goal], shop, typed('Дом'), {})?.result.kind).toBe('saved')
+    expect(renameList([shop, goal], shop, typed('Мастерская'), {})?.result.kind).toBe('saved')
+  })
+
+  it('поправили там — сказано; удалили там — не пишется, пока не согласились вернуть', () => {
+    const there = { ...shop, text: 'Рынок' }
+    expect(renameList([there], shop, typed('Магазин'), {})?.result).toMatchObject({ kind: 'over', was: there })
+    const gone = [{ ...shop, deleted: true }, home]
+    expect(renameList(gone, shop, typed('Магазин'), {})).toMatchObject({ result: { kind: 'gone' }, records: [] })
+    expect(renameList(gone, shop, typed('Магазин'), { revive: true })?.records[0]).toMatchObject({ text: 'Магазин' })
+    expect(renameList(gone, shop, typed('Дом'), { revive: true })).toBeNull()
+  })
+})
+
+describe('удаление списка — Р-142', () => {
+  const both = item('g', { refs: ['list:L', 'note:G'] })
+  const planned = item('p', { plannedFor: TODAY })
+  const bought = item('d', { status: 'done', doneOn: TODAY })
+  const pattern = item('r', { repeat: { from: TODAY, every: 'days', step: 1 } })
+  const later = item('s', { status: 'someday' })
+  const all = [shop, goal, item('a'), item('b'), both, planned, bought, pattern, later]
+  const after = (gone: readonly Note[], notes: readonly Note[] = all) =>
+    notes.map((each) => gone.find((one) => one.id === each.id) ?? each)
+
+  it('в вопросе — сколько открытых и сколько останется при любом ответе', () => {
+    expect(listRemoval('L', all)).toEqual({ open: 4, kept: 2, drop: ['a', 'b'] })
+    expect(listDeleteText('Покупки', 4)).toBe('Удалить список «Покупки»? В нём 4 открытых пункта.')
+    expect(listDeleteText('Покупки', 0)).toBe('Удалить список «Покупки»?')
+    expect(listKeptText(2, 4)).toBe('Из них 2 — в плане или у замысла: «Удалить и пункты» их не тронет.')
+    expect([listKeptText(0, 4), listKeptText(1, 1), listKeptText(3, 3)].map((text) => text.split(' — ')[0])).toEqual(['', 'Он', 'Все они'])
+  })
+
+  it('«Пункты — в неразобранное»: уходит один список, открытые без дня — в неразобранном', () => {
+    const gone = removeList('L', all)
+    expect(gone.map((each) => [each.id, each.deleted])).toEqual([['L', true]])
+    expect(ids(inboxOf(after(gone)))).toBe('g b a')
+  })
+
+  it('«Удалить и пункты»: у замысла, в плане, сделанный, образец и отложенный — на местах', () => {
+    const gone = removeList('L', all, listRemoval('L', all).drop)
+    expect(ids(gone)).toBe('L a b')
+    const left = after(gone).filter((each) => !each.deleted)
+    expect(ids(left)).toBe('G g p d r s')
+    expect(ids(dayPlan(left, TODAY).open)).toBe('p')
+    expect(ids(patternsOf(left))).toBe('r')
+  })
+
+  it('пока спрашивали: дописанный пункт цел, поставленный в план и отмеченный — тоже', () => {
+    const drop = listRemoval('L', all).drop
+    const fresh = [
+      ...all.map((each) => (each.id === 'a' ? withPlan(each, TODAY) : each.id === 'b' ? markDone(each, TODAY) : each)),
+      item('new'),
+    ]
+    expect(ids(removeList('L', fresh, drop))).toBe('L')
+    expect(removeList('L', [{ ...shop, deleted: true }, item('a')], ['a'])).toEqual([])
+  })
+
+  it('список вернули — он снова со своими пунктами', () => {
+    const gone = removeList('L', all, ['a', 'b'])
+    const back = after(gone).map(({ deleted: _deleted, ...rest }): Note => rest)
+    expect(ids(listBoard('L', back).open)).toBe('a b g p')
+    expect(ids(listBoard('L', back).done)).toBe('d')
   })
 })
 

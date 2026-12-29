@@ -37,6 +37,7 @@ import {
   withoutMain,
   withPlan,
 } from './plan.ts'
+import { tripOf } from './list.ts'
 import { Lists } from './Lists.tsx'
 import { PlanAhead } from './PlanAhead.tsx'
 import { PlanRow } from './PlanItem.tsx'
@@ -196,6 +197,7 @@ export function PlanDay({
     pattern: patternOf(note, all),
     pick: goalPick(liveOf(note, held), goals, all),
     listed: listOf(note, all) !== null,
+    trip: tripOf(note, all),
   })
 
   /** Куда вернётся дело из хвоста: пункт списка — в список, а не в неразобранное (Р-141). */

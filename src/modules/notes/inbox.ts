@@ -119,16 +119,44 @@ export function listIds(notes: readonly Note[]): Set<string> {
   return new Set(notes.filter((note) => !note.deleted && isList(note)).map((note) => note.id))
 }
 
-/** id списка, в котором стоит дело. Null — ни в каком; у мысли и замысла списка не бывает. */
+/** Из какого списка сделанное убрали: в нём его нет, но историей списка оно осталось (Р-142). */
+const WAS_REF = 'was:'
+
+/** Дело «весь список — в план»: какой список оно зовёт открыть (Р-142). */
+const TRIP_REF = 'trip:'
+
+/**
+ * id списка, в котором стоит дело. Null — ни в каком; у мысли и замысла списка не бывает.
+ * Убранное и снова открытое — опять в своём списке (Р-142).
+ */
 export function listIdOf(note: Note): string | null {
   if (note.kind !== 'task') return null
-  const ref = note.refs?.find((each) => each.startsWith(LIST_REF))
-  return ref === undefined ? null : ref.slice(LIST_REF.length)
+  return refIdOf(note, LIST_REF) ?? (note.status === 'done' ? null : refIdOf(note, WAS_REF))
 }
 
 /** Поставить в список или убрать (`null`). Список у дела один, другие связи не трогаются. */
 export function withList(note: Note, listId: string | null): Note {
-  return withRef(note, LIST_REF, listId)
+  return withRef(withRef(note, WAS_REF, null), LIST_REF, listId)
+}
+
+/** Из какого списка убрали это сделанное. Null — не убирали: стоит в списке, открыто или списка не было. */
+export function clearedIdOf(note: Note): string | null {
+  return note.kind === 'task' && note.status === 'done' && listIdOf(note) === null ? refIdOf(note, WAS_REF) : null
+}
+
+/** «Убрать сделанное»: из списка ушло, связь с ним осталась историей. Не в списке — та же запись. */
+export function withCleared(note: Note): Note {
+  const id = listIdOf(note)
+  return id === null ? note : withRef(withList(note, null), WAS_REF, id)
+}
+
+/** id списка, ради которого стоит дело. Null — обычное дело; пунктом списка оно не считается. */
+export function tripIdOf(note: Note): string | null {
+  return note.kind === 'task' ? refIdOf(note, TRIP_REF) : null
+}
+
+export function withTrip(note: Note, listId: string): Note {
+  return withRef(note, TRIP_REF, listId)
 }
 
 /** Живой список дела. Null — не в списке, или списка больше нет: дело тогда снова в неразобранном. */
@@ -239,9 +267,13 @@ export function withKind(note: Note, kind: NoteKind): Note {
   return kind === 'goal' ? withGoal(next, null) : next
 }
 
-/** Сделано — или замысел достигнут: из неразобранного и из блока замыслов уходит. */
+/**
+ * Сделано — или замысел достигнут: из неразобранного и из блока замыслов уходит.
+ * Пункт списка — в его «Сделано», и тот, что из списка убирали, а потом открыли снова (Р-142).
+ */
 export function markDone(note: Note, today: DateStr): Note {
-  return { ...note, status: 'done', doneOn: today }
+  const back = refIdOf(note, WAS_REF) === null ? null : listIdOf(note)
+  return { ...(back === null ? note : withList(note, back)), status: 'done', doneOn: today }
 }
 
 /** «Отменить» после «Сделано»: снова открыта, дня выполнения нет. */
@@ -266,8 +298,7 @@ export function noteIdOf(ref: string): string | null {
 
 /** id замысла, к которому относится дело или мысль (Р-102). Null — ни к какому. */
 export function goalIdOf(note: Note): string | null {
-  const ref = note.refs?.find((each) => each.startsWith(NOTE_REF))
-  return ref === undefined ? null : ref.slice(NOTE_REF.length)
+  return refIdOf(note, NOTE_REF)
 }
 
 /**
@@ -277,6 +308,12 @@ export function goalIdOf(note: Note): string | null {
  */
 export function withGoal(note: Note, goalId: string | null): Note {
   return withRef(note, NOTE_REF, goalId)
+}
+
+/** id из ссылки своего вида. Null — такой нет. */
+function refIdOf(note: Note, prefix: string): string | null {
+  const ref = note.refs?.find((each) => each.startsWith(prefix))
+  return ref === undefined ? null : ref.slice(prefix.length)
 }
 
 /** Одна ссылка своего вида в `refs`: прежняя заменяется, другие связи не трогаются. */
