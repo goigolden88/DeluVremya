@@ -2,14 +2,15 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { db } from '../app/core.ts'
 import type { Note } from '../app/model.ts'
-import { movedBack, SLOT_ORDER, slotOf } from '../modules/notes/goal.ts'
+import { goalTitle, movedBack, SLOT_ORDER, slotOf } from '../modules/notes/goal.ts'
 import { liveOf, placed, useHeldNote } from '../modules/notes/heldNote.ts'
-import { goalsOf, listIdOf, listOf, markDone, reopen } from '../modules/notes/inbox.ts'
+import { goalIdOf, goalsOf, listIdOf, listOf, markDone, reopen } from '../modules/notes/inbox.ts'
 import {
   CLEAR_DONE,
   clearedText,
   DONE_LABELS,
   EDIT_LIST,
+  inGoalLine,
   KIND_NAMES,
   LIST_HINT,
   LIST_IN_PLAN,
@@ -39,6 +40,7 @@ import {
 import { ListEdit } from '../modules/notes/ListEdit.tsx'
 import { ListPreview } from '../modules/notes/ListPreview.tsx'
 import { ListRow } from '../modules/notes/ListRow.tsx'
+import { noteAnchor } from '../modules/notes/NoteItem.tsx'
 import { patternLine, patternLink } from '../modules/notes/repeat.ts'
 import { REPEATS_TITLE } from '../modules/notes/Repeat.tsx'
 import { answerStands } from '../modules/notes/review.ts'
@@ -48,6 +50,7 @@ import { askToLeave, differs } from '../shared/ui/leave.ts'
 import { useToday } from '../shared/ui/useToday.ts'
 import { useUnsaved } from '../shared/ui/useUnsaved.ts'
 import { Card, useCards, useTyped } from '../ui/card.ts'
+import { useOpened } from '../ui/useOpened.ts'
 import { SETTLE_MS, useSettled } from '../ui/useSettled.ts'
 import { useScreenNames } from '../ui/useScreenNames.ts'
 
@@ -76,7 +79,7 @@ export function List() {
 
 /**
  * Экран списка `#/list/<id>` (Р-141): поле, которое делит набранное на пункты,
- * сами пункты с галочками и сделанное. Вход — «Списки» на «Сегодня» и Лента.
+ * сами пункты с галочками и сделанное. Вход — «Списки» на «Сегодня» и «Заметках», Лента.
  * Внизу — над всем списком (Р-142): «Убрать сделанное», «Весь список — в план», «Править».
  */
 function ListScreen({ id }: { id: string }) {
@@ -109,6 +112,12 @@ function ListScreen({ id }: { id: string }) {
   const [seen, setSeen] = useState<Note | null>(null)
   const found = findList(id, read.notes ?? [])
   if (found !== null && found !== seen) setSeen(found)
+
+  // Из Ленты и поиска — к раскрытой карточке пункта (Р-144).
+  useOpened(read.notes !== null, (noteId) => {
+    setOpenId(noteId)
+    return noteAnchor(noteId)
+  })
 
   /** Удаляют отсюда: пока экран не сменился, «Список не найден» не мелькает. Удалён — уходим на «Сегодня». */
   const [removing, setRemoving] = useState<'asked' | 'done' | null>(null)
@@ -292,6 +301,7 @@ function ListScreen({ id }: { id: string }) {
     ? undefined
     : all.find((note) => note.id === openId && note.repeat !== undefined && listIdOf(note) === id)
   const movedTo = moved && listOf(moved.after, all)
+  const movedGoal = moved ? goals.find((goal) => goal.id === goalIdOf(moved.after)) : undefined
   const gone: { note: Note; line: ReactNode } | null = turned
     ? {
         note: turned,
@@ -310,8 +320,10 @@ function ListScreen({ id }: { id: string }) {
               {moved.after.kind === 'task' ? (
                 <span>{relistedLine(movedTo && listName(movedTo))}</span>
               ) : (
+                // Мысль при замысле в работе — у него, а не в неразобранном (Р-144).
                 <span>
-                  Теперь {KIND_NAMES[moved.after.kind].toLowerCase()} — на экране «{names.inbox}»
+                  Теперь {KIND_NAMES[moved.after.kind].toLowerCase()} —{' '}
+                  {movedGoal !== undefined ? inGoalLine(goalTitle(movedGoal)) : `на экране «${names.inbox}»`}
                 </span>
               )}
               <button
@@ -412,6 +424,7 @@ function ListScreen({ id }: { id: string }) {
           summary={board.done.length}
           // Раскрытую карточку блок сам не прячет: в ней могли набрать.
           folded={board.done.length > LIST_DONE_SHOWN && !board.done.some((note) => note.id === openId)}
+          reveal={board.done.some((note) => note.id === openId)}
         >
           <ul className="plain">{doneRows.map(line)}</ul>
         </Fold>

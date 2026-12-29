@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Note } from '../../app/model.ts'
 import { withNext } from './goal.ts'
 import { GOAL_STEPS, goalSteps, heldSteps, takeToday, tasksFromGoals, tasksFromUnsorted } from './goalSteps.ts'
-import { inboxOf, markDone, noteRef } from './inbox.ts'
+import { isWaiting, markDone, noteRef } from './inbox.ts'
 import { capturedText, quickLine } from './labels.ts'
 import { withPlan } from './plan.ts'
 
@@ -145,10 +145,10 @@ describe('откуда взять дело в план — Р-140', () => {
     expect(tasksFromGoals([], TODAY)).toEqual([])
   })
 
-  it('из неразобранного — без замысла в работе; вместе — все дела неразобранного, каждое один раз', () => {
+  it('из неразобранного — без замысла в работе; вместе — все дела без дня, каждое один раз', () => {
     expect(ids(tasksFromUnsorted(notes))).toEqual(['free', 'r1', 'g1'])
     const both = [...tasksFromGoals(notes, TODAY).flatMap(({ tasks }) => tasks), ...tasksFromUnsorted(notes)]
-    expect(ids(both).sort()).toEqual(ids(inboxOf(notes).filter((each) => each.kind === 'task')).sort())
+    expect(ids(both).sort()).toEqual(ids(notes.filter((each) => isWaiting(each) && each.kind === 'task')).sort())
   })
 
   it('возраст — «записано вчера», а не день дела', () => {

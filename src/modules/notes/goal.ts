@@ -31,10 +31,7 @@ import { firstLine, KIND_NAMES, planDayText } from './labels.ts'
 import { isOverdue, withPlan } from './plan.ts'
 import { patternsOf } from './repeat.ts'
 
-/** Адрес экрана замысла. */
-export function goalLink(id: string): string {
-  return `/goal/${encodeURIComponent(id)}`
-}
+export { goalLink } from './inbox.ts'
 
 /** Замысел по id: живая запись вида «замысел», в работе или достигнутая. Null — не найден. */
 export function findGoal(id: string, notes: readonly Note[]): Note | null {

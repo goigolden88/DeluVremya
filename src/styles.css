@@ -243,6 +243,112 @@
   overflow-wrap: anywhere;
 }
 
+/* Справа от текста — «В план» у дела, стрелка у мысли (Р-144). */
+.note__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.note__row .note__main {
+  flex: 1;
+  min-width: 0;
+}
+
+.note__go {
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
+  text-align: right;
+  font-size: 20px;
+}
+
+/* Полки «Заметок» (Р-144): блок и «Новый» — в одной клетке, кнопка в строке заголовка. */
+.shelf {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.shelf > .block {
+  grid-area: 1 / 1 / 2 / 3;
+}
+
+.shelf .fold__head {
+  padding-right: 4rem;
+}
+
+.shelf > .shelf__new {
+  grid-area: 1 / 2 / 2 / 3;
+  align-self: start;
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.shelf:has(> .fold--folded) + .shelf:not(:has(> .fold--folded)),
+.shelf:has(> .fold--folded) + .block:not(.fold--folded) {
+  margin-top: 16px;
+}
+
+.shelf__list {
+  gap: 0;
+  margin: 0;
+}
+
+.shelf__row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+  color: inherit;
+  text-decoration: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.shelf__main {
+  flex: 1;
+  min-width: 0;
+}
+
+.shelf__name {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.shelf__text {
+  font-size: 13px;
+}
+
+/* Где лежит найденное — целиком, на своей строке. */
+.shelf__where {
+  display: block;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+/* Одной строкой с многоточием: целиком — в подсказке и на своём экране. */
+.shelf__name,
+.shelf__text {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+  line-clamp: 1;
+  overflow-wrap: anywhere;
+}
+
+.shelf__go {
+  flex: none;
+  font-size: 20px;
+}
+
+.shelf__more {
+  min-width: 44px;
+  min-height: 44px;
+  text-align: left;
+}
+
 /* Экран замысла (Р-103): название и видение — текст человека, переносится как записан. */
 .goal__title,
 .goal__vision {

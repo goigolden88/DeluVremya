@@ -16,11 +16,10 @@ function describe(error: unknown): string {
 }
 
 /**
- * «Списки» на «Сегодня» (Р-141): чип — вход на экран списка, число — сколько
- * осталось. «Новый список» — название и сразу его экран; такой уже есть —
- * открывается он, второй не заводится.
+ * «Новый список» — название и сразу его экран; такой уже есть — открывается он,
+ * второй не заводится (Р-141). Общее для «Сегодня» и полки «Заметок» (Р-144).
  */
-export function Lists({ notes, today }: { notes: readonly Note[]; today: DateStr }) {
+export function useNewList(today: DateStr) {
   const navigate = useNavigate()
   const [adding, setAdding] = useState(false)
   /** Второе касание чипа поле только прячет: набранное в нём остаётся. */
@@ -56,20 +55,8 @@ export function Lists({ notes, today }: { notes: readonly Note[]; today: DateStr
       }
     })
 
-  const lists = listsOf(notes)
-  return (
-    <Fold id="today:lists" title={LISTS_TITLE} summary={lists.length || undefined}>
-      <div className="chips list-chips">
-        {lists.map(({ list, open }) => (
-          <Link key={list.id} className="chip list-chip" to={listLink(list.id)} title={listName(list)}>
-            <span className="list-chip__name">{listName(list)}</span>
-            {open > 0 && <span className="list-chip__count"> · {open}</span>}
-          </Link>
-        ))}
-        <button type="button" className="chip" aria-expanded={adding} onClick={() => setAdding(!adding)}>
-          {NEW_LIST}
-        </button>
-      </div>
+  const form = (
+    <>
       {adding && (
         <form
           className="row list-new"
@@ -92,6 +79,29 @@ export function Lists({ notes, today }: { notes: readonly Note[]; today: DateStr
         </form>
       )}
       {error && <p className="error">Не записалось: {error}</p>}
+    </>
+  )
+  return { adding, toggle: () => setAdding(!adding), form }
+}
+
+/** «Списки» на «Сегодня» (Р-141): чип — вход на экран списка, число — сколько осталось. */
+export function Lists({ notes, today }: { notes: readonly Note[]; today: DateStr }) {
+  const { adding, toggle, form } = useNewList(today)
+  const lists = listsOf(notes)
+  return (
+    <Fold id="today:lists" title={LISTS_TITLE} summary={lists.length || undefined}>
+      <div className="chips list-chips">
+        {lists.map(({ list, open }) => (
+          <Link key={list.id} className="chip list-chip" to={listLink(list.id)} title={listName(list)}>
+            <span className="list-chip__name">{listName(list)}</span>
+            {open > 0 && <span className="list-chip__count"> · {open}</span>}
+          </Link>
+        ))}
+        <button type="button" className="chip" aria-expanded={adding} onClick={toggle}>
+          {NEW_LIST}
+        </button>
+      </div>
+      {form}
     </Fold>
   )
 }

@@ -10,11 +10,11 @@
 
 import type { DateStr } from '../../shared/core/dates.ts'
 import type { Note } from '../../app/model.ts'
-import { findGoal, goalBoard, goalTitle } from './goal.ts'
+import { findGoal, goalBoard } from './goal.ts'
 import { goalIdOf, goalsOf, inboxOf, isWaiting } from './inbox.ts'
 import { listBoard, listsOf } from './list.ts'
 import { dayPlan, withPlan } from './plan.ts'
-import { lastMove } from './review.ts'
+import { byMove } from './shelves.ts'
 
 /** Сколько замыслов в блоке: больше — и он стал бы вторым планом. */
 export const GOAL_STEPS = 3
@@ -35,18 +35,12 @@ export type GoalStep = { goal: Note; task: Note; put: boolean }
  */
 export function goalSteps(notes: readonly Note[], today: DateStr): GoalStep[] {
   const inPlan = new Set(dayPlan(notes, today).all.map(goalIdOf))
-  return goalsOf(notes)
+  return byMove(notes)
     .flatMap((goal) => {
       const task = stepOf(goal, notes, today)
-      return task === null ? [] : [{ goal, task, busy: inPlan.has(goal.id), moved: lastMove(goal, notes) ?? '' }]
+      return task === null ? [] : [{ goal, task, busy: inPlan.has(goal.id) }]
     })
-    .sort(
-      (a, b) =>
-        Number(a.busy) - Number(b.busy) ||
-        b.moved.localeCompare(a.moved) ||
-        goalTitle(a.goal).localeCompare(goalTitle(b.goal), 'ru') ||
-        a.goal.id.localeCompare(b.goal.id),
-    )
+    .sort((a, b) => Number(a.busy) - Number(b.busy))
     .slice(0, GOAL_STEPS)
     .map(({ goal, task }) => ({ goal, task, put: false }))
 }
@@ -106,8 +100,7 @@ export function tasksFromLists(notes: readonly Note[]): ListTasks[] {
   })
 }
 
-/** Дела неразобранного без замысла в работе: остальные — в `tasksFromGoals` и `tasksFromLists`. */
+/** Дела неразобранного: дела замыслов в работе и пункты списков — в `tasksFromGoals` и `tasksFromLists`. */
 export function tasksFromUnsorted(notes: readonly Note[]): Note[] {
-  const active = new Set<string | null>(goalsOf(notes).map((goal) => goal.id))
-  return inboxOf(notes).filter((note) => note.kind === 'task' && !active.has(goalIdOf(note)))
+  return inboxOf(notes).filter((note) => note.kind === 'task')
 }

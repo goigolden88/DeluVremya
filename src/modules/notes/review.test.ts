@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Note } from '../../app/model.ts'
 import { addDays } from '../../shared/core/dates.ts'
-import { isUnsorted, markDone, noteRef } from './inbox.ts'
+import { inboxOf, isUnsorted, markDone, noteRef } from './inbox.ts'
 import { leftLine, lyingText, pastAgo, pastMeta, pastMore, pastWeeksText, stillText } from './labels.ts'
 import { withPlan } from './plan.ts'
 import {
@@ -56,6 +56,21 @@ describe('висяки — Р-46', () => {
       note('08', { capturedOn: '2026-07-01', status: 'someday' }),
     ]
     expect(ids(staleTasks(notes, TODAY, 30))).toEqual(['03', '01'])
+  })
+
+  it('дело замысла висит, как висело, хотя в неразобранном его нет; пункт списка — нет — Р-144', () => {
+    const notes = [
+      note('G', { kind: 'goal' }),
+      note('L', { kind: 'goal', status: 'dropped', list: true }),
+      note('01', { refs: [noteRef('G')] }),
+      note('02', { refs: ['list:L'] }),
+      note('03', { refs: [noteRef('G'), 'list:L'] }),
+    ]
+    expect(inboxOf(notes)).toEqual([])
+    expect(ids(staleTasks(notes, TODAY, 30))).toEqual(['01'])
+    const stuck = stuckQuestion(notes, TODAY, { stale: 30, goal: 365 }, NO_STUCK)
+    expect(stuck?.note.id).toBe('01')
+    expect(stuck && stillStuck(stuck, stuck.note, new Set(['L']))).toBe(true)
   })
 
   it('«когда-нибудь» уводит из неразобранного и плана, «Вернуть» — обратно', () => {

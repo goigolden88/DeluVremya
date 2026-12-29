@@ -27,7 +27,7 @@ import {
 } from '../../shared/core/dates.ts'
 import { applyEdit, type Edited, type EditOptions } from '../../shared/core/edited.ts'
 import type { Note, NoteRepeat } from '../../app/model.ts'
-import { compareNotes } from './inbox.ts'
+import { compareNotes, inboxLink } from './inbox.ts'
 import { ahead, dayPlan, planLoad, withoutMain, type DayGroup, type PlanLoad } from './plan.ts'
 
 /** Как часто — в порядке переключателя. */
@@ -164,7 +164,7 @@ export function patternIdOf(note: Note): string | null {
 
 /** Ссылка на образец на «Заметках»: блок «Повторы» раскроется сам. */
 export function patternLink(id: string): string {
-  return `/inbox?open=${encodeURIComponent(id)}`
+  return inboxLink(id)
 }
 
 /** Образец пункта — живой повтор.Остановленный не показывается: ссылка молчит. */
