@@ -684,6 +684,11 @@
   min-height: 44px;
 }
 
+/* Правило повтора (Р-146): кнопки — под палец, на узком экране — в несколько строк. */
+.rule-chips .chip {
+  min-height: 44px;
+}
+
 .list-add + .goal-reply {
   margin-top: 8px;
 }

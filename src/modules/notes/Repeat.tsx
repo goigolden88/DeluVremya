@@ -14,6 +14,7 @@ import { NoteText, useNoteText, type NoteStore } from './NoteText.tsx'
 import { ESTIMATE_CHOICES, readEstimate, withEstimate } from './plan.ts'
 import {
   amendPattern,
+  chooseEvery,
   draftOfRule,
   editPattern,
   EVERY_NAMES,
@@ -59,14 +60,14 @@ export function RuleFields({ draft, onChange }: { draft: RuleDraft; onChange: (p
         />
       </label>
 
-      <div className="chips" role="group" aria-label="Как часто">
+      <div className="chips rule-chips" role="group" aria-label="Как часто">
         {REPEAT_EVERY.map((every) => (
           <button
             key={every}
             type="button"
             className={draft.every === every ? 'chip chip--on' : 'chip'}
             aria-pressed={draft.every === every}
-            onClick={() => onChange({ every })}
+            onClick={() => onChange(chooseEvery(draft, every))}
           >
             {EVERY_NAMES[every]}
           </button>
@@ -85,7 +86,7 @@ export function RuleFields({ draft, onChange }: { draft: RuleDraft; onChange: (p
         </label>
       )}
       {draft.every === 'week' && (
-        <div className="chips" role="group" aria-label="Дни недели">
+        <div className="chips rule-chips" role="group" aria-label="Дни недели">
           {WEEKDAY_NAMES.map((name, index) => {
             const day = index + 1
             const on = draft.weekdays.includes(day)

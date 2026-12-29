@@ -138,6 +138,11 @@ const SCREENS = [
   { name: 'place-goal', route: null, place: 'goal' },
   { name: 'place-capture', route: '/inbox', place: 'capture' },
   { name: 'place-saved', route: '/inbox', place: 'saved' },
+  // Повтор пачкой (Р-146): набрано, записано, больше предела, форма правила в карточке дела, см. `batchScreen`.
+  { name: 'repeat-batch', route: '/inbox', batch: 'typed' },
+  { name: 'repeat-saved', route: '/inbox', batch: 'saved' },
+  { name: 'repeat-many', route: '/inbox', batch: 'many' },
+  { name: 'repeat-card', route: '/inbox', batch: 'card' },
   // Полки «Заметок» (Р-144): полные, поиск, после «В план» из строки, см. `shelvesScreen`.
   { name: 'shelves-full', route: '/inbox', shelves: 'full' },
   { name: 'shelves-search', route: '/inbox', shelves: 'search' },
@@ -1621,6 +1626,82 @@ async function placeScreen({ name, route, place: state }) {
 }
 
 /**
+ * Повтор пачкой на «Заметках» (Р-146): `typed` — строки с «×N», длинная и уже стоящая;
+ * `saved` — после записи; `many` — больше предела, после «Записать»; `card` — форма
+ * правила в карточке дела. Сверх общего замера: кнопки правила и подсказки — под палец,
+ * в форме ничего не налезает. За собой убирает.
+ */
+async function batchScreen({ name, route, batch }) {
+  place = name
+  await resize(WIDTHS[1])
+  const FIELD = 'textarea[name=text]'
+  const type = async (field, value) => {
+    await run(`(() => {
+      const el = document.querySelector(${JSON.stringify(field)})
+      Object.getOwnPropertyDescriptor(el.constructor.prototype, 'value').set.call(el, ${JSON.stringify(value)})
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+    })()`)
+    await quiet()
+  }
+  const deal = {
+    id: '01SHOTSBATCH', updatedAt: '2026-10-15T08:00:00.000Z', text: 'Протереть пыль в кладовке', kind: 'task',
+    capturedOn: '2026-10-15', plannedFor: null, status: 'open',
+  }
+  const inBase = (body) => run(`new Promise((done, fail) => {
+    const request = indexedDB.open('deluvremya-demo')
+    request.onerror = () => fail(request.error)
+    request.onsuccess = () => {
+      const tx = request.result.transaction('notes', 'readwrite')
+      tx.objectStore('notes').${body}
+      tx.oncomplete = () => { request.result.close(); done(true) }
+      tx.onerror = () => fail(tx.error)
+    }
+  })`)
+  if (batch === 'card') await inBase(`put(${JSON.stringify(deal)})`)
+  await go('/help')
+  await go(route)
+  if (batch === 'card') {
+    await press('.note__main', deal.text)
+    await press('.note__card button', 'Повторять')
+    await press('.note__card [aria-label="Как часто"] button', 'Каждые N дней')
+  } else {
+    // «Зарядка…» с первого октября каждый день — из `addRepeats`.
+    const long = 'Проверить автоматическую поилку, фильтр и уровень воды в запасном резервуаре на кухне'
+    const lines = ['Покормить кошку ×3', 'Убрать туалет', `${long} ×2`, 'Зарядка и растяжка перед завтраком']
+    await type(FIELD, batch === 'many' ? 'Корм ×9\nВода ×9\nЛекарство ×9' : lines.join('\n'))
+    await press('[aria-label="В план при записи"] button', 'Повторять')
+    await press('[aria-label="Как часто"] button', 'Каждый день')
+    if (batch !== 'many') await type('input[name=repeat-from]', '2026-10-01')
+    if (batch !== 'typed') await press('form.form button[type=submit]', 'Записать')
+  }
+  const text = await run(`document.querySelector('#root').innerText.replace(/\\u00A0/g, ' ')`)
+  const expected = {
+    typed: ['Встанет повторов — 6: Покормить кошку — 3 раза в день · Убрать туалет', '… — 2 раза в день', 'Уже есть: Зарядка и растяжка', 'Одним делом'],
+    saved: ['Поставлено повторов — 6', 'Уже есть: Зарядка', 'Отменить'],
+    many: ['За раз — не больше 20 повторов, а набрано 27', 'Одним делом'],
+    card: ['Каждый день', 'По дням недели', 'Каждый месяц', 'Каждые сколько дней'],
+  }
+  for (const part of expected[batch]) if (!shown(text, part)) problem(`нет «${part}»`)
+  await pass(name, 'open', [320])
+  await touchable(name, '.rule-chips button, .list-add__preview button, .goal-reply button')
+  for (const size of WIDTHS) {
+    place = `${name}, ${size.width} px`
+    await resize(size)
+    await quiet()
+    const over = (await overlaps('form.form', 'textarea, input, .chip, .list-add__preview > *, .error, .btn')) || (await overlaps('.goal-reply', 'span, button'))
+    if (over) problem(`налезает или вылезло — ${over}`)
+  }
+  if (batch === 'saved') await press('.goal-reply button', 'Отменить')
+  if (batch === 'typed' || batch === 'many') await type(FIELD, '')
+  if (batch === 'card') {
+    await press('.note__card [aria-label="Как часто"] button', 'По дням недели')
+    await press('.note__card button', 'Отмена')
+    await inBase(`delete(${JSON.stringify(deal.id)})`)
+  }
+  await go('/help')
+}
+
+/**
  * Полки «Заметок» (Р-144): десять замыслов, десять списков, тридцать записей в неразобранном;
  * у первых названия длинные. `full` — как открылись, `search` — найдено на полках и при
  * замысле, `planned` — после «В план» из строки. Сверх общего замера: нажимаемое — под палец,
@@ -2198,8 +2279,8 @@ async function scenario(url) {
   const goal = chosen.some(({ route, goalState, listState, place }) => route === null && !goalState && !listState && !place) ? await findGoal() : null
 
   for (const view of VIEWS) {
-    for (const { name, route, bell, fold, work, done, draft, held, heldMain, edited, card, past, stuck, planGoal, steps, goalState, listState, place: placed, shelves, donePeriod, ahead, shifts, yearly, measure } of chosen) {
-      if (bell || work || done || draft || held || heldMain || edited || card || past || stuck || planGoal || steps || goalState || listState || placed || shelves || donePeriod || ahead || shifts || yearly ||measure !== undefined || (fold && view === 'all')) continue
+    for (const { name, route, bell, fold, work, done, draft, held, heldMain, edited, card, past, stuck, planGoal, steps, goalState, listState, place: placed, batch, shelves, donePeriod, ahead, shifts, yearly, measure } of chosen) {
+      if (bell || work || done || draft || held || heldMain || edited || card || past || stuck || planGoal || steps || goalState || listState || placed || batch || shelves || donePeriod || ahead || shifts || yearly ||measure !== undefined || (fold && view === 'all')) continue
       place = `${name}, ${view}`
       await resize(WIDTHS[1])
       await go(route ?? goal)
@@ -2233,6 +2314,7 @@ async function scenario(url) {
   for (const each of chosen) if (each.goalState) await goalScreen(each)
   for (const each of chosen) if (each.listState) await listScreen(each)
   for (const each of chosen) if (each.place) await placeScreen(each)
+  for (const each of chosen) if (each.batch) await batchScreen(each)
   for (const each of chosen) if (each.shelves) await shelvesScreen(each)
   for (const each of chosen) if (each.donePeriod) await donePeriodScreen(each)
   for (const each of chosen) if (each.ahead) await aheadScreen(each)

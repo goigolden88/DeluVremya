@@ -2865,8 +2865,22 @@ async function repeatScenario() {
   await sleep(400)
   await act(`byText('.note__card button', 'Повторять')?.click()`)
   await sleep(400)
+  const buttons = await run(`[...document.querySelectorAll('.note__card [aria-label="Как часто"] button')].map((el) => el.textContent.trim()).join('|')`)
   await act(`byText('.note__card button', 'Каждые N дней')?.click()`)
   await sleep(300)
+  const stepField = `document.querySelector('.note__card input[name=repeat-step]')`
+  const firstStep = await run(`${stepField}?.value ?? ''`)
+  await act(`set(${stepField}, '1')`)
+  await sleep(300)
+  const typedOne = await run(`document.querySelector('.note__card [aria-label="Как часто"] [aria-pressed=true]')?.textContent.trim() + ' ' + ${stepField}?.value`)
+  await act(`byText('.note__card button', 'Каждый день')?.click()`)
+  await sleep(300)
+  const noStep = await run(`${stepField} === null`)
+  check(
+    'правило повтора: «Каждый день» — первой и без шага; «Каждые N дней» — с шага 2, набранная единица кнопку не меняет — Р-146',
+    buttons === 'Каждый день|По дням недели|Каждые N дней|Каждый месяц' && firstStep === '2' && typedOne === 'Каждые N дней 1' && noStep,
+    `${buttons}; шаг ${firstStep}; набрали 1 — «${typedOne}»; без поля ${noStep}`,
+  )
   await act(`byText('.note__card button[type=submit]', 'Повторять')?.click()`)
   await sleep(700)
   await unfold('Повторы')
@@ -2913,6 +2927,105 @@ async function repeatScenario() {
   await sleep(700)
   const stopped = await screen()
   check('«Остановить повтор» — повтора и блока «Повторы» больше нет — Р-107', !has(stopped, text) && !has(stopped, 'Повторы'))
+  await repeatBatchScenario()
+}
+
+/**
+ * Повтор пачкой (Р-146): две строки, у первой «×3», «Каждый день» и последний день —
+ * четыре повтора; второй раз они не встают; «Сегодня» ставит четыре пункта; «Отменить»
+ * убирает и повторы, и пункты. «Сегодня» — во вложенном окне: уйди с «Заметок» сама
+ * страница, «Отменить» бы пропал.
+ */
+async function repeatBatchScenario() {
+  const { press, type, submit, value } = leaving
+  const FIELD = 'textarea[name=text]'
+  const lines = 'Прогон: покормить кошку ×3\n\nПрогон: убрать туалет'
+  const four = ['Прогон: покормить кошку · 1 из 3', 'Прогон: покормить кошку · 2 из 3', 'Прогон: покормить кошку · 3 из 3', 'Прогон: убрать туалет']
+  const flat = (selector) => run(`document.querySelector(${JSON.stringify(selector)})?.innerText.replace(/\\s+/g, ' ').trim() ?? ''`)
+  const fill = async () => {
+    await type(FIELD, lines)
+    await press('[aria-label="В план при записи"] button', 'Повторять')
+    await press('[aria-label="Как часто"] button', 'Каждый день')
+    await type('input[name=repeat-until]', localDay(6))
+  }
+  const batch = async () =>
+    JSON.parse(await run(`new Promise((done) => {
+      const request = indexedDB.open('deluvremya')
+      request.onsuccess = () => {
+        const found = request.result.transaction('notes').objectStore('notes').getAll()
+        found.onsuccess = () => {
+          request.result.close()
+          done(JSON.stringify(found.result.filter((each) => each.text.startsWith('Прогон: ') && !each.deleted)))
+        }
+      }
+    })`))
+  const rows = (root) =>
+    `[...${root}.querySelectorAll('button.plan-item__text')].map((el) => el.textContent.trim()).filter((each) => each.startsWith('Прогон: ')).join('|')`
+
+  await go('/inbox')
+  await fill()
+  const preview = await flat('.list-add__preview')
+  await press('.list-add__preview button', 'Одним делом')
+  const whole = await flat('.list-add__preview')
+  await press('.list-add__preview button', 'По отдельности')
+  await submit(FIELD)
+  const reply = await flat('.added')
+  const patterns = await batch()
+  const rule = JSON.stringify({ from: localDay(), every: 'days', until: localDay(6), step: 1 })
+  check(
+    'повторы пачкой: видно, что встанет; каждая строка — свой повтор, «×3» — три, правило общее; поле — с чистого — Р-146',
+    preview === 'Встанет повторов — 4: Прогон: покормить кошку — 3 раза в день · Прогон: убрать туалет Одним делом' &&
+      whole === 'Встанет одним повтором По отдельности' && reply === 'Поставлено повторов — 4 Отменить' && (await value(FIELD)) === '' &&
+      patterns.map((each) => each.text).join('|') === four.join('|') && patterns.every((each) => JSON.stringify(each.repeat) === rule),
+    `«${preview}»; «${whole}»; «${reply}»; ${patterns.map((each) => each.text).join('|')}; ${JSON.stringify(patterns[0]?.repeat)}`,
+  )
+
+  await act(`
+    const frame = document.createElement('iframe');
+    frame.id = 'smoke-today';
+    frame.src = location.pathname + '?smoke=today#/';
+    document.body.append(frame);
+  `)
+  const inside = `(document.querySelector('#smoke-today')?.contentDocument ?? document.createElement('div'))`
+  await waitFor(`${rows(inside)} === ${JSON.stringify(four.join('|'))}`)
+  const planned = await run(rows(inside))
+  await run(`document.querySelector('#smoke-today').remove()`)
+  await sleep(500)
+  const withItems = (await batch()).length
+  await press('.added button', 'Отменить')
+  await sleep(700)
+  const left = (await batch()).length
+  const replyGone = await flat('.added')
+  await go('/')
+  await sleep(700)
+  const empty = await run(rows('document'))
+  check(
+    'пачка на «Сегодня» — четыре пункта по порядку; «Отменить» убирает все повторы и их пункты — Р-146',
+    planned === four.join('|') && withItems === 8 && left === 0 && replyGone === '' && empty === '',
+    `${planned}; записей ${withItems} → ${left}; на «Сегодня» после — «${empty}»`,
+  )
+
+  // ─ Второй раз та же пачка не встаёт: причина один раз, текст цел.
+  await go('/inbox')
+  await fill()
+  await submit(FIELD)
+  await fill()
+  await submit(FIELD)
+  const form = await flat('form.form')
+  const kept = await value(FIELD)
+  const same = (await batch()).length
+  const reason = 'Уже есть: Прогон: покормить кошку — 3 раза в день, Прогон: убрать туалет'
+  await type(FIELD, 'Прогон: убрать туалет\nПрогон: вода')
+  await submit(FIELD)
+  const partly = await flat('.added')
+  check(
+    'такие же повторы второй раз не встают: сказано один раз, текст цел; новое рядом с ними — встаёт — Р-146',
+    form.split(reason).length === 2 && kept === lines && same === 4 && partly === 'Поставлено повторов — 1 Уже есть: Прогон: убрать туалет Отменить',
+    `причина раз — ${form.split(reason).length - 1}; повторов ${same}; «${partly}»`,
+  )
+  // Своё — убрать: дальше его никто не видит.
+  const rest = (await batch()).map((each) => ({ ...each, deleted: true, updatedAt: new Date().toISOString() }))
+  await leaving.put({ notes: rest })
 }
 
 /**
@@ -6926,7 +7039,7 @@ async function leaveScenario() {
     note('item', 'Уход: пункт', { plannedFor: localDay(), order: 1 }),
     note('beside', 'Уход: сосед', { plannedFor: localDay(), order: 2 }),
     note('goal', 'Уход: замысел', { kind: 'goal' }),
-    note('repeat', 'Уход: повтор', { repeat: { from: localDay(1), every: 'days', step: 1 } }),
+    note('repeat', 'Уход: повтор', { repeat: { from: localDay(1), every: 'days', step: 2 } }),
     note('list', 'Уход: список', { kind: 'goal', list: true, status: 'dropped' }),
     note('listed', 'Уход: в списке', { refs: ['list:leave-list'] }),
   ]

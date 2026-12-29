@@ -3,7 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { addDays, isDateStr, type DateStr } from '../shared/core/dates.ts'
 import { db } from '../app/core.ts'
 import type { Note, NoteKind } from '../app/model.ts'
-import { captureDraft, type CaptureWhen } from '../modules/notes/capture.ts'
+import { captureDraft, captureRepeats, type CaptureWhen } from '../modules/notes/capture.ts'
 import { noteLink } from '../modules/notes/feed.ts'
 import { goalTitle, movedBack } from '../modules/notes/goal.ts'
 import {
@@ -41,6 +41,7 @@ import {
   PLACED_TITLE,
   plannedCountText,
   plannedLine,
+  repeatedText,
   savedLine,
   savedToList,
   shelfCount,
@@ -55,8 +56,9 @@ import { useNewList } from '../modules/notes/Lists.tsx'
 import { liveOf, placed, useHeldNote } from '../modules/notes/heldNote.ts'
 import { noteAnchor, NoteItem } from '../modules/notes/NoteItem.tsx'
 import { plannedCount, withPlan } from '../modules/notes/plan.ts'
-import { draftOfRule, patternLine, patternsOf, stopPattern, type RuleDraft } from '../modules/notes/repeat.ts'
+import { draftOfRule, patternLine, patternsOf, undoPatterns, type RuleDraft } from '../modules/notes/repeat.ts'
 import { REPEAT_LABEL, RepeatItem, REPEATS_TITLE, RuleFields } from '../modules/notes/Repeat.tsx'
+import { RepeatPreview } from '../modules/notes/RepeatPreview.tsx'
 import { answerStands, fromSomeday, somedayOf } from '../modules/notes/review.ts'
 import { Shelf } from '../modules/notes/Shelf.tsx'
 import { goalShelf, listShelf, movedText, noteMatches, whereText, type ShelfLine } from '../modules/notes/shelves.ts'
@@ -90,6 +92,17 @@ const CHOICES = Object.keys(CHOICE_NAMES) as Choice[]
 
 /** Запись ушла из неразобранного: на её месте — что с ней стало и «Отменить». */
 type Gone = { act: 'planned' | 'done' | 'moved'; before: Note; after: Note }
+
+/** Поставленные при записи повторы: сами они, что не встало и замысел из «Куда» (Р-146). */
+type Repeated = { notes: Note[]; skipped: string; goal: Note | null }
+
+/** Один — правилом словами, как в «Повторах»; пачка — числом. */
+function repeatedLine({ notes, skipped, goal }: Repeated): string {
+  const [first] = notes
+  return first !== undefined && notes.length === 1 && !skipped
+    ? `Повтор: ${patternLine(first)} — в блоке «${REPEATS_TITLE}»`
+    : repeatedText(notes.length, goal)
+}
 
 /** «Отменить» — поверх записи, какая лежит сейчас. */
 function undoGone({ act, before }: Gone, fresh: Note): Note {
@@ -125,7 +138,7 @@ export function Inbox() {
   /** «Другой день»: день — строкой поля, пустой — не выбран; «По какой день» — по желанию (Р-101). */
   const [otherDay, setOtherDay] = useState('')
   const [otherTo, setOtherTo] = useState<DateStr | null>(null)
-  /** Кривой день, период или правило: запись не пишется, текст остаётся. */
+  /** Кривой день, период или правило, а у повторов — ещё предел и «уже есть»: не пишется, текст остаётся. */
   const [captureError, setCaptureError] = useState('')
   const [busy, setBusy] = useState(false)
   const [saved, setSaved] = useState('')
@@ -139,11 +152,11 @@ export function Inbox() {
   const [gone, setGone] = useState<Gone | null>(null)
   /** Последнее дело, записанное сразу в план, — его снимает «Отменить». */
   const [planned, setPlanned] = useState<Note | null>(null)
-  /** Последний повтор, поставленный при записи, — «Отменить» убирает его целиком. */
-  const [repeated, setRepeated] = useState<Note | null>(null)
+  /** Последние повторы, поставленные при записи, — «Отменить» убирает их целиком. */
+  const [repeated, setRepeated] = useState<Repeated | null>(null)
   /** «Куда» (Р-143): id замысла или списка; пусто — разобрать потом. */
   const [place, setPlace] = useState('')
-  /** «Одним пунктом»: набранное для списка не делится. */
+  /** «Одним пунктом» у списка и «Одним делом» у повтора: набранное не делится. */
   const [whole, setWhole] = useState(false)
   /** Последняя запись в список — её пункты снимает «Отменить». */
   const [added, setAdded] = useState<(Added & { name: string }) | null>(null)
@@ -165,6 +178,7 @@ export function Inbox() {
     if (!shared) return
     setText(shared)
     setWhole(false)
+    setCaptureError('')
   }, [shared])
 
   // Ярлык «Записать» (`?go=inbox` → `?write=1`): курсор сразу в поле.
@@ -211,23 +225,22 @@ export function Inbox() {
   const toGoal = goalPlaces.find((goal) => goal.id === place) ?? null
   const toList = lists.find((list) => list.id === place) ?? null
 
-  /** Набранное: «Одним пунктом» — про него, а не про следующее. */
+  /** Набранное: «Одним пунктом» и причина отказа — про него, а не про следующее. */
   function type(next: string) {
     setText(next)
+    setCaptureError('')
     if (!next.trim()) setWhole(false)
   }
 
   /** Выбор под видом — в черновик записи. */
-  function captureWhen(): CaptureWhen {
-    switch (when) {
+  function captureWhen(choice: Exclude<Choice, 'repeat'> | null): CaptureWhen {
+    switch (choice) {
       case 'today':
         return { at: 'day', day: today, to: null }
       case 'tomorrow':
         return { at: 'day', day: addDays(today, 1), to: null }
       case 'other':
         return { at: 'day', day: otherDay, to: otherTo }
-      case 'repeat':
-        return { at: 'repeat', rule }
       case null:
         return { at: 'unsorted' }
     }
@@ -240,12 +253,14 @@ export function Inbox() {
     setOtherDay('')
     setOtherTo(null)
     setRule(draftOfRule(null, today))
+    setWhole(false)
   }
 
   /** Другое «Куда». У списка дня нет: там делят строку, а день — у каждого пункта свой. */
   function choosePlace(id: string) {
     setPlace(id)
-    setWhole(false)
+    // Смена замысла набранного не касается: «Одним делом» у повтора остаётся.
+    if (toList !== null) setWhole(false)
     if (lists.some((list) => list.id === id)) choose(null)
   }
 
@@ -348,11 +363,47 @@ export function Inbox() {
       }
     })
 
+  /** «Повторять»: каждая строка — свой повтор, все — одним действием (Р-108, Р-146). Отказ — текст остаётся. */
+  const saveRepeats = () =>
+    act(async () => {
+      setBusy(true)
+      setSaved('')
+      setError('')
+      try {
+        let skipped = ''
+        let refusal = ''
+        const notes = await db.updateMany('notes', (fresh) => {
+          const result = captureRepeats(text, whole, rule, fresh, today, toGoal?.id ?? null)
+          if (result === null) return []
+          if ('error' in result) {
+            refusal = result.error
+            return []
+          }
+          skipped = result.skipped
+          return result.notes
+        })
+        if (notes.length === 0) {
+          setCaptureError(refusal)
+          return
+        }
+        clearReplies()
+        // У пачки число и замысел — в её отклике: «Записано: дело» было бы об одном.
+        if (notes.length === 1 && !skipped) setSaved(savedLine('task', toGoal))
+        setRepeated({ notes, skipped, goal: toGoal })
+        clearForm()
+      } catch (failure) {
+        setError(describe(failure))
+      } finally {
+        setBusy(false)
+      }
+    })
+
   async function save() {
     if (toList !== null) return saveToList(toList)
-    const draft = captureDraft(text, today, kind, captureWhen(), toGoal?.id ?? null)
+    if (when === 'repeat') return saveRepeats()
+    const draft = captureDraft(text, today, kind, captureWhen(when), toGoal?.id ?? null)
     if (!draft) return
-    // Кривой день, период или правило — не пишется, текст остаётся.
+    // Кривой день или период — не пишется, текст остаётся.
     if ('error' in draft) {
       setCaptureError(draft.error)
       return
@@ -364,9 +415,8 @@ export function Inbox() {
       const stored = await db.put('notes', draft.note)
       clearReplies()
       setSaved(savedLine(kind, toGoal))
-      // Поставленное в план — с «Отменить», как «В план» из карточки; повтор — тоже.
+      // Поставленное в план — с «Отменить», как «В план» из карточки.
       setPlanned(stored.plannedFor !== null ? stored : null)
-      setRepeated(stored.repeat !== undefined ? stored : null)
       clearForm()
     } catch (failure) {
       setError(describe(failure))
@@ -386,20 +436,18 @@ export function Inbox() {
     }
   }
 
-  // Повтор, поставленный при записи, убирается целиком — как «Остановить повтор»:
-  // с ним и пункт, если «Сегодня» уже успел его поставить (Р-107).
-  async function unrepeat() {
-    if (!repeated) return
-    setError('')
-    const notes = read.notes ?? []
-    const current = notes.find((note) => note.id === repeated.id) ?? repeated
-    try {
-      await db.putMany('notes', stopPattern(current, notes, today))
-      setRepeated(null)
-    } catch (failure) {
-      setError(describe(failure))
-    }
-  }
+  // Повторы, поставленные при записи, убираются целиком — как «Остановить повтор»:
+  // с ними и пункты, если «Сегодня» уже успел их поставить (Р-107).
+  const unrepeat = (notes: readonly Note[]) =>
+    act(async () => {
+      setError('')
+      try {
+        await db.updateMany('notes', (fresh) => undoPatterns(notes, fresh, today))
+        setRepeated(null)
+      } catch (failure) {
+        setError(describe(failure))
+      }
+    })
 
   // «Когда-нибудь» — обратно в неразобранное (Р-46).
   async function back(note: Note) {
@@ -624,15 +672,28 @@ export function Inbox() {
             </label>
           </>
         )}
-        {/* Та же форма правила, что в карточке дела (Р-107): дело уйдёт в «Повторы». */}
+        {/* Та же форма правила, что в карточке дела (Р-107): дело уйдёт в «Повторы», каждая строка — своим (Р-146). */}
         {kind === 'task' && when === 'repeat' && (
-          <RuleFields
-            draft={rule}
-            onChange={(part) => {
-              setCaptureError('')
-              setRule({ ...rule, ...part })
-            }}
-          />
+          <>
+            <RuleFields
+              draft={rule}
+              onChange={(part) => {
+                setCaptureError('')
+                setRule({ ...rule, ...part })
+              }}
+            />
+            <RepeatPreview
+              text={text}
+              rule={rule}
+              notes={all}
+              whole={whole}
+              said={captureError}
+              onWhole={(next) => {
+                setCaptureError('')
+                setWhole(next)
+              }}
+            />
+          </>
         )}
         {captureError && <p className="error">{captureError}</p>}
         <div className="form__actions">
@@ -663,14 +724,17 @@ export function Inbox() {
         </p>
       )}
       {repeated && (
-        <p className="added">
-          <span>
-            Повтор: {patternLine(repeated)} — в блоке «{REPEATS_TITLE}»
-          </span>
+        <p className="added goal-reply">
+          <span>{repeatedLine(repeated)}</span>
+          {repeated.skipped && <span>{repeated.skipped}</span>}
           <button
             type="button"
             className="link-btn"
-            onClick={() => (openId === repeated.id ? cards.ask(() => void unrepeat()) : void unrepeat())}
+            onClick={() => {
+              const undo = () => void unrepeat(repeated.notes)
+              if (repeated.notes.some((note) => note.id === openId)) cards.ask(undo)
+              else undo()
+            }}
           >
             Отменить
           </button>
