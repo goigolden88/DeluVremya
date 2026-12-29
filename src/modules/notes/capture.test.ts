@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
+import type { Note } from '../../app/model.ts'
 import { captureDraft, NO_DAY_ERROR, PAST_DAY_ERROR } from './capture.ts'
-import { isUnsorted } from './inbox.ts'
-import { SPAN_ERROR } from './labels.ts'
-import { draftOfRule, isPattern, patternsOf } from './repeat.ts'
+import { goalIdOf, isUnsorted } from './inbox.ts'
+import { savedToList, SPAN_ERROR } from './labels.ts'
+import { addToList } from './list.ts'
+import { draftOfRule, isPattern, occurrence, patternsOf } from './repeat.ts'
 
 const TODAY = '2026-10-25'
 
@@ -75,5 +77,53 @@ describe('дело при записи — день, период, повтор 
     const repeat = captureDraft('Замысел', TODAY, 'goal', { at: 'repeat', rule: draftOfRule(null, TODAY) })
     if (repeat === null || 'error' in repeat) throw new Error('нет черновика')
     expect(repeat.note.repeat).toBeUndefined()
+  })
+})
+
+describe('«Куда» при записи — Р-143', () => {
+  const noteOf = (read: ReturnType<typeof captureDraft>): Note => {
+    if (read === null || 'error' in read) throw new Error('нет черновика')
+    return read.note
+  }
+  const shop: Note = {
+    id: 'L', updatedAt: '2026-10-01T10:00:00.000Z', text: 'Покупки', kind: 'goal', list: true, capturedOn: '2026-10-01', plannedFor: null, status: 'dropped',
+  }
+
+  it('не выбрано — запись ровно как раньше, без связей', () => {
+    const plain = noteOf(captureDraft('Краска', TODAY, 'task', { at: 'unsorted' }))
+    const chosen = noteOf(captureDraft('Краска', TODAY, 'task', { at: 'unsorted' }, null))
+    expect('refs' in plain).toBe(false)
+    expect({ ...chosen, id: '', updatedAt: '' }).toEqual({ ...plain, id: '', updatedAt: '' })
+  })
+
+  it('к замыслу — дело и мысль; у замысла выбор не действует', () => {
+    expect(noteOf(captureDraft('Краска', TODAY, 'task', { at: 'unsorted' }, 'G')).refs).toEqual(['note:G'])
+    expect(noteOf(captureDraft('Мысль', TODAY, 'thought', { at: 'unsorted' }, 'G')).refs).toEqual(['note:G'])
+    expect(noteOf(captureDraft('Замысел', TODAY, 'goal', { at: 'unsorted' }, 'G')).refs).toBeUndefined()
+  })
+
+  it('к замыслу вместе с днём, периодом и повтором; пункт повтора — тоже к нему', () => {
+    const day = captureDraft('Краска', TODAY, 'task', { at: 'day', day: TODAY, to: '2026-10-30' }, 'G')
+    expect(noteOf(day)).toMatchObject({ plannedFor: TODAY, plannedTo: '2026-10-30', refs: ['note:G'] })
+    const pattern = noteOf(captureDraft('Полив', TODAY, 'task', { at: 'repeat', rule: draftOfRule(null, TODAY) }, 'G'))
+    expect(isPattern(pattern)).toBe(true)
+    expect(goalIdOf(pattern)).toBe('G')
+    expect(goalIdOf(occurrence(pattern, TODAY))).toBe('G')
+    expect(captureDraft('Краска', TODAY, 'task', { at: 'day', day: '', to: null }, 'G')).toEqual({ error: NO_DAY_ERROR })
+  })
+
+  it('в список: строка — пунктами, «Одним пунктом» — одной записью; открытое там не встаёт', () => {
+    const { notes, skipped } = addToList('хлеб, молоко 1,5 л, соль', false, 'L', [shop], TODAY)
+    expect(skipped).toBe('')
+    expect(notes.map((each) => each.text)).toEqual(['хлеб', 'молоко 1,5 л', 'соль'])
+    for (const each of notes) {
+      expect(each).toMatchObject({ kind: 'task', status: 'open', plannedFor: null, capturedOn: TODAY, refs: ['list:L'] })
+      expect(isUnsorted(each, new Set(['L']))).toBe(false)
+    }
+    const again = addToList('Хлеб, краска', false, 'L', [shop, ...notes], TODAY)
+    expect(again.notes.map((each) => each.text)).toEqual(['краска'])
+    expect(again.skipped).toBe('Уже есть: Хлеб')
+    expect(addToList('Краска белая, 1 л', true, 'L', [shop], TODAY).notes.map((each) => each.text)).toEqual(['Краска белая, 1 л'])
+    expect(savedToList(notes.length, 'Покупки')).toBe('Записано 3 в список «Покупки»')
   })
 })

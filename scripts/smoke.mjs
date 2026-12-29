@@ -1815,7 +1815,7 @@ async function planScenario() {
     has(tail, '3 пункта ждут решения') && has(tail, 'Вчерашний пункт') && has(tail, 'вчера'),
     line(tail, 'ждут'),
   )
-  await press('В неразобранное: Позавчерашний пункт')
+  await press('Убрать из плана: Позавчерашний пункт')
   await sleep(700)
   const fewer = await block('С прошлых дней')
   await act(`byText('button', 'Всё — на сегодня')?.click()`)
@@ -1825,7 +1825,7 @@ async function planScenario() {
   await go('/inbox')
   const returned = await screen()
   check(
-    'хвост: «В неразобранное» и «Всё — на сегодня» — пункты там, куда решено',
+    'хвост: «Убрать из плана» и «Всё — на сегодня» — пункты там, куда решено',
     has(fewer, '2 пункта ждут решения') &&
       !has(carried, 'С прошлых дней') &&
       has(plan, 'Вчерашний пункт') &&
@@ -2098,7 +2098,8 @@ async function listScenario() {
 
   // ─ В неразобранном пунктов нет, среди замыслов нет списка; чип — с числом; то же название — тот же список.
   await go('/inbox')
-  const inbox = await screen()
+  // Блоки записей, без формы: в её «Куда» список назван (Р-143).
+  const inbox = await run(`[...document.querySelectorAll('section.block')].map((el) => el.innerText).join('\\n')`)
   await go('/')
   const chip = await chips()
   await press('.list-chips .chip', 'Новый список')
@@ -2106,7 +2107,7 @@ async function listScenario() {
   await submit(NAME)
   check(
     'на «Заметках» ни пунктов, ни списка; чип «Покупки · 5»; «покупки» открывает прежний — Р-141',
-    !has(inbox, 'батарейки') && !has(inbox, 'Покупки') && chip === 'Покупки · 5|Новый список' && (await hash()) === at,
+    has(inbox, 'Неразобранное') && !has(inbox, 'батарейки') && !has(inbox, 'Покупки') && chip === 'Покупки · 5|Новый список' && (await hash()) === at,
     `чипы «${chip}»; ${await hash()}`,
   )
 
@@ -2249,6 +2250,202 @@ async function listAllScenario() {
       states.join(' / ') === 'dropped удалено  / open удалено list:all-0 / open list:all-0,note:all-goal / open list:all-0 / done was:all-0' &&
       returned.join(' / ') === 'Рынок / Всё: кисть|Всё: краска|Всё: соль / ',
     `«${question}»; ${left}; «${plain}»; ${states.join(' / ')}; «${deletedRow}»; ${returned.join(' / ')}`,
+  )
+}
+
+/**
+ * Замысел и список у дела (Р-143): «Куда» при записи — в список строкой, к замыслу вместе
+ * с днём; оба поля в карточке и обе ссылки в строке; «+» из «Из списков»; «Убрать из
+ * плана»; смена списка на его экране и на «Заметках» с «Отменить». Записи свои.
+ */
+async function placeScenario() {
+  const { value, press, label, type, submit, stored } = leaving
+  const updatedAt = new Date().toISOString()
+  const note = (id, text, more = {}) => ({
+    id: `place-${id}`, updatedAt, text, kind: 'task', capturedOn: localDay(), plannedFor: null, status: 'open', ...more,
+  })
+  await leaving.put({
+    notes: [
+      note('L', 'Лавка', { kind: 'goal', list: true, status: 'dropped' }),
+      note('G', 'Куда: мастерская', { kind: 'goal' }),
+      note('free', 'Куда: ничьё'),
+    ],
+  })
+  const FIELD = 'textarea[name=text]'
+  const PLACE = 'select[name=capture-place]'
+  const flat = (selector) => run(`document.querySelector(${JSON.stringify(selector)})?.innerText.replace(/\\s+/g, ' ').trim() ?? ''`)
+  const choose = async (selector, title) => {
+    await act(`
+      const select = document.querySelector(${JSON.stringify(selector)});
+      const option = [...select.options].find((each) => each.textContent.trim() === ${JSON.stringify(title)});
+      set(select, option.value);
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    `)
+    await sleep(700)
+  }
+  const texts = () => run(`[...document.querySelectorAll('.plan-item:not(.plan-item--done) button.plan-item__text')].map((el) => el.textContent.trim()).join('|')`)
+  const links = (text) =>
+    run(`[...((${planRow(text)})?.querySelectorAll('.plan-item__under a') ?? [])].map((el) => el.textContent + ' ' + el.getAttribute('href')).join('|')`)
+  const tap = async (text) => {
+    await waitFor(planRow(text), 5000)
+    await act(`const row = ${planRow(text)}; row?.querySelector('button.plan-item__text')?.click()`)
+    await sleep(400)
+  }
+  const refs = async (id) => ((await stored('notes', id)).refs ?? []).slice().sort().join()
+  const dayChips = () => run(`document.querySelector('[aria-label="В план при записи"]') !== null`)
+  const groups = () => run(`[...document.querySelectorAll('${PLACE} optgroup')].map((el) => el.label).join('|')`)
+
+  // ─ «Куда»: у дела — замыслы и списки, у мысли — замыслы, у замысла поля нет.
+  await go('/inbox')
+  await waitFor(`document.querySelector('${PLACE}')`, 5000)
+  const kinds = [await groups()]
+  for (const kind of ['Мысль', 'Замысел', 'Дело']) {
+    await press('[aria-label="Вид записи"] button', kind)
+    kinds.push(`${(await run(`document.querySelector('${PLACE}') !== null`)) ? 'есть' : 'нет'} ${await groups()}`)
+  }
+  check(
+    '«Куда»: у дела — замыслы и списки, у мысли — только замыслы, у замысла поля нет — Р-143',
+    kinds.join(' / ') === 'Замыслы|Списки / есть Замыслы / нет  / есть Замыслы|Списки',
+    kinds.join(' / '),
+  )
+
+  // ─ В список: строка делится, чипов дня нет; двойное касание «Записать» пишет один раз и ничего не выбирает.
+  await type(FIELD, 'хлеб, молоко 1,5 л, соль')
+  const unsplit = await run(`document.querySelector('.list-add__preview') === null`)
+  await choose(PLACE, 'Лавка')
+  const preview = await flat('.list-add__preview')
+  const noDays = !(await dayChips())
+  const spot = JSON.parse(await run(`(() => {
+    const button = document.querySelector('form.form button[type=submit]')
+    button.scrollIntoView({ block: 'center' })
+    const rect = button.getBoundingClientRect()
+    button.click()
+    return JSON.stringify({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 })
+  })()`))
+  await sleep(200)
+  await run(`document.elementFromPoint(${spot.x}, ${spot.y})?.closest('button')?.click()`)
+  await sleep(900)
+  const reply = await flat('.added')
+  const after = [await value(FIELD), await value(PLACE), await dayChips(), await run(`document.querySelectorAll('form.form .chip--on').length`)]
+  check(
+    'запись в список с «Заметок»: видно, что получится, дня нет; отклик с числом, «Куда» и вид — с чистого — Р-143',
+    unsplit && has(preview, 'Добавится 3: хлеб · молоко 1,5 л · соль') && has(preview, 'Одним пунктом') && noDays &&
+      reply === 'Записано 3 в список «Лавка» Отменить' && after.join('|') === '||true|1',
+    `«${preview}»; дня нет ${noDays}; «${reply}»; ${after.join('|')}`,
+  )
+
+  await type(FIELD, 'Хлеб, мёд')
+  await choose(PLACE, 'Лавка')
+  await submit(FIELD)
+  const again = await flat('.added')
+  await go('/list/place-L')
+  const four = await texts()
+  await go('/inbox')
+  await type(FIELD, 'сыр, лук')
+  await choose(PLACE, 'Лавка')
+  await submit(FIELD)
+  await press('.added button', 'Отменить')
+  await sleep(600)
+  await go('/list/place-L')
+  const undone = await texts()
+  check(
+    'уже открытое в списке второй раз не встаёт и названо; «Отменить» убирает только своё — Р-143',
+    again === 'Записано 1 в список «Лавка» Уже есть: Хлеб Отменить' && four === 'хлеб|молоко 1,5 л|соль|мёд' && undone === four,
+    `«${again}»; ${four} → ${undone}`,
+  )
+
+  // ─ К замыслу вместе с днём; потом в плане — и список: оба поля, обе ссылки.
+  await go('/inbox')
+  await type(FIELD, 'Куда: краска')
+  await choose(PLACE, 'Куда: мастерская')
+  await press('[aria-label="В план при записи"] button', 'На сегодня')
+  await submit(FIELD)
+  const saved = await screen()
+  await go('/')
+  await tap('Куда: краска')
+  const fields = [await value('select[name=plan-goal]'), await value('select[name=plan-list]')]
+  await choose('select[name=plan-list]', 'Лавка')
+  const both = await links('Куда: краска')
+  const paint = await run(`new Promise((done) => {
+    const request = indexedDB.open('deluvremya')
+    request.onsuccess = () => {
+      const found = request.result.transaction('notes').objectStore('notes').getAll()
+      found.onsuccess = () => { request.result.close(); done(found.result.find((each) => each.text === 'Куда: краска')?.id ?? '') }
+    }
+  })`)
+  check(
+    'к замыслу и сразу на сегодня; в карточке плана — «Замысел» и «Список», в строке — две ссылки — Р-143',
+    has(saved, 'Записано: дело к замыслу «Куда: мастерская»') && has(saved, 'Поставлено на сегодня') && fields.join('|') === 'place-G|' &&
+      both === 'Куда: мастерская #/goal/place-G|в списке «Лавка» #/list/place-L' && (await refs(paint)) === 'list:place-L,note:place-G',
+    `${line(saved, 'Записано')}; поля ${fields.join('|')}; «${both}»; ${await refs(paint)}`,
+  )
+
+  // ─ «Из списков»: «+» — на сегодня, счёт меньше на одно. «Убрать из плана» — дело снова у замысла и в списке.
+  const count = async () => Number(/Из списков · (\d+)/.exec(await flat('.plan-sources .chips'))?.[1])
+  const order = await run(`[...document.querySelectorAll('.plan-sources .chip')].map((el) => el.textContent.split(' · ')[0]).join('|')`)
+  const before = await count()
+  await act(`startsWith('.plan-sources .chip', 'Из списков')?.click()`)
+  await sleep(400)
+  await label('В план на сегодня: соль')
+  await sleep(500)
+  const less = await count()
+  const salt = await run(`Boolean(${planRow('соль')}?.querySelector('.check-btn'))`)
+  await label('Перенести: Куда: краска')
+  await act(`const back = ${planRow('Куда: краска')}; [...back.querySelectorAll('.plan-move button')].find((el) => el.textContent.trim() === 'Убрать из плана')?.click()`)
+  await sleep(700)
+  const more = await count()
+  check(
+    'чип «Из списков» — между замыслами и неразобранным: «+» ставит на сегодня; «Убрать из плана» возвращает в список — Р-143',
+    order === 'Из замыслов|Из списков|Из неразобранного' && before - less === 1 && salt && more - less === 1 && (await stored('notes', paint)).plannedFor === null,
+    `${order}; ${before} → ${less} → ${more}; соль в плане ${salt}`,
+  )
+
+  // ─ На экране замысла — только список, на экране списка — только замысел; отметил там — отмечено здесь.
+  await go('/goal/place-G')
+  const atGoal = await flat('.goal-next .plan-item__under')
+  await go('/list/place-L')
+  const atList = await links('Куда: краска')
+  await label('Сделано: Куда: краска')
+  await sleep(600)
+  await go('/goal/place-G')
+  const doneThere = await run(`document.querySelector('.plan-item--done button.plan-item__text')?.textContent ?? ''`)
+  check(
+    'дело видно в обоих местах, своё место в строке не названо; отметили в списке — сделано и у замысла — Р-143',
+    atGoal === 'в списке «Лавка»' && atList === 'Куда: мастерская #/goal/place-G' && doneThere === 'Куда: краска',
+    `у замысла «${atGoal}»; в списке «${atList}»; сделано «${doneThere}»`,
+  )
+
+  // ─ Сняли список: у дела в плане и у сделанного — отклик на месте строки, «Отменить» возвращает.
+  await go('/list/place-L')
+  const left = []
+  for (const text of ['соль', 'Куда: краска']) {
+    await tap(text)
+    await choose('select[name=plan-list]', '— без списка —')
+    left.push(await flat('.plan-item .goal-reply'), await run(`Boolean(${planRow(text)})`))
+    await press('.plan-item .goal-reply button', 'Отменить')
+    await sleep(600)
+    left.push(await run(`Boolean(${planRow(text)})`))
+  }
+  check(
+    '«без списка» на его экране: пункт ушёл, на месте — «Убрано из списка», «Отменить» возвращает; у сделанного тоже — Р-143',
+    left.join('|') === 'Убрано из списка Отменить|false|true|Убрано из списка Отменить|false|true' &&
+      (await refs(paint)) === 'list:place-L,note:place-G',
+    `${left.join('|')}; ${await refs(paint)}`,
+  )
+
+  // ─ На «Заметках» дело, поставленное в список, уходит — и сказано куда.
+  await go('/inbox')
+  await act(`startsWith('.note__main', 'Куда: ничьё')?.click()`)
+  await sleep(400)
+  await choose('select[name=note-list]', 'Лавка')
+  const inList = [await flat('.added'), await run(`[...document.querySelectorAll('.note__main')].some((el) => el.textContent.trim() === 'Куда: ничьё')`), await refs('place-free')]
+  await press('.added button', 'Отменить')
+  await sleep(600)
+  const backHere = await run(`[...document.querySelectorAll('.note__main')].some((el) => el.textContent.trim() === 'Куда: ничьё')`)
+  check(
+    'список в карточке на «Заметках»: дело ушло из неразобранного, сказано куда, «Отменить» возвращает — Р-143',
+    inList.join('|') === 'Теперь в списке «Лавка» Отменить|false|list:place-L' && backHere && (await refs('place-free')) === '',
+    `${inList.join('|')}; вернулось ${backHere}`,
   )
 }
 
@@ -4160,8 +4357,9 @@ async function notesScenario() {
   const linked = await screen()
   check(
     'дело относится к замыслу в своей карточке; у замысла — сколько дел — Р-31',
-    has(linked, 'к замыслу «Выучить испанский»') && has(linked, '1 дело, сделано 0'),
-    `${line(linked, 'к замыслу')}; ${line(linked, 'дело,')}`,
+    (await run(`document.querySelector('.note .plan-item__goal a')?.textContent`)) === 'Выучить испанский' &&
+      has(linked, '1 дело, сделано 0'),
+    line(linked, 'дело,'),
   )
 
   // ─ Поиск: слова в любом порядке, название замысла, месяц словом.
@@ -4901,7 +5099,7 @@ async function polishScenario() {
   )
   check(
     '↷ у пункта плана: «На завтра» — пункт ушёл из плана во «Впереди» — Р-80',
-    has(strip, 'На завтра') && has(strip, 'В неразобранное') && !has(moved, 'Пункт доведения') && has(ahead, 'Пункт доведения'),
+    has(strip, 'На завтра') && has(strip, 'Убрать из плана') && !has(moved, 'Пункт доведения') && has(ahead, 'Пункт доведения'),
     `${line(strip, 'На завтра')}; впереди: ${line(ahead, 'Пункт доведения')}`,
   )
 
@@ -8422,7 +8620,7 @@ const PARTS = {
     routineSinceScenario,
   ],
   // Замер в «Настройках» и на «Учёте» и списки кладут всё своё сами; здесь — потому что часть короче прочих.
-  work: [seedReview, productivityScenario, remindOnlyScenario, listScenario, listAllScenario],
+  work: [seedReview, productivityScenario, remindOnlyScenario, listScenario, listAllScenario, placeScenario],
   // Уход с набранным (Р-132): свои записи и чистая история вкладки — отдельно от прочих.
   leave: [seedNotes, leaveScenario],
   // Остальные экраны — второй частью: вместе с первой не уложились бы в предел времени.
