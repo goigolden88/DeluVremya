@@ -18,7 +18,7 @@ import {
 } from '../../shared/core/dates.ts'
 import { sortKeys } from '../../shared/core/layout.ts'
 import type { Note } from '../../app/model.ts'
-import { ageDays, compareNotes, dayOf, goalsOf, isList, isUnsorted, listIds, tasksOfGoal, thoughtsOfGoal } from './inbox.ts'
+import { ageDays, compareNotes, dayOf, goalsOf, isList, isWaiting, listIdOf, listIds, tasksOfGoal, thoughtsOfGoal } from './inbox.ts'
 import { withoutMain, withSpan } from './plan.ts'
 
 // ─── Пороги (Р-48) ─────────────────────────────────────────────────────────
@@ -37,7 +37,17 @@ export const STALE_BATCH = 5
 // ─── Висяки и «когда-нибудь» (Р-46) ────────────────────────────────────────
 
 /**
- * Висяки: дела неразобранного, чей возраст по `capturedOn` не меньше порога.
+ * Может ли дело висеть: ждёт дня и не стоит в живом списке (Р-141). Дело замысла —
+ * может, хотя в неразобранном его нет: двигается замысел — ещё не значит, что каждое
+ * его дело нужно (Р-144). `lists` — `listIds`.
+ */
+function canHang(note: Note, lists: ReadonlySet<string>): boolean {
+  const list = listIdOf(note)
+  return note.kind === 'task' && isWaiting(note) && !(list !== null && lists.has(list))
+}
+
+/**
+ * Висяки: дела без дня, чей возраст по `capturedOn` не меньше порога.
  * Старые первыми — они ждут дольше. Без даты возраста нет, и висяком такое
  * дело не станет (Р-08). Мысли не висят — у них возврат; замыслы — тоже (Р-31),
  * и пункты живого списка (Р-141).
@@ -45,7 +55,7 @@ export const STALE_BATCH = 5
 export function staleTasks(notes: readonly Note[], today: DateStr, days: number): Note[] {
   const lists = listIds(notes)
   return notes
-    .filter((note) => isUnsorted(note, lists) && note.kind === 'task' && (ageDays(note, today) ?? -1) >= days)
+    .filter((note) => canHang(note, lists) && (ageDays(note, today) ?? -1) >= days)
     .sort((a, b) => (a.capturedOn ?? '').localeCompare(b.capturedOn ?? '') || a.id.localeCompare(b.id))
 }
 
@@ -237,9 +247,9 @@ export function withAsked(memory: StuckMemory, id: string, today: DateStr): Stuc
   return { week, id, answered: false, asked: [...lately, { id, day: today }] }
 }
 
-/** Лежит ли запись по-прежнему: дело — в неразобранном, замысел — в работе. `lists` — `listIds`. */
+/** Лежит ли запись по-прежнему: дело — без дня и не в списке, замысел — в работе. `lists` — `listIds`. */
 export function stillStuck({ kind }: Stuck, note: Note, lists: ReadonlySet<string>): boolean {
-  return kind === 'goal' ? goalsOf([note]).length > 0 : note.kind === 'task' && isUnsorted(note, lists)
+  return kind === 'goal' ? goalsOf([note]).length > 0 : canHang(note, lists)
 }
 
 /**

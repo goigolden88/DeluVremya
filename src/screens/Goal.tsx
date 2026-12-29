@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { feedDateText } from '../shared/core/feed.ts'
 import { db } from '../app/core.ts'
 import type { Note, NoteKind } from '../app/model.ts'
@@ -23,26 +23,43 @@ import {
 } from '../modules/notes/goal.ts'
 import { GoalRepeat, GoalRow } from '../modules/notes/GoalRow.tsx'
 import { liveOf, placed, useHeldNote } from '../modules/notes/heldNote.ts'
-import { goalProgress, goalsOf, markDone, queryWords, reopen, withGoal, withKind } from '../modules/notes/inbox.ts'
+import {
+  freedByGoal,
+  goalProgress,
+  goalsOf,
+  inboxLink,
+  markDone,
+  queryWords,
+  reopen,
+  withGoal,
+  withKind,
+} from '../modules/notes/inbox.ts'
 import {
   DONE_LABELS,
   firstLine,
+  freedOf,
+  goalGoneText,
   KIND_NAMES,
   KIND_PLURALS,
+  MAKE_TASK,
   progressText,
   reachedLine,
   shortText,
   SOMEDAY_TITLE,
 } from '../modules/notes/labels.ts'
+import { noteAnchor, NoteLinks } from '../modules/notes/NoteItem.tsx'
 import { NoteText, useNoteText } from '../modules/notes/NoteText.tsx'
 import { fromSomeday } from '../modules/notes/review.ts'
 import { useNotes } from '../modules/notes/useNotes.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
-import { differs } from '../shared/ui/leave.ts'
+import { askToLeave, differs } from '../shared/ui/leave.ts'
 import { useUnsaved } from '../shared/ui/useUnsaved.ts'
 import { Card, useCards, useTyped } from '../ui/card.ts'
+import { useOpened } from '../ui/useOpened.ts'
 import { useScreenNames } from '../ui/useScreenNames.ts'
 import { useToday } from '../shared/ui/useToday.ts'
+import { observedIds } from './review.ts'
+import { useReviews } from './useReview.ts'
 
 /** Сколько сделанного видно сразу; остальное — «Ещё N». */
 const DONE_SHOWN = 5
@@ -71,8 +88,8 @@ export function Goal() {
  * дело, которое стало «дальше» или перестало им быть, переезжает вместе с раскрытой
  * карточкой и набранным в ней.
  *
- * Список замыслов — по-прежнему блок на «Заметках»; вход сюда — «Открыть
- * замысел» в карточке, название замысла в плане и «замыслы без движения» обзора.
+ * Вход — полка «Замыслы» на «Заметках» (Р-144), Лента, название замысла в плане
+ * и «замыслы без движения» обзора. `?open=` раскрывает карточку записи.
  */
 function GoalScreen({ id }: { id: string }) {
   const read = useNotes()
@@ -112,8 +129,24 @@ function GoalScreen({ id }: { id: string }) {
   const found = findGoal(id, read.notes ?? [])
   if (found !== null && found !== seen) setSeen(found)
 
+  // Из Ленты, поиска и «Мысли из прошлого» — к раскрытой карточке записи (Р-144).
+  useOpened(read.notes !== null, (noteId) => {
+    setOpenId(noteId)
+    return noteAnchor(noteId)
+  })
+
+  /** Наблюдения недели: в неразобранное они не возвращаются (Р-106). */
+  const { reviews } = useReviews()
+  /** Замысел удаляют или делают делом: пока экран не сменился, «не найден» не мелькает. `to` — куда уйти, уже записано. */
+  const [leaving, setLeaving] = useState<{ to: string | null } | null>(null)
+  const navigate = useNavigate()
+  useEffect(() => {
+    if (leaving !== null && leaving.to !== null) void navigate(leaving.to)
+  }, [leaving, navigate])
+
   if (read.error) return <p className="error">Записи не прочитались: {read.error}</p>
   if (read.notes === null) return null
+  if (leaving !== null && found === null) return null
 
   const all = read.notes
   const kept = typed || editTyped || captured ? seen : null
@@ -139,7 +172,9 @@ function GoalScreen({ id }: { id: string }) {
   /** По ним строки и встают: открытая — на своём месте (Р-135). Сама строка показывает живую запись. */
   const board = goalBoard(goal, placed(all, held), today)
   const goals = goalsOf(all)
-  const meta = [progressText(goalProgress(goalId, all))]
+  /** Что ляжет в неразобранное без замысла; у достигнутого — уже там. */
+  const freed = freedOf(freedByGoal(goalId, all, observedIds(reviews ?? [])))
+  const meta =[progressText(goalProgress(goalId, all))]
   if (!active) meta.unshift(goal.doneOn ? `достигнут ${feedDateText(goal.doneOn)}` : 'достигнут')
 
   const shownReply = reply && replyStands(reply, all.find((note) => note.id === reply.after.id), goalId) ? reply : null
@@ -239,6 +274,32 @@ function GoalScreen({ id }: { id: string }) {
     if ((await write(goalId, reopen)) !== null) setReached(false)
   }
 
+  /**
+   * «Удалить» и «Сделать делом» уводят с экрана: о набранном в любом поле — спросить до
+   * записи. `to` — куда уйти: стал делом — к его карточке в неразобранном.
+   */
+  const giveUp = (what: 'delete' | 'task') =>
+    askToLeave(() => {
+      const back = active ? freed : freedOf([])
+      const asks = what === 'delete' || back.tasks + back.thoughts > 0
+      if (asks && !window.confirm(goalGoneText(goal, what, back))) return
+      setTask('')
+      setThought('')
+      setThinking(false)
+      setOpenId(null)
+      setEditing(false)
+      setLeaving({ to: null })
+      const write =
+        what === 'delete' ? db.remove('notes', goalId) : db.update('notes', goalId, (fresh) => withKind(fresh, 'task'))
+      write.then(
+        () => setLeaving({ to: what === 'delete' ? '/inbox' : inboxLink(goalId) }),
+        (failure: unknown) => {
+          setLeaving(null)
+          setError(describe(failure))
+        },
+      )
+    })
+
   /** «Написать, зачем»: раскрыть «Править» и поставить курсор. */
   function writeVision() {
     setEditing(true)
@@ -323,6 +384,8 @@ function GoalScreen({ id }: { id: string }) {
   const thoughts = listed('thoughts')
   const done = listed('done')
   const someday = listed('someday')
+  /** К записи пришли по ссылке, а её блок свёрнут — он раскрывается (Р-78). */
+  const holdsOpen = (notes: readonly Note[]) => notes.some((note) => note.id === openId)
   // Раскрытая карточка не прячется, даже когда новые отметки сдвинули её за предел.
   const doneShown = done.filter((note, index) => allDone || index < DONE_SHOWN || note.id === openId)
 
@@ -435,11 +498,11 @@ function GoalScreen({ id }: { id: string }) {
       </section>
 
       {thoughts.length > 0 ? (
-        <Fold id="goal:thoughts" title={KIND_PLURALS.thought} summary={board.thoughts.length}>
+        <Fold id="goal:thoughts" title={KIND_PLURALS.thought} summary={board.thoughts.length} reveal={holdsOpen(thoughts)}>
           <ul className="plain">
             {thoughts.map((note) =>
               line(note, (each) =>
-                side(each, 'Сделать делом', 'Сделать делом', () =>
+                side(each, MAKE_TASK, MAKE_TASK, () =>
                   void change('moved', each, (fresh) => withKind(fresh, 'task')),
                 ),
               ),
@@ -452,7 +515,7 @@ function GoalScreen({ id }: { id: string }) {
       )}
 
       {done.length > 0 && (
-        <Fold id="goal:done" title="Сделано" summary={board.done.length}>
+        <Fold id="goal:done" title="Сделано" summary={board.done.length} reveal={holdsOpen(done)}>
           <ul className="plain">{doneShown.map((note) => line(note))}</ul>
           {doneShown.length < done.length && (
             <button type="button" className="btn goal-more" onClick={() => setAllDone(true)}>
@@ -463,7 +526,7 @@ function GoalScreen({ id }: { id: string }) {
       )}
 
       {someday.length > 0 && (
-        <Fold id="goal:someday" title={SOMEDAY_TITLE} summary={board.someday.length} folded>
+        <Fold id="goal:someday" title={SOMEDAY_TITLE} summary={board.someday.length} folded reveal={holdsOpen(someday)}>
           <ul className="plain">
             {someday.map((note) =>
               line(note, (each) => side(each, 'Вернуть', 'Вернуть', () => void putBack(each, fromSomeday))),
@@ -508,7 +571,7 @@ function GoalScreen({ id }: { id: string }) {
         {saved && <p className="muted goal-reply">{saved}</p>}
         {reached && !active && (
           <p className="added goal-reply">
-            <span>{reachedLine(board.left)}</span>
+            <span>{reachedLine(board.left, freed)}</span>
             <button type="button" className="link-btn" onClick={() => void unreach()}>
               Отменить
             </button>
@@ -530,6 +593,19 @@ function GoalScreen({ id }: { id: string }) {
         {editing && (
           <Card cards={edits}>
             <GoalEdit goal={goal} asked={asked} onError={setError} />
+            {/* Раньше — в карточке замысла на «Заметках» (Р-144). */}
+            {found !== null && (
+              <div className="row row--wrap goal-form">
+                {active && (
+                  <button type="button" className="btn" onClick={() => giveUp('task')}>
+                    {MAKE_TASK}
+                  </button>
+                )}
+                <button type="button" className="btn btn--danger" onClick={() => giveUp('delete')}>
+                  Удалить
+                </button>
+              </div>
+            )}
           </Card>
         )}
       </section>
@@ -604,7 +680,7 @@ function AttachPicker({
 }
 
 /**
- * Текст замысла — как в его карточке на «Заметках». `asked` — сколько раз нажали
+ * Текст замысла и ссылки из него. `asked` — сколько раз нажали
  * «Написать, зачем»: курсор встаёт в конец, а видения нет — на новую строку,
  * иначе набранное дописалось бы к названию.
  */
@@ -628,6 +704,7 @@ function GoalEdit({ goal, asked, onError }: { goal: Note; asked: number; onError
 
   return (
     <div className="form goal-form">
+      <NoteLinks text={goal.text} />
       <NoteText form={text} name="goal-text" rows={6} label="Текст: первая строка — название, дальше — видение" field={field} />
     </div>
   )

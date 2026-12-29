@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Note } from '../../app/model.ts'
-import { notesLink } from './feed.ts'
+import { noteLink } from './feed.ts'
 import {
   attachable,
   attachDetail,
@@ -21,7 +21,7 @@ import {
   type GoalReply,
 } from './goal.ts'
 import { goalIdOf, goalsOf, isUnsorted, markDone, noteRef, queryWords, withGoal, withKind } from './inbox.ts'
-import { inPlanText, reachedLine } from './labels.ts'
+import { goalGoneText, inPlanText, reachedLine } from './labels.ts'
 import { withPlan } from './plan.ts'
 
 function note(id: string, over: Partial<Note> = {}): Note {
@@ -70,12 +70,33 @@ describe('экран замысла — Р-103', () => {
     expect(entryDetail(of('d', { kind: 'thought' }))).toBe('мысль')
   })
 
-  it('переход на «Заметки» — только у неразобранного', () => {
-    const none = new Set<string>()
-    expect(notesLink(of('a'), none)).toBe('/inbox?open=a')
-    expect(notesLink(of('b', { kind: 'thought' }), none)).toBe('/inbox?open=b')
-    expect(notesLink(of('c', { plannedFor: '2026-10-15' }), none)).toBeNull()
-    expect(notesLink(of('d', { status: 'done', doneOn: '2026-10-14' }), none)).toBeNull()
+  it('карточка записи замысла — на его экране: и в плане, и сделанной, и отложенной — Р-144', () => {
+    const shown: Partial<Note>[] = [
+      {},
+      { kind: 'thought' },
+      { plannedFor: '2026-10-15' },
+      { status: 'done', doneOn: '2026-10-14' },
+      { status: 'someday' },
+    ]
+    for (const over of shown) expect(noteLink(of('a', over), [goal, of('a', over)])).toBe('/goal/g?open=a')
+    // Отброшенного на экране нет; повтор — в своём блоке на «Заметках».
+    expect(noteLink(of('a', { status: 'dropped' }), [goal])).toBeNull()
+    expect(noteLink(of('p', { repeat: { from: '2026-10-01', every: 'days', step: 1 } }), [goal])).toBe('/inbox?open=p')
+  })
+
+  it('замысел достигнут: без дня — на «Заметках», остальное — на его экране; удалён — только «Заметки» — Р-144', () => {
+    const reached = markDone(goal, '2026-10-11')
+    expect(noteLink(of('a'), [reached])).toBe('/inbox?open=a')
+    expect(noteLink(of('a', { plannedFor: '2026-10-15' }), [reached])).toBe('/goal/g?open=a')
+    expect(noteLink(of('a', { status: 'done', doneOn: '2026-10-10' }), [reached])).toBe('/goal/g?open=a')
+    const gone = { ...goal, deleted: true }
+    expect(noteLink(of('a'), [gone])).toBe('/inbox?open=a')
+    expect(noteLink(of('a', { plannedFor: '2026-10-15' }), [gone])).toBeNull()
+  })
+
+  it('сам замысел — сразу своим экраном, и достигнутый', () => {
+    expect(noteLink(goal, [goal])).toBe('/goal/g')
+    expect(noteLink(markDone(goal, '2026-10-11'), [goal])).toBe('/goal/g')
   })
 
   it('добавленное — во входящих и сразу к замыслу', () => {
@@ -182,8 +203,32 @@ describe('раскладка экрана замысла — Р-139', () => {
     expect(none).toBeNull()
     expect(ids(tasks)).toEqual(['old', 'mid'])
     expect(left).toBe(2)
-    expect(reachedLine(left)).toBe('Замысел достигнут — убран из замыслов; осталось дел 2 — они не закрыты')
-    expect(reachedLine(0)).toBe('Замысел достигнут — убран из замыслов')
+  })
+
+  it('«Достигнут» говорит, куда легли дела и мысли, — Р-144', () => {
+    const base = 'Замысел достигнут — убран из замыслов'
+    expect(reachedLine(0, { tasks: 0, thoughts: 0 })).toBe(base)
+    expect(reachedLine(3, { tasks: 3, thoughts: 0 })).toBe(`${base}; дел осталось 3 — они в «Неразобранном»`)
+    expect(reachedLine(1, { tasks: 1, thoughts: 0 })).toBe(`${base}; дел осталось 1 — оно в «Неразобранном»`)
+    expect(reachedLine(3, { tasks: 3, thoughts: 2 })).toBe(`${base}; дел осталось 3, мыслей 2 — они в «Неразобранном»`)
+    expect(reachedLine(0, { tasks: 0, thoughts: 1 })).toBe(`${base}; мыслей 1 — она в «Неразобранном»`)
+    // Стоящее в плане и в списке туда не идёт — и об этом не врём.
+    expect(reachedLine(3, { tasks: 2, thoughts: 0 })).toBe(
+      `${base}; дел осталось 3, из них 2 — в «Неразобранном», остальные в плане или в списке`,
+    )
+    expect(reachedLine(2, { tasks: 0, thoughts: 1 })).toBe(
+      `${base}; дел осталось 2 — они в плане или в списке; мыслей 1 — в «Неразобранном»`,
+    )
+  })
+
+  it('«Удалить» и «Сделать делом» предупреждают, сколько вернётся, — Р-144', () => {
+    expect(goalGoneText(goal, 'delete', { tasks: 3, thoughts: 1 })).toBe(
+      'Удалить замысел «Выучить испанский»? В «Неразобранное» вернётся: 3 дела и 1 мысль.',
+    )
+    expect(goalGoneText(goal, 'task', { tasks: 0, thoughts: 2 })).toBe(
+      'Сделать замысел «Выучить испанский» делом? В «Неразобранное» вернётся: 2 мысли.',
+    )
+    expect(goalGoneText(goal, 'delete', { tasks: 0, thoughts: 0 })).toBe('Удалить замысел «Выучить испанский»?')
   })
 
   it('повтор — своей строкой, не «дальше» и не в счёте; его пункт — обычное дело с днём', () => {

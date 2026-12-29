@@ -3,9 +3,8 @@
  *
  * Строка стоит в дне записи, `capturedOn`, — там же, где заметка лежит
  * в раскладке и на «Заметках». Без даты — пустая дата: лента поставит её
- * внизу, в «Без даты» (Р-08). Лента только читает: тап открывает карточку
- * лишь у того, что показывают «Заметки», — неразобранного и замыслов; у списка
- * и его дела — экран списка (Р-141).
+ * внизу, в «Без даты» (Р-08). Лента только читает: тап открывает карточку там,
+ * где запись лежит, — на «Заметках», на экране замысла или списка (Р-144).
  *
  * Чистые функции, без React и без базы.
  */
@@ -13,7 +12,20 @@
 import { formatDate, inPeriod, isDateStr, type Period } from '../../shared/core/dates.ts'
 import { dateWords, escapeMarkdown as md, type FeedItem } from '../../shared/core/feed.ts'
 import type { Note } from '../../app/model.ts'
-import { goalOf, groupByMonth, isGoal, isList, isListed, isUnsorted, listIds, listLink, listOf } from './inbox.ts'
+import {
+  goalLink,
+  goalOf,
+  groupByMonth,
+  inboxLink,
+  isGoal,
+  isList,
+  isListed,
+  isOfGoal,
+  isUnsorted,
+  listLink,
+  listOf,
+  placeIds,
+} from './inbox.ts'
 import { firstLine, goalLine, KIND_NAMES, LIST_NAME, listLine, monthHeading } from './labels.ts'
 import { spanEnd } from './plan.ts'
 import { isPattern } from './repeat.ts'
@@ -52,33 +64,39 @@ export function stateParts(note: Note, day: DayFormat = shortDay): string[] {
 }
 
 /**
- * Открывается ли карточка на «Заметках»: там лежат неразобранное, замыслы
- * в работе (Р-59) и повторы (Р-107).
- * `lists` — id живых списков, `observed` — наблюдений недели: в неразобранном их нет (Р-106, Р-141).
+ * Карточка записи открывается там, где запись лежит (Р-144): неразобранное (Р-59)
+ * и повторы (Р-107) — на «Заметках», запись замысла — на его экране, а нет замысла —
+ * на экране списка (Р-141). Замысел и список — сразу своим экраном. Null — нигде:
+ * сделанное и поставленное в план без замысла и списка, наблюдение недели (Р-106).
+ * `places` — `placeIds` всех записей.
  */
-function opensOnNotes(note: Note, lists: ReadonlySet<string>, observed?: ReadonlySet<string>): boolean {
-  return isUnsorted(note, lists, observed) || (isGoal(note) && note.status === 'open') || isPattern(note)
-}
-
-/** Переход к карточке записи на «Заметках» — из ленты и из «Мысли из прошлого». Null — её там нет. */
-export function notesLink(note: Note, lists: ReadonlySet<string>, observed?: ReadonlySet<string>): string | null {
-  return opensOnNotes(note, lists, observed) ? `/inbox?open=${encodeURIComponent(note.id)}` : null
-}
-
-/** Переход на экран списка — у него самого и у дела, которое там показано (Р-141). */
-function toList(note: Note, list: Note | null): string | null {
+function linkOf(
+  note: Note,
+  { goal, list }: { goal: Note | null; list: Note | null },
+  places: ReadonlySet<string>,
+  observed?: ReadonlySet<string>,
+): string | null {
+  if (note.deleted) return null
   if (isList(note)) return listLink(note.id)
-  return list !== null && isListed(note, list.id) ? listLink(list.id) : null
+  if (isGoal(note)) return goalLink(note.id)
+  if (isUnsorted(note, places, observed) || isPattern(note)) return inboxLink(note.id)
+  if (goal !== null && isOfGoal(note, goal.id)) return goalLink(goal.id, note.id)
+  return list !== null && isListed(note, list.id) ? listLink(list.id, note.id) : null
+}
+
+/** Адрес карточки записи — один на Ленту, поиск, «Мысль из прошлого» и прежний `?open=`. `notes` — все записи. */
+export function noteLink(note: Note, notes: readonly Note[], observed?: ReadonlySet<string>): string | null {
+  return linkOf(note, { goal: goalOf(note, notes), list: listOf(note, notes) }, placeIds(notes), observed)
 }
 
 export function noteFeed(notes: readonly Note[], observed?: ReadonlySet<string>): FeedItem[] {
-  const lists = listIds(notes)
+  const places = placeIds(notes)
   return notes
     .filter((note) => !note.deleted)
     .map((note): FeedItem => {
       const goal = goalOf(note, notes)
       const list = listOf(note, notes)
-      const link = toList(note, list) ?? notesLink(note, lists, observed)
+      const link = linkOf(note, { goal, list }, places, observed)
       // Весь текст, замысел, список и дни плана и выполнения ищутся, но в строке их нет.
       const extra = [
         note.text,

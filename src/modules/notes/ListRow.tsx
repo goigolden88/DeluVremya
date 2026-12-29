@@ -5,7 +5,7 @@ import { goalPick } from './goal.ts'
 import { listIdOf } from './inbox.ts'
 import { inPlanText, shortText } from './labels.ts'
 import { listPick } from './list.ts'
-import { NoteCard } from './NoteItem.tsx'
+import { noteAnchor, NoteCard } from './NoteItem.tsx'
 import { Places, PlanCard } from './PlanItem.tsx'
 import { patternOf } from './repeat.ts'
 
@@ -59,7 +59,7 @@ export function ListRow({
   const leaves = (change: (each: Note) => Note) => listIdOf(change(laid)) !== listId
 
   return (
-    <li className={done ? 'plan-item plan-item--done' : 'plan-item'}>
+    <li id={noteAnchor(note.id)} className={done ? 'plan-item plan-item--done' : 'plan-item'}>
       <div className="plan-item__row">
         <button
           type="button"

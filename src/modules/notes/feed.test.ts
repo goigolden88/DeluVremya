@@ -65,7 +65,7 @@ describe('заметки в ленте — Р-59', () => {
     expect(filterFeed(items, { query: '14 сентября' })).toHaveLength(1)
   })
 
-  it('переход — только у неразобранного и у замысла в работе', () => {
+  it('переход — у неразобранного и у замысла; прочее без замысла и списка открыть негде', () => {
     const items = noteFeed([
       note('open'),
       note('goal', { kind: 'goal' }),
@@ -75,8 +75,18 @@ describe('заметки в ленте — Р-59', () => {
       note('reached', { kind: 'goal', status: 'done' }),
     ])
     expect(row(items, 'open')?.link).toBe('/inbox?open=open')
-    expect(row(items, 'goal')?.link).toBe('/inbox?open=goal')
-    for (const id of ['plan', 'done', 'later', 'reached']) expect(row(items, id)?.link).toBeUndefined()
+    expect(row(items, 'goal')?.link).toBe('/goal/goal')
+    expect(row(items, 'reached')?.link).toBe('/goal/reached')
+    for (const id of ['plan', 'done', 'later']) expect(row(items, id)?.link).toBeUndefined()
+  })
+
+  it('дело замысла — на его экран к раскрытой карточке, хотя стоит и в списке — Р-144', () => {
+    const goal = note('goal', { kind: 'goal' })
+    const list = note('list', { kind: 'goal', status: 'dropped', list: true })
+    const both = note('both', { refs: [noteRef('goal'), 'list:list'] })
+    const items = noteFeed([goal, list, both, note('item', { refs: ['list:list'] })])
+    expect(row(items, 'both')?.link).toBe('/goal/goal?open=both')
+    expect(row(items, 'item')?.link).toBe('/list/list?open=item')
   })
 
   it('удалённые не попадают', () => {

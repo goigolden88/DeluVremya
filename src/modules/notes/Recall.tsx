@@ -2,8 +2,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import type { DateStr } from '../../shared/core/dates.ts'
 import { Fold } from '../../shared/ui/Fold.tsx'
-import { notesLink } from './feed.ts'
-import { listIds } from './inbox.ts'
+import { noteLink } from './feed.ts'
 import { PAST_TITLE, pastAgo, pastMeta, pastMore, RECALL_EMPTY, recallTitle } from './labels.ts'
 import { pastIndex, pastThoughts, recall } from './review.ts'
 import { useNotes } from './useNotes.ts'
@@ -18,7 +17,7 @@ let kept: Picked | null = null
 /**
  * «Мысль из прошлого» на «Сегодня» (Р-126): своя запись месяц, три месяца
  * или год назад. Подходящей нет — нет и блока. `observed` — id наблюдений
- * недели, их карточек на «Заметках» нет; null — ещё не известны, и мысль
+ * недели: без замысла открыть их негде (Р-106); null — ещё не известны, и мысль
  * стоит без ссылки.
  */
 export function PastThought({ today, observed }: { today: DateStr; observed: ReadonlySet<string> | null }) {
@@ -32,7 +31,7 @@ export function PastThought({ today, observed }: { today: DateStr; observed: Rea
   const shown = list[index]
   if (shown === undefined) return null
 
-  const link = observed === null ? null : notesLink(shown.note, listIds(read.notes), observed)
+  const link = observed === null ? null : noteLink(shown.note, read.notes, observed)
   const next = list[(index + 1) % list.length] ?? shown
   function showNext() {
     kept = { day: today, id: next.note.id }

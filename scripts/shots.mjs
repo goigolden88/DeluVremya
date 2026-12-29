@@ -117,6 +117,8 @@ const SCREENS = [
   { name: 'goal-planned', route: null, goalState: 'planned' },
   { name: 'goal-card', route: null, goalState: 'card' },
   { name: 'goal-reached', route: null, goalState: 'reached' },
+  // «Править»: текст, «Сделать делом» и «Удалить» (Р-144).
+  { name: 'goal-edit', route: null, goalState: 'edit' },
   // Осталось одно просроченное дело: день, «На сегодня» и «Другой день» рядом (Р-140).
   { name: 'goal-overdue', route: null, goalState: 'overdue' },
   // Списки (Р-141): чипы на «Сегодня», экран списка — полный, с набранным, после записи, с карточкой, пустой, см. `listScreen`.
@@ -136,6 +138,10 @@ const SCREENS = [
   { name: 'place-goal', route: null, place: 'goal' },
   { name: 'place-capture', route: '/inbox', place: 'capture' },
   { name: 'place-saved', route: '/inbox', place: 'saved' },
+  // Полки «Заметок» (Р-144): полные, поиск, после «В план» из строки, см. `shelvesScreen`.
+  { name: 'shelves-full', route: '/inbox', shelves: 'full' },
+  { name: 'shelves-search', route: '/inbox', shelves: 'search' },
+  { name: 'shelves-planned', route: '/inbox', shelves: 'planned' },
   // «Впереди» (Р-121): свои дела на неделю — потому последним, см. `aheadScreen`.
   { name: 'today-ahead', route: '/', ahead: true },
   // «Что изменилось» (Р-122): свой учёт за два месяца и воскресные часы —
@@ -1283,7 +1289,7 @@ async function stepsScreen({ name, route, steps }) {
 /**
  * Экран замысла (Р-139). `full` — длинные дела, мысль, повтор, сделанного больше
  * показанного, отложенное; `empty` — одно название; `planned` — после «На сегодня»;
- * `card` — раскрытая карточка дела; `reached` — достигнут с незакрытыми делами;
+ * `card` — раскрытая карточка дела; `edit` — раскрыто «Править»; `reached` — достигнут с незакрытыми делами;
  * `overdue` — одно просроченное дело: день и обе кнопки видны и друг на друга не налезают.
  * Сверх общего замера: всё нажимаемое — под палец, кнопка справа не сжата
  * и не налезает на текст. Записи за собой убирает.
@@ -1329,6 +1335,7 @@ async function goalScreen({ name, goalState }) {
   if (goalState === 'planned') await press('.goal-next button', 'На сегодня')
   if (goalState === 'card') await press('button.plan-item__text', 'Измерить нишу')
   if (goalState === 'reached') await press('button', 'Достигнут')
+  if (goalState === 'edit') await press('button', 'Править')
   // Раскрыт другими снимками — остаётся; за собой блок сворачивает.
   const someday = (open) => run(`[...document.querySelectorAll('.fold__btn[aria-expanded="${!open}"]')]
     .find((el) => el.textContent.trim() === 'Когда-нибудь')?.click()`)
@@ -1340,7 +1347,8 @@ async function goalScreen({ name, goalState }) {
     empty: ['Написать, зачем', 'Дальше: дела нет', 'Добавить мысль'],
     planned: ['В плане на сегодня', 'Отменить', 'осталось 4'],
     card: ['Сделать следующим', 'Открепить', 'Удалить'],
-    reached: ['достигнут 15.10', 'осталось дел 5 — они не закрыты', 'Отменить'],
+    reached: ['достигнут 15.10', 'дел осталось 5, из них 3 — в «Неразобранном»', 'Отменить'],
+    edit: ['Текст: первая строка — название', 'Сделать делом', 'Удалить'],
     overdue: ['В плане на 28 сентября 2026', 'На сегодня', 'Другой день'],
   }
   for (const part of expected[goalState]) if (!shown(text, part)) problem(`нет «${part}»`)
@@ -1602,6 +1610,94 @@ async function placeScreen({ name, route, place: state }) {
     })()`)
     await quiet()
   }
+  await inBase(`tx.objectStore('notes').delete(each.id)`)
+  await go('/help')
+}
+
+/**
+ * Полки «Заметок» (Р-144): десять замыслов, десять списков, тридцать записей в неразобранном;
+ * у первых названия длинные. `full` — как открылись, `search` — найдено на полках и при
+ * замысле, `planned` — после «В план» из строки. Сверх общего замера: нажимаемое — под палец,
+ * части строк не налезают, «В план» и «Новый» целы, длинное — одной строкой, а до
+ * «Неразобранного» не больше двух экранов телефона. Записи за собой убирает.
+ */
+async function shelvesScreen({ name, route, shelves }) {
+  place = name
+  await resize(WIDTHS[1])
+  const ID = '01SHOTSSHELF'
+  const note = (id, text, more = {}) => ({
+    id: `${ID}${id}`, updatedAt: '2026-10-15T08:00:00.000Z', text, kind: 'task', capturedOn: '2026-10-14', plannedFor: null, status: 'open', ...more,
+  })
+  const goals = ['Мастерская на балконе и кладовка рядом с ней, чтобы не хранить инструмент в коридоре', 'Байкал', 'Гитара', 'Дача', 'Испанский', 'Книга', 'Машина', 'Полумарафон', 'Сайт', 'Архив']
+  const lists = ['Аптека и всё, что нужно в домашней аптечке к зиме и на поездку', 'Дом', 'Подарки', 'Поездка', 'Продукты', 'Рынок', 'Школа', 'Хозяйство', 'Электрика', 'Ящик']
+  const things = ['Лампочка Е27, тёплая', 'батарейки АА', 'краска белая, матовая, для стен в мастерской', 'кисть', 'валик']
+  const notes = [
+    // Первый двигался последним — он и сверху.
+    ...goals.map((text, i) => note(`G${i}`, text, { kind: 'goal', capturedOn: i === 0 ? '2026-10-15' : '2026-10-01' })),
+    ...lists.map((text, i) => note(`L${i}`, text, { kind: 'goal', list: true, status: 'dropped' })),
+    note('D1', 'Договориться с управляющей компанией о перепланировке и получить письменное согласие', { refs: [`note:${ID}G0`] }),
+    note('D2', 'Поменять струны', { refs: [`note:${ID}G2`, `list:${ID}L1`] }),
+    ...things.map((text, i) => note(`P${i}`, text, { refs: [`list:${ID}L0`] })),
+    ...Array.from({ length: 30 }, (_, i) => note(`F${String(30 - i).padStart(2, '0')}`,
+      i === 0 ? 'Разобрать антресоль и отвезти в благотворительный магазин всё, чем не пользовались больше года' : `Запись номер ${i + 1}`,
+      { kind: i % 3 === 1 ? 'thought' : 'task', capturedOn: i === 0 ? '2026-10-15' : '2026-10-13' })),
+  ]
+  const inBase = (body) => run(`new Promise((done, fail) => {
+    const request = indexedDB.open('deluvremya-demo')
+    request.onerror = () => fail(request.error)
+    request.onsuccess = () => {
+      const tx = request.result.transaction('notes', 'readwrite')
+      for (const each of ${JSON.stringify(notes)}) ${body}
+      tx.oncomplete = () => { request.result.close(); done(true) }
+      tx.onerror = () => fail(tx.error)
+    }
+  })`)
+  const search = async (query) => {
+    await run(`(() => {
+      const field = document.querySelector('input[name=search]')
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, ${JSON.stringify(query)})
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })()`)
+    await quiet()
+  }
+  await inBase(`tx.objectStore('notes').put(each)`)
+  await go('/help')
+  await go(route)
+  if (shelves === 'search') await search('согласие мастерская')
+  if (shelves === 'planned') await press('.note .preset', 'В план')
+  const text = await run(`document.querySelector('#root').innerText.replace(/\\u00A0/g, ' ')`)
+  const expected = {
+    full: ['Мастерская на балконе', 'Дальше: Договориться', 'Дел пока нет', 'Осталось 5: Лампочка', 'и ещё 2', 'Пусто', 'Ещё 5', 'Новый', 'Неразобранное', 'записано сегодня'],
+    search: ['При замыслах и в списках', '1 из 7', 'в замысле «Мастерская на балконе'],
+    planned: ['Поставлено на сегодня', 'Отменить'],
+  }
+  for (const part of expected[shelves]) if (!shown(text, part)) problem(`нет «${part}»`)
+  await pass(name, 'open', [320])
+  await touchable(name, '.shelf__row, .shelf__new, .shelf__more, .note__row button, .goal-reply button')
+  for (const size of WIDTHS) {
+    place = `${name}, ${size.width} px`
+    await resize(size)
+    await quiet()
+    const over = (await overlaps('.shelf__row', '.shelf__name, .shelf__text, .shelf__where, .shelf__go')) ||
+      (await overlaps('.note__row', '.note__main, .preset, .note__go')) || (await overlaps('.shelf', '.fold__btn, .fold__summary, .shelf__new'))
+    if (over) problem(`налезает или вылезло — ${over}`)
+    const small = await run(`[...document.querySelectorAll('.note__row .preset')].filter((el) => el.offsetHeight > 50 || el.offsetWidth < 64).length`)
+    if (small > 0) problem(`«В план» сжата — ${small}`)
+    if (shelves !== 'full') continue
+    const cut = JSON.parse(await run(`(() => {
+      const row = document.querySelector('.shelf__row')
+      return JSON.stringify([row.querySelector('.shelf__name'), row.querySelector('.shelf__text')].map((el) => [el.clientHeight, el.scrollHeight]))
+    })()`))
+    if (cut.some(([seen]) => seen > 26)) problem(`название или «Дальше» не одной строкой — ${JSON.stringify(cut)}`)
+    if (size.width === 320 && cut.some(([seen, whole]) => whole <= seen + 1)) problem('длинное на 320 px не обрезано — замер ничего не проверил')
+    const top = await run(`(() => {
+      const head = [...document.querySelectorAll('h2')].find((el) => el.textContent.trim() === 'Неразобранное')
+      return Math.round(head.getBoundingClientRect().top + scrollY)
+    })()`)
+    // Телефон — от 360 px: у окна 320 × 640 форма записи одна занимает почти экран.
+    if (size.mobile && size.width >= 360 && size.width < 768 && top > size.height * 2) problem(`до «Неразобранного» — ${top} px, больше двух экранов по ${size.height}`)
+  }
+  if (shelves === 'search') await search('')
   await inBase(`tx.objectStore('notes').delete(each.id)`)
   await go('/help')
 }
@@ -1993,8 +2089,8 @@ async function scenario(url) {
   const goal = chosen.some(({ route, goalState, listState, place }) => route === null && !goalState && !listState && !place) ? await findGoal() : null
 
   for (const view of VIEWS) {
-    for (const { name, route, bell, fold, work, done, draft, held, heldMain, edited, card, past, stuck, planGoal, steps, goalState, listState, place: placed, ahead, shifts, yearly, measure } of chosen) {
-      if (bell || work || done || draft || held || heldMain || edited || card || past || stuck || planGoal || steps || goalState || listState || placed || ahead || shifts || yearly ||measure !== undefined || (fold && view === 'all')) continue
+    for (const { name, route, bell, fold, work, done, draft, held, heldMain, edited, card, past, stuck, planGoal, steps, goalState, listState, place: placed, shelves, ahead, shifts, yearly, measure } of chosen) {
+      if (bell || work || done || draft || held || heldMain || edited || card || past || stuck || planGoal || steps || goalState || listState || placed || shelves || ahead || shifts || yearly ||measure !== undefined || (fold && view === 'all')) continue
       place = `${name}, ${view}`
       await resize(WIDTHS[1])
       await go(route ?? goal)
@@ -2028,6 +2124,7 @@ async function scenario(url) {
   for (const each of chosen) if (each.goalState) await goalScreen(each)
   for (const each of chosen) if (each.listState) await listScreen(each)
   for (const each of chosen) if (each.place) await placeScreen(each)
+  for (const each of chosen) if (each.shelves) await shelvesScreen(each)
   for (const each of chosen) if (each.ahead) await aheadScreen(each)
   const shifted = chosen.filter(({ shifts }) => shifts)
   const measured = chosen.filter(({ measure }) => measure !== undefined)

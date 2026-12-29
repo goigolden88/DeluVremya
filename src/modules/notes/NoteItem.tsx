@@ -1,13 +1,13 @@
 import { useState, type ReactNode } from 'react'
-import { Link } from 'react-router-dom'
 import { addDays, isDateStr, type DateStr } from '../../shared/core/dates.ts'
 import { db } from '../../app/core.ts'
 import type { Note } from '../../app/model.ts'
 import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
 import { Card, useCards, type Cards } from '../../ui/card.ts'
-import { goalProgress, linksOf, NOTE_KINDS, tasksOfGoal, withGoal, withKind, withList } from './inbox.ts'
-import { ageText, deleteConfirm, DONE_LABELS, firstLine, goalLine, KIND_NAMES, progressText, SPAN_ERROR } from './labels.ts'
-import { goalLink, goalPick } from './goal.ts'
+import { linksOf, NOTE_KINDS, withGoal, withKind, withList } from './inbox.ts'
+import { capturedText, deleteConfirm, DONE_LABELS, goalLine, KIND_NAMES, shortText, SPAN_ERROR } from './labels.ts'
+import { goalPick } from './goal.ts'
+import { takeToday } from './goalSteps.ts'
 import { listPick } from './list.ts'
 import { NoteText, useNoteText } from './NoteText.tsx'
 import { withPlanSpan } from './plan.ts'
@@ -20,7 +20,7 @@ function describe(error: unknown): string {
 
 type Props = {
   note: Note
-  /** Все живые заметки: замысел дела и дела замысла берутся отсюда. */
+  /** Все живые заметки: замысел и список записи берутся отсюда. */
   notes: readonly Note[]
   /** Замыслы в работе — выбор в карточке дела и мысли (Р-31, Р-102). */
   goals: readonly Note[]
@@ -43,8 +43,11 @@ type Props = {
    * месте встаёт «Откреплено» и «Отменить» (Р-139). Нет — пишет карточка.
    */
   onLeave?: (change: (note: Note) => Note) => void
-  /** Вид, замысел или список записала карточка; `after` — какой запись стала. */
-  onChosen?: (after: Note) => void
+  /**
+   * Карточка записала вид, замысел или список, и правка увела запись — по `leaves`, а не
+   * по записи: день, поставленный тем временем в другом окне, её с места не сдвигает (Р-135).
+   */
+  onLeft?: (after: Note) => void
   /** Свои кнопки экрана — рядом с «Сделано» и «Удалить». */
   actions?: ReactNode
 }
@@ -55,8 +58,9 @@ export function noteAnchor(id: string): string {
 }
 
 /**
- * Строка записи: текст, вид и возраст серым, у дела — его замысел и список ссылками
- * (Р-143). Тап раскрывает карточку на месте (Р-30), а не уводит на другой экран.
+ * Строка неразобранного: текст, вид и возраст серым; справа у дела — «В план» на сегодня,
+ * у мысли — стрелка (Р-144). Замысел назван, когда он уже достигнут: дело — здесь, а связь
+ * цела (Р-143). Тап раскрывает карточку на месте (Р-30), а не уводит на другой экран.
  */
 export function NoteItem({
   note,
@@ -71,20 +75,37 @@ export function NoteItem({
   onDone,
   onPlan,
   onError,
-  onChosen,
+  onLeft,
 }: Omit<Props, 'onLeave' | 'actions'>) {
   const { goal } = goalPick(note, goals, notes)
   const { list } = listPick(note, notes)
   const linked = note.kind === 'task' && (goal !== null || list !== null)
-  const meta = [KIND_NAMES[note.kind].toLowerCase(), ageText(note, today)]
+  const meta = [KIND_NAMES[note.kind].toLowerCase(), capturedText(note, today)]
   if (goal && !linked) meta.push(goalLine(goal))
-  if (note.kind === 'goal') meta.push(progressText(goalProgress(note.id, notes)))
+  const toToday = () => onPlan(note, (fresh) => takeToday(fresh, today))
 
   return (
     <li className="note" id={noteAnchor(note.id)}>
-      <button type="button" className="plain-btn note__main" aria-expanded={open} onClick={onToggle}>
-        <span className="note__text">{note.text}</span>
-      </button>
+      <div className="note__row">
+        <button type="button" className="plain-btn note__main" aria-expanded={open} onClick={onToggle}>
+          <span className="note__text">{note.text}</span>
+        </button>
+        {note.kind === 'task' ? (
+          <button
+            type="button"
+            className="preset goal-row__btn"
+            aria-label={`В план на сегодня: ${shortText(note.text)}`}
+            onClick={() => (open ? cards.ask(toToday) : toToday())}
+          >
+            В план
+          </button>
+        ) : (
+          // Для чтения с экрана стрелка лишняя: карточку раскрывает сам текст.
+          <button type="button" className="plain-btn note__go muted" tabIndex={-1} aria-hidden="true" onClick={onToggle}>
+            ›
+          </button>
+        )}
+      </div>
       <span className="muted note__meta">{meta.join(' · ')}</span>
       {linked && (
         <div className="plan-item__under">
@@ -104,7 +125,7 @@ export function NoteItem({
             onDone={onDone}
             onPlan={onPlan}
             onError={onError}
-            {...(onChosen && { onChosen })}
+            {...(onLeft && { onLeft })}
           />
         </Card>
       )}
@@ -114,7 +135,7 @@ export function NoteItem({
 
 /**
  * Карточка записи (Р-30): ссылки, вид, текст, замысел у дела и мысли, список у дела
- * (Р-143), дела у замысла, «В план» у дела, «Сделано» и «Удалить». Вид, замысел и список
+ * (Р-143), «В план» у дела, «Сделано» и «Удалить». Вид, замысел и список
  * пишутся тапом сразу, текст — кнопкой; то и другое — поверх записи, какая лежит сейчас
  * (Р-135). Общая для «Заметок», экрана замысла и экрана списка.
  */
@@ -130,14 +151,13 @@ export function NoteCard({
   onPlan,
   onError,
   onLeave,
-  onChosen,
+  onLeft,
   actions,
 }: Omit<Props, 'open' | 'onToggle'>) {
   const text = useNoteText(note, { onError, onGone: onClose })
   useUnsaved(text.dirty)
   /** Набранное в правиле повтора: форма есть только у дела, и смена вида убирает её сама (Р-132). */
   const repeat = useCards(() => undefined)
-  const links = linksOf(note.text)
   const done = DONE_LABELS[note.kind]
   const [to, setTo] = useState<DateStr | null>(null)
   const [spanError, setSpanError] = useState('')
@@ -153,8 +173,9 @@ export function NoteCard({
 
   /** Вид, замысел и список пишутся касанием; запись уходит с экрана или теряет форму правила — сначала вопрос. */
   function choose(change: (note: Note) => Note) {
-    const go = () => void text.touch(change).then((after) => after && onChosen?.(after))
-    if (leaves(change)) cards.ask(onLeave ? () => onLeave(change) : go)
+    const leaving = leaves(change)
+    const go = () => void text.touch(change).then((after) => after && leaving && onLeft?.(after))
+    if (leaving) cards.ask(onLeave ? () => onLeave(change) : go)
     else if (change(note).kind !== 'task') repeat.ask(go)
     else go()
   }
@@ -171,17 +192,7 @@ export function NoteCard({
 
   return (
     <div className="form note__card">
-      {links.length > 0 && (
-        <ul className="plain note__links">
-          {links.map((link) => (
-            <li key={link}>
-              <a href={link} target="_blank" rel="noreferrer">
-                {link}
-              </a>
-            </li>
-          ))}
-        </ul>
-      )}
+      <NoteLinks text={note.text} />
 
       <div className="chips" role="group" aria-label="Вид записи">
         {NOTE_KINDS.map((kind) => (
@@ -205,18 +216,6 @@ export function NoteCard({
         onPick={(id) => choose((each) => withGoal(each, id))}
       />
       <ListField name="note-list" pick={listPick(note, notes)} onPick={(id) => choose((each) => withList(each, id))} />
-
-      {note.kind === 'goal' && (
-        <>
-          <GoalTasks goal={note} notes={notes} />
-          {/* Видение, «Дальше», дела и мысли — на экране замысла (Р-103, Р-139). */}
-          <div className="row row--wrap">
-            <Link className="btn" to={goalLink(note.id)}>
-              Открыть замысел
-            </Link>
-          </div>
-        </>
-      )}
 
       {/* В план — только дело: мысль и замысел на день не ставятся. */}
       {note.kind === 'task' && note.status === 'open' && (
@@ -261,18 +260,17 @@ export function NoteCard({
   )
 }
 
-/** Дела замысла: сделанные — с галочкой. Относятся к замыслу в карточке дела. */
-function GoalTasks({ goal, notes }: { goal: Note; notes: readonly Note[] }) {
-  const tasks = tasksOfGoal(goal.id, notes)
-  if (tasks.length === 0) {
-    return <p className="muted">Дел пока нет — дело относится к замыслу в своей карточке.</p>
-  }
+/** Ссылки из текста записи — отдельными строками, чтобы нажимались. */
+export function NoteLinks({ text }: { text: string }) {
+  const links = linksOf(text)
+  if (links.length === 0) return null
   return (
-    <ul className="plain">
-      {tasks.map((task) => (
-        <li key={task.id} className="muted">
-          {task.status === 'done' ? '✓ ' : '· '}
-          {firstLine(task.text)}
+    <ul className="plain note__links">
+      {links.map((link) => (
+        <li key={link}>
+          <a href={link} target="_blank" rel="noreferrer">
+            {link}
+          </a>
         </li>
       ))}
     </ul>

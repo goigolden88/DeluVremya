@@ -1,40 +1,49 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { addDays, isDateStr, type DateStr } from '../shared/core/dates.ts'
 import { db } from '../app/core.ts'
 import type { Note, NoteKind } from '../app/model.ts'
 import { captureDraft, type CaptureWhen } from '../modules/notes/capture.ts'
-import { goalTitle } from '../modules/notes/goal.ts'
+import { noteLink } from '../modules/notes/feed.ts'
+import { goalTitle, movedBack } from '../modules/notes/goal.ts'
 import {
+  compareNotes,
   DEFAULT_KIND,
-  goalOf,
+  goalLink,
   goalsOf,
   groupByMonth,
+  inboxLink,
   inboxOf,
+  isUnsorted,
   kindCounts,
-  listIdOf,
-  listOf,
+  listLink,
   markDone,
   matchesQuery,
   NOTE_KINDS,
+  placedOf,
+  placeIds,
   queryWords,
   reopen,
-  withList,
 } from '../modules/notes/inbox.ts'
 import {
   ageText,
+  capturedText,
   doneLine,
   KIND_NAMES,
   KIND_PLURALS,
   LISTS_TITLE,
   monthHeading,
+  NEW_LIST,
+  NO_GOALS,
+  NO_LISTS,
   PLACE_LABEL,
   PLACE_LATER,
+  PLACED_TITLE,
   plannedCountText,
   plannedLine,
-  relistedLine,
   savedLine,
   savedToList,
+  shelfCount,
   shortText,
   shownText,
   SOMEDAY_TITLE,
@@ -42,17 +51,21 @@ import {
 } from '../modules/notes/labels.ts'
 import { addedStands, addToList, listDraft, listName, listsOf, undoAdded, type Added } from '../modules/notes/list.ts'
 import { ListPreview } from '../modules/notes/ListPreview.tsx'
+import { useNewList } from '../modules/notes/Lists.tsx'
 import { liveOf, placed, useHeldNote } from '../modules/notes/heldNote.ts'
 import { noteAnchor, NoteItem } from '../modules/notes/NoteItem.tsx'
 import { plannedCount, withPlan } from '../modules/notes/plan.ts'
 import { draftOfRule, patternLine, patternsOf, stopPattern, type RuleDraft } from '../modules/notes/repeat.ts'
 import { REPEAT_LABEL, RepeatItem, REPEATS_TITLE, RuleFields } from '../modules/notes/Repeat.tsx'
 import { answerStands, fromSomeday, somedayOf } from '../modules/notes/review.ts'
+import { Shelf } from '../modules/notes/Shelf.tsx'
+import { goalShelf, listShelf, movedText, noteMatches, whereText, type ShelfLine } from '../modules/notes/shelves.ts'
 import { useNotes } from '../modules/notes/useNotes.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
 import { differs } from '../shared/ui/leave.ts'
 import { useUnsaved } from '../shared/ui/useUnsaved.ts'
 import { useCards, useTyped } from '../ui/card.ts'
+import { useOpened } from '../ui/useOpened.ts'
 import { useSettled } from '../ui/useSettled.ts'
 import { monthFoldedByDefault } from '../shared/ui/monthFold.ts'
 import { useScreenNames } from '../ui/useScreenNames.ts'
@@ -60,7 +73,7 @@ import { useToday } from '../shared/ui/useToday.ts'
 import { observedIds } from './review.ts'
 import { useReviews } from './useReview.ts'
 
-/** Чипы отбора неразобранного: замыслы живут своим блоком (Р-31). */
+/** Чипы отбора неразобранного: замыслы живут на своей полке (Р-31, Р-144). */
 const UNSORTED_KINDS = NOTE_KINDS.filter((kind) => kind !== 'goal')
 
 /** Куда дело при записи (Р-73, Р-108): чип под видом; не выбран — в неразобранное. */
@@ -75,6 +88,15 @@ const CHOICE_NAMES: Record<Choice, string> = {
 
 const CHOICES = Object.keys(CHOICE_NAMES) as Choice[]
 
+/** Запись ушла из неразобранного: на её месте — что с ней стало и «Отменить». */
+type Gone = { act: 'planned' | 'done' | 'moved'; before: Note; after: Note }
+
+/** «Отменить» — поверх записи, какая лежит сейчас. */
+function undoGone({ act, before }: Gone, fresh: Note): Note {
+  if (act === 'planned') return withPlan(fresh, null)
+  return act === 'done' ? reopen(fresh) : movedBack(before, fresh)
+}
+
 function describe(error: unknown): string {
   return error instanceof Error ? error.message : 'Неизвестная ошибка'
 }
@@ -82,9 +104,9 @@ function describe(error: unknown): string {
 /**
  * Заметки (Р-32) — адрес `/inbox`: одна точка захвата всего, что пришло
  * в голову или прилетело ссылкой, — замена «Избранному» Телеграма.
- * Здесь лежит неразобранное: дела отсюда уходят в план дня, мысли —
- * в обзор недели. Замыслы — своим блоком (Р-31). Наблюдений недели здесь
- * нет — они в ленте и в обзоре (Р-106).
+ * Ниже — полки (Р-144): замыслы, списки и неразобранное — только то, чему места
+ * ещё не нашлось. Записи замыслов и списков лежат на их экранах, здесь их находит
+ * поиск. Наблюдений недели в неразобранном нет — они в ленте и в обзоре (Р-106).
  *
  * Сюда же приходит то, чем поделились: `launch.ts` кладёт текст
  * в `?shared=` (Р-16). Поле подставляется, но записывается только по кнопке:
@@ -113,9 +135,9 @@ export function Inbox() {
   const [openId, setOpenId] = useState<string | null>(null)
   /** Набранное в открытой карточке: то, что её закроет или перенесёт, спрашивает до записи (Р-132). */
   const { cards, typed } = useTyped(useCards(() => setOpenId(null)))
-  /** Последнее «Сделано» — его снимает «Отменить». */
-  const [finished, setFinished] = useState<Note | null>(null)
-  /** Последнее «В план» — его тоже снимает «Отменить». */
+  /** Последнее, что увело запись из неразобранного: «В план», «Сделано», замысел, список, вид. */
+  const [gone, setGone] = useState<Gone | null>(null)
+  /** Последнее дело, записанное сразу в план, — его снимает «Отменить». */
   const [planned, setPlanned] = useState<Note | null>(null)
   /** Последний повтор, поставленный при записи, — «Отменить» убирает его целиком. */
   const [repeated, setRepeated] = useState<Note | null>(null)
@@ -125,9 +147,7 @@ export function Inbox() {
   const [whole, setWhole] = useState(false)
   /** Последняя запись в список — её пункты снимает «Отменить». */
   const [added, setAdded] = useState<(Added & { name: string }) | null>(null)
-  /** Дело поставили в список из карточки: отсюда оно ушло, «Отменить» возвращает. */
-  const [listed, setListed] = useState<{ before: Note; after: Note } | null>(null)
-  /** Кнопки после записи в список сдвигаются: второе касание двойного — не им. */
+  /** Кнопки и строки после записи сдвигаются: второе касание двойного — не им. */
   const { settling, act } = useSettled()
   const read = useNotes()
   /** Открытая карточка: правка из соседнего окна её с места не сдвигает (Р-135). */
@@ -135,6 +155,8 @@ export function Inbox() {
   const reviews = useReviews()
   const names = useScreenNames()
   const today = useToday()
+  const navigate = useNavigate()
+  const newList = useNewList(today)
   /** «Повторять»: правило, как в карточке; первый день — сегодня (Р-107). */
   const [rule, setRule] = useState<RuleDraft>(() => draftOfRule(null, today))
 
@@ -162,39 +184,25 @@ export function Inbox() {
     )
   }, [write, setParams])
 
-  // Из ленты (Р-59): `?open=<id>` раскрывает карточку записи. Параметр
-  // снимается, как `write`; к строке экран прокручивает, когда записи прочтены.
-  const opened = params.get('open')
-  const [scrollTo, setScrollTo] = useState<string | null>(null)
-  useEffect(() => {
-    if (!opened) return
-    setOpenId(opened)
-    setScrollTo(opened)
-    setParams(
-      (prev) => {
-        const next = new URLSearchParams(prev)
-        next.delete('open')
-        return next
-      },
-      { replace: true },
-    )
-  }, [opened, setParams])
-
   // Записи — когда прочитаны и заметки, и обзоры: без обзоров наблюдения
   // мелькнули бы в неразобранном (Р-106). Обзоры не прочитались — показ без них.
   const loaded = read.notes !== null && (reviews.reviews !== null || reviews.error !== '')
-  useEffect(() => {
-    if (scrollTo === null || !loaded) return
-    const target = scrollTo
-    setScrollTo(null)
-    // Свёрнутый месяц или «Замыслы» раскрываются своим эффектом (Р-78) —
-    // прокрутка двумя кадрами позже, когда карточка уже нарисована.
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() => document.getElementById(noteAnchor(target))?.scrollIntoView({ block: 'center' })),
-    )
-  }, [scrollTo, loaded])
-
   const all = read.notes ?? []
+  const observed = observedIds(reviews.reviews ?? [])
+
+  // Из ленты (Р-59): `?open=<id>` раскрывает карточку записи. Запись лежит у замысла
+  // или в списке — экран уводит туда: адрес мог остаться прежним (Р-144).
+  useOpened(loaded, (id) => {
+    const note = all.find((each) => each.id === id)
+    const link = note ? noteLink(note, all, observed) : null
+    if (link !== null && link !== inboxLink(id)) {
+      void navigate(link, { replace: true })
+      return null
+    }
+    setOpenId(id)
+    return noteAnchor(id)
+  })
+
   const choices = goalsOf(all)
   // «Куда» у мысли — только замысел, у замысла поля нет. Выбранное удалили в другом
   // окне — в поле снова «разобрать потом», туда и ляжет.
@@ -249,6 +257,12 @@ export function Inbox() {
     if (next === 'goal' || toList !== null) choosePlace('')
   }
 
+  /** «Новый» на полке замыслов: курсор — в поле записи, вид выбран. Набранное остаётся. */
+  function newGoal() {
+    chooseKind('goal')
+    field.current?.focus()
+  }
+
   /** Записано: поле и выбор — с чистого. */
   function clearForm() {
     setText('')
@@ -263,11 +277,11 @@ export function Inbox() {
 
   /** Отклики прежних действий: виден один — о последнем. */
   function clearReplies() {
-    setFinished(null)
+    setSaved('')
+    setGone(null)
     setPlanned(null)
     setRepeated(null)
     setAdded(null)
-    setListed(null)
   }
 
   /** Набранное — в список, как с его экрана: строка делится, открытое там второй раз не встаёт (Р-143). */
@@ -304,12 +318,31 @@ export function Inbox() {
       }
     })
 
-  const unlist = ({ before }: { before: Note }) =>
+  /** Правка, которая уводит запись отсюда: на её месте — отклик с «Отменить» (Р-37, Р-144). */
+  const leave = (what: Gone['act'], before: Note, change: (fresh: Note) => Note | null) =>
     act(async () => {
       setError('')
       try {
-        await db.update('notes', before.id, (fresh) => withList(fresh, listIdOf(before)))
-        setListed(null)
+        const after = await db.update('notes', before.id, change)
+        // Null — тем временем поставили, сделали или удалили в другом окне: чужое не переставляется.
+        if (after !== null) replyAt({ act: what, before, after })
+      } catch (failure) {
+        setError(describe(failure))
+      }
+    })
+
+  function replyAt(next: Gone) {
+    clearReplies()
+    setGone(next)
+    setOpenId((now) => (now === next.before.id ? null : now))
+  }
+
+  const comeBack = (last: Gone) =>
+    act(async () => {
+      setError('')
+      try {
+        await db.update('notes', last.after.id, (fresh) => undoGone(last, fresh))
+        setGone(null)
       } catch (failure) {
         setError(describe(failure))
       }
@@ -329,8 +362,8 @@ export function Inbox() {
     setError('')
     try {
       const stored = await db.put('notes', draft.note)
-      setSaved(savedLine(kind, toGoal))
       clearReplies()
+      setSaved(savedLine(kind, toGoal))
       // Поставленное в план — с «Отменить», как «В план» из карточки; повтор — тоже.
       setPlanned(stored.plannedFor !== null ? stored : null)
       setRepeated(stored.repeat !== undefined ? stored : null)
@@ -339,43 +372,6 @@ export function Inbox() {
       setError(describe(failure))
     } finally {
       setBusy(false)
-    }
-  }
-
-  async function finish(note: Note) {
-    setError('')
-    try {
-      const next = await db.update('notes', note.id, (fresh) => markDone(fresh, today))
-      clearReplies()
-      setFinished(next)
-      setOpenId(null)
-    } catch (failure) {
-      setError(describe(failure))
-    }
-  }
-
-  async function undo() {
-    if (!finished) return
-    setError('')
-    try {
-      await db.update('notes', finished.id, reopen)
-      setFinished(null)
-    } catch (failure) {
-      setError(describe(failure))
-    }
-  }
-
-  // Дело уходит из неразобранного в план дня или на период (Р-37, Р-101) —
-  // отклик с «Отменить»; «Отменить» снимает и период.
-  async function plan(note: Note, change: (fresh: Note) => Note | null) {
-    setError('')
-    try {
-      const next = await db.update('notes', note.id, change)
-      clearReplies()
-      setPlanned(next)
-      setOpenId(null)
-    } catch (failure) {
-      setError(describe(failure))
     }
   }
 
@@ -420,59 +416,86 @@ export function Inbox() {
   const someday = somedayOf(laid)
   const repeats = patternsOf(laid)
   const words = queryWords(query)
-  const goals = goalsOf(laid)
-  // У дела ищется и название его замысла: «испанский» находит его дела.
-  const matches = (note: Note) =>
-    note.kind === 'goal'
-      ? matchesQuery(note, words)
-      : (only === null || note.kind === only) && matchesQuery(note, words, goalOf(note, all)?.text)
+  const searching = words.length > 0
+  // Наблюдения недели — итог, не разбор: в неразобранное не идут (Р-106).
+  const unsorted = inboxOf(laid, observed)
+  // Разбирать нечего — нет и чипов: невидимый отбор искать не мешает.
+  const kindOnly = unsorted.length === 0 ? null : only
+  const matches = (note: Note) => (kindOnly === null || note.kind === kindOnly) && noteMatches(note, words, all)
   // Открытую находит и прежний текст: новый, из соседнего окна, не уводит её из-под поиска.
   const fits = (note: Note) =>
     matches(note) || (held?.place.id === note.id && matches({ ...note, text: held.place.text }))
-  const shownGoals = goals.filter(fits)
-  // Наблюдения недели — итог, не разбор: в неразобранное не идут (Р-106).
-  const unsorted = inboxOf(laid, observedIds(reviews.reviews ?? []))
   const counts = kindCounts(unsorted)
   const waiting = plannedCount(all)
   const shown = unsorted.filter(fits)
   // Поиск и отбор раскрывают все месяцы: найденное не прячется (Р-78).
-  const filtering = words.length > 0 || only !== null
+  const filtering = searching || kindOnly !== null
+  const places = placeIds(all)
+  /** Останется ли запись после правки на виду. */
+  const stays = (note: Note) => isUnsorted(note, places, observed) && fits(note)
+
+  /** Отклик — на месте ушедшей: она стояла здесь и под нынешним отбором. */
+  const ghost =
+    gone !== null &&
+    answerStands(gone.after, all.find((note) => note.id === gone.after.id)) &&
+    !shown.some((note) => note.id === gone.before.id) &&
+    fits(gone.before)
+      ? gone
+      : null
+  const laidOut = ghost === null ? shown : [...shown, ghost.before].sort(compareNotes)
+
+  // Полки и то, что из неразобранного ушло к ним: при поиске — только подошедшее, с числом.
+  const goalLines = goalShelf(all, today)
+  const listLines = listShelf(all)
+  const found = (lines: readonly ShelfLine[]) => lines.filter(({ note }) => matchesQuery(note, words))
+  const placedNotes = searching ? placedOf(all) : []
+  const foundPlaced = placedNotes.filter(matches)
 
   const toggle = (note: Note) => cards.ask(() => setOpenId(openId === note.id ? null : note.id))
 
-  /** Поиск и отбор пересобирают неразобранное и замыслы; «Повторы» — нет, их карточке ничего не грозит. */
+  /** Поиск и отбор пересобирают неразобранное; «Повторы» — нет, их карточке ничего не грозит. */
   function refilter(go: () => void) {
     if (repeats.some((note) => note.id === openId)) go()
     else cards.ask(go)
   }
 
-  const item = (note: Note) => (
-    <NoteItem
-      key={note.id}
-      note={liveOf(note, held)}
-      notes={all}
-      goals={choices}
-      today={today}
-      open={openId === note.id}
-      cards={cards}
-      leaves={(change) => {
-        const next = change(note)
-        return (next.kind === 'goal') !== (note.kind === 'goal') || listOf(next, all) !== null || !fits(next)
-      }}
-      onChosen={(after) => {
-        // Пункту списка здесь не место (Р-141) — сказано, куда он делся.
-        if (listOf(after, all) === null) return
-        clearReplies()
-        setListed({ before: note, after })
-        setOpenId(null)
-      }}
-      onToggle={() => toggle(note)}
-      onClose={() => setOpenId(null)}
-      onDone={(done) => void finish(done)}
-      onPlan={(each, change) => void plan(each, change)}
-      onError={setError}
-    />
-  )
+  const goneText = ({ act: what, before, after }: Gone) => {
+    if (what === 'planned') return plannedLine(after.plannedFor ?? today, today)
+    return what === 'done' ? doneLine(after.kind) : movedText(before, after, all)
+  }
+
+  const item = (note: Note) =>
+    note === ghost?.before ? (
+      <li key="gone" className="note">
+        <p className="added goal-reply">
+          <span>{goneText(ghost)}</span>
+          <button type="button" className="link-btn" onClick={() => void comeBack(ghost)}>
+            Отменить
+          </button>
+        </p>
+      </li>
+    ) : (
+      <NoteItem
+        key={note.id}
+        note={liveOf(note, held)}
+        notes={all}
+        goals={choices}
+        today={today}
+        open={openId === note.id}
+        cards={cards}
+        leaves={(change) => !stays(change(note))}
+        // Ушла на свою полку или из-под отбора — сказано, куда делась.
+        onLeft={(after) => replyAt({ act: 'moved', before: note, after })}
+        onToggle={() => toggle(note)}
+        onClose={() => setOpenId(null)}
+        onDone={() => void leave('done', note, (fresh) => markDone(fresh, today))}
+        onPlan={(_, change) => void leave('planned', note, change)}
+        onError={setError}
+      />
+    )
+
+  /** Сколько в месяце записей — без строки отклика. */
+  const countOf = (notes: readonly Note[]) => notes.filter((note) => note !== ghost?.before).length
 
   return (
     <>
@@ -631,22 +654,6 @@ export function Inbox() {
           )}
         </p>
       )}
-      {listed && answerStands(listed.after, all.find((note) => note.id === listed.after.id)) && (
-        <p className="added goal-reply">
-          <span>{relistedLine(listName(listOf(listed.after, all) ?? listed.after))}</span>
-          <button type="button" className="link-btn" onClick={() => void unlist(listed)}>
-            Отменить
-          </button>
-        </p>
-      )}
-      {finished && (
-        <p className="added">
-          <span>{doneLine(finished.kind)}</span>
-          <button type="button" className="link-btn" onClick={() => void undo()}>
-            Отменить
-          </button>
-        </p>
-      )}
       {planned && (
         <p className="added">
           <span>{plannedLine(planned.plannedFor ?? today, today)}</span>
@@ -689,23 +696,34 @@ export function Inbox() {
             />
           )}
 
-          {goals.length > 0 && (
-            <Fold
-              id="notes:goals"
-              title={KIND_PLURALS.goal}
-              summary={words.length > 0 ? `${shownGoals.length} из ${goals.length}` : goals.length}
-              reveal={goals.some((goal) => goal.id === openId)}
-            >
-              {shownGoals.length === 0 ? (
-                <p className="muted">Под поиск ни один замысел не подошёл.</p>
-              ) : (
-                <ul className="plain">{shownGoals.map(item)}</ul>
-              )}
-            </Fold>
-          )}
+          <Shelf
+            id="notes:goals"
+            title={KIND_PLURALS.goal}
+            lines={found(goalLines)}
+            total={goalLines.length}
+            searching={searching}
+            empty={NO_GOALS}
+            link={goalLink}
+            newLabel="Новый замысел"
+            onNew={newGoal}
+          />
+          <Shelf
+            id="notes:lists"
+            title={LISTS_TITLE}
+            lines={found(listLines)}
+            total={listLines.length}
+            searching={searching}
+            empty={NO_LISTS}
+            link={listLink}
+            newLabel={NEW_LIST}
+            onNew={newList.toggle}
+            adding={newList.adding}
+            form={newList.form}
+          />
 
           <section className="block">
             <h2>{UNSORTED_TITLE}</h2>
+            {unsorted.length === 0 && ghost !== null && <ul className="plain">{item(ghost.before)}</ul>}
             {unsorted.length === 0 ? (
               <p className="stub">Неразобранного нет.</p>
             ) : (
@@ -732,10 +750,10 @@ export function Inbox() {
                   ))}
                 </div>
                 <p className="muted">{shownText(shown.length, unsorted.length)}</p>
-                {shown.length === 0 ? (
+                {laidOut.length === 0 ? (
                   <p className="muted">Под поиск и отбор ничего не подошло.</p>
                 ) : (
-                  groupByMonth(shown).map((group, index) => (
+                  groupByMonth(laidOut).map((group, index) => (
                     <div key={group.month ?? 'без даты'} className="month-group">
                       {filtering ? (
                         <>
@@ -747,7 +765,7 @@ export function Inbox() {
                         <Fold
                           id={`inbox:month:${group.month ?? 'undated'}`}
                           title={monthHeading(group.month)}
-                          summary={group.notes.length}
+                          summary={countOf(group.notes)}
                           folded={monthFoldedByDefault(index, unsorted.length)}
                           reveal={group.notes.some((note) => note.id === openId)}
                           sub
@@ -767,6 +785,37 @@ export function Inbox() {
               </p>
             )}
           </section>
+
+          {/* Ищут — и там, куда записи ушли: тап ведёт к раскрытой карточке (Р-144). */}
+          {placedNotes.length > 0 && (
+            <section className="block">
+              <h2>
+                {PLACED_TITLE}{' '}
+                <span className="fold__summary">· {shelfCount(foundPlaced.length, placedNotes.length, true)}</span>
+              </h2>
+              {foundPlaced.length === 0 ? (
+                <p className="muted">Под поиск{kindOnly !== null && ' и отбор'} ничего не подошло.</p>
+              ) : (
+                <ul className="plain shelf__list">
+                  {foundPlaced.map((note) => (
+                    <li key={note.id}>
+                      <Link className="shelf__row" to={noteLink(note, all, observed) ?? inboxLink(note.id)}>
+                        <span className="shelf__main">
+                          <span className="pick-row__text">{note.text}</span>
+                          <span className="shelf__where muted">
+                            {KIND_NAMES[note.kind].toLowerCase()} · {capturedText(note, today)} · {whereText(note, all)}
+                          </span>
+                        </span>
+                        <span className="shelf__go muted" aria-hidden="true">
+                          ›
+                        </span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          )}
 
           {/* Повторы — правила, а не дела: в неразобранном их нет, в план встают их пункты (Р-107). */}
           {repeats.length > 0 && (

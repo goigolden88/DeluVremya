@@ -471,7 +471,8 @@ describe('удаление списка — Р-142', () => {
   it('«Пункты — в неразобранное»: уходит один список, открытые без дня — в неразобранном', () => {
     const gone = removeList('L', all)
     expect(gone.map((each) => [each.id, each.deleted])).toEqual([['L', true]])
-    expect(ids(inboxOf(after(gone)))).toBe('g b a')
+    // Дело замысла `g` — у замысла в работе, а не здесь (Р-144).
+    expect(ids(inboxOf(after(gone)))).toBe('b a')
   })
 
   it('«Удалить и пункты»: у замысла, в плане, сделанный, образец и отложенный — на местах', () => {
@@ -512,9 +513,10 @@ describe('Лента и выгрузка', () => {
       item('p', { repeat: { from: TODAY, every: 'days', step: 1 } }),
     ]
     const row = (id: string, all: readonly Note[] = notes) => noteFeed(all).find((each) => each.id === id)
-    expect(row('a')).toMatchObject({ detail: 'дело · в списке «Покупки»', link: '/list/L' })
-    expect(row('b')).toMatchObject({ detail: 'дело · в плане на 30.12 · в списке «Покупки»', link: '/list/L' })
-    expect(row('c')?.link).toBe('/list/L')
+    expect(row('a')).toMatchObject({ detail: 'дело · в списке «Покупки»', link: '/list/L?open=a' })
+    expect(row('b')).toMatchObject({ detail: 'дело · в плане на 30.12 · в списке «Покупки»', link: '/list/L?open=b' })
+    expect(row('c')?.link).toBe('/list/L?open=c')
+    expect(row('L')?.link).toBe('/list/L')
     // На экране списка их нет — и ссылки туда нет.
     expect(row('d')?.link).toBeUndefined()
     expect(row('p')?.link).toBe('/inbox?open=p')

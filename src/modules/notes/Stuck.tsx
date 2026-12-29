@@ -4,16 +4,17 @@ import { weekStart, type DateStr } from '../../shared/core/dates.ts'
 import { askToLeave } from '../../shared/ui/leave.ts'
 import { db } from '../../app/core.ts'
 import type { Note } from '../../app/model.ts'
-import { goalLink } from './goal.ts'
-import { listIds, markDone } from './inbox.ts'
+import { goalBoard, goalLink } from './goal.ts'
+import { freedByGoal, listIds, markDone } from './inbox.ts'
 import {
   DONE_LABELS,
-  doneLine,
   firstLine,
+  freedOf,
   LEAVE_LABEL,
   leftLine,
   lyingText,
   plannedLine,
+  reachedLine,
   SOMEDAY_TITLE,
   somedayLine,
   stillText,
@@ -50,7 +51,18 @@ type Answer = { week: DateStr; before: Note; after: Note; text: string }
  * из списков обзора (Р-46, Р-47), ответ одним касанием, рядом — «Отменить».
  * Спрашивать нечего — нет и блока. Пороги и то, не время ли обзора, знает экран.
  */
-export function StuckQuestion({ today, staleDays, goalDays }: { today: DateStr; staleDays: number; goalDays: number }) {
+export function StuckQuestion({
+  today,
+  staleDays,
+  goalDays,
+  observed,
+}: {
+  today: DateStr
+  staleDays: number
+  goalDays: number
+  /** Наблюдения недели: достигнутый замысел в неразобранное их не возвращает (Р-106). */
+  observed: ReadonlySet<string>
+}) {
   // Вместе с удалёнными: «Отменить» сверяет и запись, которую удалил ответ.
   const { notes } = useNotes({ includeDeleted: true })
   const [memory, setMemory] = useState<StuckMemory | null>(null)
@@ -196,7 +208,11 @@ export function StuckQuestion({ today, staleDays, goalDays }: { today: DateStr; 
           <button
             type="button"
             className="btn"
-            onClick={() => void answer(asked, doneLine('goal'), (goal) => db.put('notes', markDone(goal, today)))}
+            onClick={() => {
+              const left = goalBoard(note, notes, today).left
+              const freed = freedOf(freedByGoal(note.id, notes, observed))
+              void answer(asked, reachedLine(left, freed), (goal) => db.put('notes', markDone(goal, today)))
+            }}
           >
             {DONE_LABELS.goal}
           </button>

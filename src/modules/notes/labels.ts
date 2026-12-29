@@ -141,10 +141,50 @@ export function doneLine(kind: NoteKind): string {
   return kind === 'goal' ? 'Замысел достигнут — убран из замыслов' : 'Сделано — убрано из неразобранного'
 }
 
-/** Отклик на «Достигнут» на экране замысла: незакрытые дела названы числом (Р-139). */
-export function reachedLine(left: number): string {
-  const rest = left > 0 ? `; осталось дел ${left} — ${plural(left, ['оно не закрыто', 'они не закрыты', 'они не закрыты'])}` : ''
-  return `${doneLine('goal')}${rest}`
+/** У мысли замысла и у самого замысла в «Править». */
+export const MAKE_TASK = 'Сделать делом'
+
+/** Сколько дел и мыслей замысла ляжет в неразобранное без него — `freedByGoal`. */
+export type Freed = { tasks: number; thoughts: number }
+
+export function freedOf(notes: readonly Note[]): Freed {
+  const tasks = notes.filter((note) => note.kind === 'task').length
+  return { tasks, thoughts: notes.length - tasks }
+}
+
+/**
+ * Отклик на «Достигнут»: сколько дел не закрыто и куда они и мысли легли (Р-139, Р-144).
+ * `left` — все открытые дела: стоящие в плане и в списке в неразобранное не идут.
+ */
+export function reachedLine(left: number, freed: Freed): string {
+  const there = 'в «Неразобранном»'
+  const parts = [doneLine('goal')]
+  if (left === freed.tasks) {
+    const named = [...(left > 0 ? [`дел осталось ${left}`] : []), ...(freed.thoughts > 0 ? [`мыслей ${freed.thoughts}`] : [])]
+    const total = left + freed.thoughts
+    if (total > 0) parts.push(`${named.join(', ')} — ${total > 1 ? 'они' : left > 0 ? 'оно' : 'она'} ${there}`)
+  } else {
+    const rest = freed.tasks > 0 ? `из них ${freed.tasks} — ${there}, остальные` : left > 1 ? 'они' : 'оно'
+    parts.push(`дел осталось ${left}${freed.tasks > 0 ? ', ' : ' — '}${rest} в плане или в списке`)
+    if (freed.thoughts > 0) parts.push(`мыслей ${freed.thoughts} — ${there}`)
+  }
+  return parts.join('; ')
+}
+
+/** Что вернётся в неразобранное: «3 дела и 1 мысль». Пусто — нечему. */
+function freedText({ tasks, thoughts }: Freed): string {
+  return [
+    ...(tasks > 0 ? [tasksText(tasks)] : []),
+    ...(thoughts > 0 ? [counted(thoughts, ['мысль', 'мысли', 'мыслей'])] : []),
+  ].join(' и ')
+}
+
+/** Вопрос перед «Удалить» и «Сделать делом» у замысла: сколько его записей вернётся в неразобранное (Р-144). */
+export function goalGoneText(goal: Note, what: 'delete' | 'task', freed: Freed): string {
+  const name = `«${shortText(goal.text)}»`
+  const question = what === 'delete' ? `Удалить замысел ${name}?` : `Сделать замысел ${name} делом?`
+  const back = freedText(freed)
+  return back === '' ? question : `${question} В «${UNSORTED_TITLE}» вернётся: ${back}.`
 }
 
 /** У дела замысла вместо кнопки «В план»: «в плане на 30.12», у дела на период — с последним днём. */
@@ -192,6 +232,40 @@ export const SPLIT_LABEL = 'По отдельности'
 /** Подпись дела: «в списке „Покупки“». */
 export function listLine(name: string): string {
   return `в списке «${name}»`
+}
+
+/** Где запись: «в замысле „Мастерская“». */
+export function inGoalLine(name: string): string {
+  return `в замысле «${name}»`
+}
+
+// Полки «Заметок» (Р-144).
+export const NEW_LABEL = 'Новый'
+export const NO_GOALS = 'Замыслов пока нет'
+export const NO_LISTS = 'Списков пока нет'
+/** Группа найденного поиском, что в неразобранном уже не лежит. */
+export const PLACED_TITLE = 'При замыслах и в списках'
+
+/** Под названием замысла: дело «дальше». */
+export function nextText(next: Note | null): string {
+  return next === null ? 'Дел пока нет' : `Дальше: ${firstLine(next.text)}`
+}
+
+/** Сколько пунктов списка названо на полке; остальные — числом. */
+export const LEFT_NAMES = 3
+
+/** Под названием списка: «Осталось 5: лампочка, батарейки, краска и ещё 2». */
+export function leftText(open: readonly Note[]): string {
+  if (open.length === 0) return 'Пусто'
+  const rest = open.length - LEFT_NAMES
+  const names = open.slice(0, LEFT_NAMES).map((note) => firstLine(note.text)).join(', ')
+  return `Осталось ${open.length}: ${names}${rest > 0 ? ` и ещё ${rest}` : ''}`
+}
+
+/** Число у заголовка: при поиске — «2 из 10»; пусто — без числа. */
+export function shelfCount(shown: number, total: number, searching: boolean): string | number | undefined {
+  if (searching) return `${shown} из ${total}`
+  return total > 0 ? total : undefined
 }
 
 /** Отклик, когда дело ушло с экрана, сменив список в карточке (Р-143). Null — теперь без списка. */
@@ -485,9 +559,9 @@ export function staleLead(count: number, threshold: number): string {
   return `Висят ${days(threshold)} и дольше: ${tasksText(count)}`
 }
 
-/** Висяков нет — сказано, от какого порога. */
+/** Висяков нет — сказано, от какого порога. Дела замыслов в счёте тоже, потому не «в неразобранном» (Р-144). */
 export function staleNone(threshold: number): string {
-  return `Висяков нет: ни одно дело не лежит в неразобранном ${days(threshold)} и дольше`
+  return `Висяков нет: ни одно дело не лежит без дня ${days(threshold)} и дольше`
 }
 
 /** Остальные висяки — числом, а не молча (Р-46). */

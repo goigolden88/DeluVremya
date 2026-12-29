@@ -82,7 +82,7 @@ export function Today() {
   const sleep = useSleep()
   const names = useScreenNames()
   const mark = syncDot(useSyncStatus())
-  // Наблюдения недели карточки на «Заметках» не открывают (Р-106); null — обзоры не прочитаны.
+  // Наблюдения недели в неразобранном не лежат (Р-106); null — обзоры не прочитаны.
   const { reviews } = useReviews()
   const observed = reviews === null ? null : observedIds(reviews)
   const thresholds = useThresholds()
@@ -151,8 +151,8 @@ export function Today() {
       />
 
       {/* Раз в неделю — про одно застрявшее (Р-128). Зовёт обзор — молчит: в нём то же самое. */}
-      {reviews !== null && thresholds !== null && reviewCall(reviews, day) === null && (
-        <StuckQuestion today={day} staleDays={thresholds.stale} goalDays={thresholds.goal} />
+      {reviews !== null && observed !== null && thresholds !== null && reviewCall(reviews, day) === null && (
+        <StuckQuestion today={day} staleDays={thresholds.stale} goalDays={thresholds.goal} observed={observed} />
       )}
 
       {/* Своя мысль месячной, трёхмесячной или годовой давности (Р-126). */}

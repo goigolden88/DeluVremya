@@ -77,21 +77,45 @@ export function isWaiting(note: Note): boolean {
   )
 }
 
+/** Куда разбирают записи: id замыслов в работе и живых списков (Р-144). */
+export function placeIds(notes: readonly Note[]): Set<string> {
+  return new Set([...listIds(notes), ...goalsOf(notes).map((goal) => goal.id)])
+}
+
+/** Ждёт дня при замысле в работе или в живом списке: разобрано (Р-141, Р-144). */
+function isPlaced(note: Note, places: ReadonlySet<string>): boolean {
+  return isWaiting(note) && [goalIdOf(note), listIdOf(note)].some((id) => id !== null && places.has(id))
+}
+
 /**
- * Лежит в неразобранном: ждёт дня и не стоит в живом списке (Р-141).
- * `lists` — `listIds` всех записей: жив ли список, по одному делу не видно.
+ * Лежит в неразобранном: ждёт дня, а замысла в работе и живого списка у записи нет
+ * (Р-141, Р-144). Достигли замысел, удалили его или список — запись снова здесь.
+ * `places` — `placeIds` всех записей: живо ли место, по одной записи не видно.
  * `observed` — id наблюдений недели: итог недели, разбирать в нём нечего (Р-106).
  * Чьи это наблюдения, модуль не знает — список даёт тот, кто читает обзоры.
  */
-export function isUnsorted(note: Note, lists: ReadonlySet<string>, observed: ReadonlySet<string> = NONE): boolean {
-  const list = listIdOf(note)
-  return isWaiting(note) && !(list !== null && lists.has(list)) && !observed.has(note.id)
+export function isUnsorted(note: Note, places: ReadonlySet<string>, observed: ReadonlySet<string> = NONE): boolean {
+  return isWaiting(note) && !isPlaced(note, places) && !observed.has(note.id)
 }
 
-/** Неразобранное в порядке экрана. `notes` — все записи: по ним видно, жив ли список. */
+/** Неразобранное в порядке экрана. `notes` — все записи: по ним видно, живо ли место. */
 export function inboxOf(notes: readonly Note[], observed: ReadonlySet<string> = NONE): Note[] {
-  const lists = listIds(notes)
-  return notes.filter((note) => isUnsorted(note, lists, observed)).sort(compareNotes)
+  const places = placeIds(notes)
+  return notes.filter((note) => isUnsorted(note, places, observed)).sort(compareNotes)
+}
+
+/** Разобранное и ждущее дня — при замыслах и в списках: на «Заметках» его находит поиск (Р-144). */
+export function placedOf(notes: readonly Note[]): Note[] {
+  const places = placeIds(notes)
+  return notes.filter((note) => isPlaced(note, places)).sort(compareNotes)
+}
+
+/**
+ * Что ляжет в неразобранное, когда замысел достигнут, удалён или стал делом: его открытые
+ * записи без дня и без живого списка (Р-144). У достигнутого — то, что уже там лежит.
+ */
+export function freedByGoal(goalId: string, notes: readonly Note[], observed: ReadonlySet<string> = NONE): Note[] {
+  return inboxOf(notes.filter((note) => note.id !== goalId), observed).filter((note) => goalIdOf(note) === goalId)
 }
 
 /** Живой замысел в любом состоянии. Список — не замысел, хотя вид у него тот же (Р-141). */
@@ -179,9 +203,22 @@ export function isListed(note: Note, listId: string): boolean {
   )
 }
 
-/** Адрес экрана списка. */
-export function listLink(id: string): string {
-  return `/list/${encodeURIComponent(id)}`
+/** `?open=` — какую карточку экран раскроет и прокрутит на вид (Р-59, Р-144). */
+const opening = (noteId: string | undefined) => (noteId === undefined ? '' : `?open=${encodeURIComponent(noteId)}`)
+
+/** Адрес экрана списка; `noteId` — с раскрытой карточкой этого пункта. */
+export function listLink(id: string, noteId?: string): string {
+  return `/list/${encodeURIComponent(id)}${opening(noteId)}`
+}
+
+/** Адрес экрана замысла; `noteId` — с раскрытой карточкой этой записи. */
+export function goalLink(id: string, noteId?: string): string {
+  return `/goal/${encodeURIComponent(id)}${opening(noteId)}`
+}
+
+/** Адрес карточки на «Заметках»: неразобранное и повторы. */
+export function inboxLink(noteId: string): string {
+  return `/inbox${opening(noteId)}`
 }
 
 /** Записи одного месяца. `month` — `ГГГГ-ММ`; null — без даты. */
@@ -339,16 +376,18 @@ export function goalOf(note: Note, notes: readonly Note[]): Note | null {
  * Образец повтора — правило, а не дело: в счёт идут его пункты дней (Р-107).
  */
 function ofGoal(goalId: string, kind: NoteKind, notes: readonly Note[]): Note[] {
-  return notes
-    .filter(
-      (note) =>
-        !note.deleted &&
-        note.kind === kind &&
-        note.status !== 'dropped' &&
-        note.repeat === undefined &&
-        goalIdOf(note) === goalId,
-    )
-    .sort(compareNotes)
+  return notes.filter((note) => note.kind === kind && isOfGoal(note, goalId)).sort(compareNotes)
+}
+
+/** Показана ли запись на экране этого замысла: и в плане, и сделанная, и отложенная. */
+export function isOfGoal(note: Note, goalId: string): boolean {
+  return (
+    !note.deleted &&
+    note.kind !== 'goal' &&
+    note.status !== 'dropped' &&
+    note.repeat === undefined &&
+    goalIdOf(note) === goalId
+  )
 }
 
 /** Дела замысла. */

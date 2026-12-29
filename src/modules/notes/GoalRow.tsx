@@ -7,7 +7,7 @@ import { goalPick, slotOf } from './goal.ts'
 import { goalIdOf } from './inbox.ts'
 import { dayText, inPlanText, planDayText, shortText } from './labels.ts'
 import { listPick } from './list.ts'
-import { NoteCard } from './NoteItem.tsx'
+import { noteAnchor, NoteCard } from './NoteItem.tsx'
 import { Places, PlanCard } from './PlanItem.tsx'
 import { isOverdue, withPlan } from './plan.ts'
 import { patternLine, patternLink, patternOf } from './repeat.ts'
@@ -109,7 +109,7 @@ export function GoalRow({
   )
 
   return (
-    <li className={next ? 'goal-next' : done ? 'plan-item plan-item--done' : 'plan-item'}>
+    <li id={noteAnchor(note.id)} className={next ? 'goal-next' : done ? 'plan-item plan-item--done' : 'plan-item'}>
       {next && <span className="muted">Дальше</span>}
       <div className={next ? 'goal-next__row' : slot === 'thoughts' ? 'plan-item__row goal-row goal-row--wrap' : 'plan-item__row goal-row'}>
         {checkable && (
