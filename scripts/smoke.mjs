@@ -4326,12 +4326,15 @@ async function notesScenario() {
   const kindAfter = await pressed()
   check(
     'мысль записывается тапом по виду; после записи вид снова «Дело» — Р-13',
-    has(thought, 'Записано: мысль') && has(thought, 'мысль · сегодня') && kindAfter === 'Дело',
+    has(thought, 'Записано: мысль') && has(thought, 'мысль · записано сегодня') && kindAfter === 'Дело',
     `${line(thought, 'Записано')}; выбран «${kindAfter}»`,
   )
 
-  await act(`byText('button', 'Замысел')?.click()`)
+  // ─ Полки (Р-144): без замыслов и списков — тоже; «Новый» ставит курсор и вид.
+  const shelves = await screen()
+  await act(`document.querySelector('[aria-label="Новый замысел"]')?.click()`)
   await sleep(300)
+  const newGoal = `${await run('document.activeElement?.name')} ${await pressed()}`
   await act(`
     set(${field}, 'Выучить испанский');
     byText('button', 'Записать')?.click();
@@ -4339,48 +4342,86 @@ async function notesScenario() {
   await sleep(700)
   const goal = await screen()
   check(
-    'замысел — своим блоком, в неразобранное не попадает — Р-31',
-    has(goal, 'Выучить испанский') && has(goal, 'дел пока нет') && has(goal, '4 записи'),
-    `${line(goal, 'дел пока')}; ${line(goal, 'записи')}`,
+    'замысел — на своей полке, в неразобранное не попадает; «Новый» — курсор в поле и вид «Замысел» — Р-31, Р-144',
+    has(shelves, 'Замыслов пока нет') && has(shelves, 'Списков пока нет') && newGoal === 'text Замысел' &&
+      has(goal, 'Выучить испанский') && has(goal, 'Дел пока нет') && has(goal, '4 записи'),
+    `«${newGoal}»; ${line(goal, 'Дел пока')}; ${line(goal, 'записи')}`,
   )
 
-  // ─ Дело относится к замыслу в своей карточке.
-  await openCard('Купить фильтр для воды')
-  await sleep(400)
-  await act(`
-    const select = document.querySelector('select[name=note-goal]');
-    const option = [...select.options].find((each) => each.textContent.trim() === 'Выучить испанский');
-    set(select, option.value);
-    select.dispatchEvent(new Event('change', { bubbles: true }));
-  `)
-  await sleep(700)
-  const linked = await screen()
+  // ─ Дело ставят к замыслу в карточке: из неразобранного уходит на его полку, «Отменить» возвращает.
+  const toGoal = async () => {
+    await openCard('Купить фильтр для воды')
+    await sleep(400)
+    await act(`
+      const select = document.querySelector('select[name=note-goal]');
+      const option = [...select.options].find((each) => each.textContent.trim() === 'Выучить испанский');
+      set(select, option.value);
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    `)
+    await sleep(900)
+    return screen()
+  }
+  await toGoal()
+  await act(`byText('.note .goal-reply button', 'Отменить')?.click()`)
+  await sleep(900)
+  const unlinked = await screen()
+  const linked = await toGoal()
   check(
-    'дело относится к замыслу в своей карточке; у замысла — сколько дел — Р-31',
-    (await run(`document.querySelector('.note .plan-item__goal a')?.textContent`)) === 'Выучить испанский' &&
-      has(linked, '1 дело, сделано 0'),
-    line(linked, 'дело,'),
+    'дело к замыслу в карточке: ушло на его полку, сказано куда, «Отменить» возвращает — Р-31, Р-144',
+    has(unlinked, '4 записи') && has(unlinked, 'Дел пока нет') && has(linked, 'Теперь в замысле «Выучить испанский»') &&
+      has(linked, 'Дальше: Купить фильтр для воды') && has(linked, '3 записи'),
+    `${line(unlinked, 'записи')} → ${line(linked, 'записи')}; ${line(linked, 'Теперь')}; ${line(linked, 'Дальше')}`,
   )
 
-  // ─ Поиск: слова в любом порядке, название замысла, месяц словом.
-  await search('воды фильтр')
+  // ─ Поиск: слова в любом порядке, название замысла, месяц словом; ушедшее — своей группой.
+  await search('ходу думается')
   await sleep(500)
   const byWords = await screen()
   check(
-    'поиск: слова в любом порядке; скрытое названо числом',
-    has(byWords, 'Показано 1 из 4') && has(byWords, 'Купить фильтр для воды') && !has(byWords, 'Думается'),
+    'поиск: слова в любом порядке; скрытое названо числом, и на полках тоже',
+    has(byWords, 'Показано 1 из 3') && has(byWords, 'Думается лучше') && !has(byWords, 'Статья') && has(byWords, '0 из 1'),
     line(byWords, 'Показано'),
   )
-  await search(`испанский ${MONTH_WORDS[new Date().getMonth()]}`)
+  await search(`испанский фильтр ${MONTH_WORDS[new Date().getMonth()]}`)
   await sleep(500)
   const byGoal = await screen()
-  check(
-    'дело находится по названию своего замысла и по месяцу словом',
-    has(byGoal, 'Показано 1 из 4') && has(byGoal, 'Купить фильтр для воды'),
-    line(byGoal, 'Показано'),
+  await act(`startsWith('a.shelf__row', 'Купить фильтр для воды')?.click()`)
+  await sleep(1200)
+  const landed = JSON.parse(
+    await run(`JSON.stringify((() => {
+      const open = document.querySelector('.goal-next')
+      const box = open?.getBoundingClientRect()
+      return {
+        hash: location.hash,
+        text: document.querySelector('textarea[name=note-text]')?.value ?? null,
+        seen: box !== undefined && box.top < innerHeight && box.bottom > 0,
+      }
+    })())`),
   )
-  await search('')
-  await sleep(300)
+  check(
+    'дело замысла находится по его названию и месяцу словом; тап — экран замысла с раскрытой карточкой — Р-144',
+    has(byGoal, 'При замыслах и в списках') && has(byGoal, 'в замысле «Выучить испанский»') &&
+      /^#\/goal\/[^?]+$/.test(landed.hash) && landed.text === 'Купить фильтр для воды' && landed.seen,
+    `${line(byGoal, 'в замысле')}; ${JSON.stringify(landed)}`,
+  )
+  await go('/inbox')
+  // Прежний адрес карточки ведёт туда же.
+  const filterId = await run(`new Promise((done) => {
+    const request = indexedDB.open('deluvremya')
+    request.onsuccess = () => {
+      const all = request.result.transaction('notes').objectStore('notes').getAll()
+      all.onsuccess = () => { request.result.close(); done(all.result.find((each) => each.text === 'Купить фильтр для воды')?.id) }
+    }
+  })`)
+  await go(`/inbox?open=${encodeURIComponent(filterId)}`)
+  await sleep(700)
+  const oldAddress = `${(await run('location.hash')) === landed.hash} ${await run(`document.querySelector('textarea[name=note-text]')?.value`)}`
+  check(
+    'прежний адрес карточки `?open=` ведёт на экран замысла, где дело лежит, — Р-144',
+    oldAddress === 'true Купить фильтр для воды',
+    oldAddress,
+  )
+  await go('/inbox')
 
   // ─ Отбор по виду.
   await act(`startsWith('button', 'Мысли')?.click()`)
@@ -4388,28 +4429,39 @@ async function notesScenario() {
   const thoughts = await screen()
   check(
     'чип «Мысли» — только мысли, остальное названо числом',
-    has(thoughts, 'Показано 2 из 4') && has(thoughts, 'Думается лучше на ходу') && !has(thoughts, 'example.com/son'),
+    has(thoughts, 'Показано 2 из 3') && has(thoughts, 'Думается лучше на ходу') && !has(thoughts, 'example.com/son'),
     line(thoughts, 'Показано'),
   )
   await act(`startsWith('button', 'Все')?.click()`)
   await sleep(300)
 
-  // ─ «Сделано» и «Отменить»: карточка фильтра всё ещё открыта.
-  await act(`byText('button', 'Сделано')?.click()`)
-  await sleep(700)
-  const finished = await screen()
+  // ─ «В план» — прямо из строки: на сегодня, на её месте отклик с «Отменить» (Р-144).
+  const undoRow = () => act(`byText('.note .goal-reply button', 'Отменить')?.click()`)
+  await act(`document.querySelector('.note [aria-label="В план на сегодня: Статья про сон"]')?.click()`)
+  await sleep(900)
+  const toPlan = await screen()
+  await undoRow()
+  await sleep(900)
+  const offPlan = await screen()
   check(
-    '«Сделано» убирает дело из неразобранного и засчитывается замыслу — Р-30',
-    has(finished, 'Сделано — убрано из неразобранного') && has(finished, '1 дело, сделано 1') && has(finished, '3 записи'),
-    `${line(finished, 'убрано')}; ${line(finished, 'дело,')}`,
+    '«В план» из строки неразобранного — на сегодня; «Отменить» возвращает — Р-144',
+    has(toPlan, 'Поставлено на сегодня') && has(toPlan, '2 записи') && !has(offPlan, 'Поставлено') && has(offPlan, '3 записи'),
+    `${line(toPlan, 'Поставлено')}; ${line(toPlan, 'записи')} → ${line(offPlan, 'записи')}`,
   )
-  await act(`byText('button', 'Отменить')?.click()`)
-  await sleep(700)
+
+  // ─ «Сделано» в карточке и «Отменить».
+  await openCard('Статья про сон')
+  await sleep(400)
+  await act(`byText('.note__card button', 'Сделано')?.click()`)
+  await sleep(900)
+  const finished = await screen()
+  await undoRow()
+  await sleep(900)
   const undone = await screen()
   check(
-    '«Отменить» возвращает дело на место',
-    has(undone, 'Купить фильтр для воды') && has(undone, '4 записи') && has(undone, '1 дело, сделано 0'),
-    `${line(undone, 'записи')}; ${line(undone, 'дело,')}`,
+    '«Сделано» убирает дело из неразобранного, «Отменить» возвращает на место — Р-30',
+    has(finished, 'Сделано — убрано из неразобранного') && has(finished, '2 записи') && has(undone, 'Статья про сон') && has(undone, '3 записи'),
+    `${line(finished, 'убрано')}; ${line(finished, 'записи')} → ${line(undone, 'записи')}`,
   )
 
   // ─ Вид меняется потом, в карточке; удаление — после подтверждения.
@@ -4427,25 +4479,46 @@ async function notesScenario() {
   )
   const regrouped = await screen()
   check(
-    'вид меняется потом, в карточке: мысль стала замыслом и ушла в его блок',
-    has(goalsBlock, 'Думается лучше на ходу') && has(regrouped, '3 записи'),
+    'вид меняется потом, в карточке: мысль стала замыслом и ушла на полку',
+    has(goalsBlock, 'Думается лучше на ходу') && has(regrouped, '2 записи') && has(regrouped, 'Теперь замысел'),
     `${line(regrouped, 'записи')}; в замыслах: ${goalsBlock.replace(/\s+/g, ' ').slice(0, 80)}`,
   )
-  await act(`window.confirm = () => true; byText('button', 'Удалить')?.click()`)
+
+  // ─ Замысел с делом удаляют на его экране, в «Править»: сказано, сколько вернётся, — и вернулось (Р-144).
+  const ORPHAN = 'Дело без замысла'
+  await act(`startsWith('a.shelf__row', 'Думается лучше на ходу')?.click()`)
   await sleep(700)
+  const byShelf = await run('location.hash')
+  await act(`
+    set(document.querySelector('input[name=goal-task]'), ${JSON.stringify(ORPHAN)});
+    document.querySelector('input[name=goal-task]')?.closest('form')?.querySelector('[type=submit]')?.click();
+  `)
+  await sleep(900)
+  await act(`byText('button', 'Править')?.click()`)
+  await sleep(400)
+  await act(`window.confirm = (text) => { window.__asked = text; return true }; byText('.goal-form button', 'Удалить')?.click()`)
+  await sleep(1200)
   const removed = await screen()
+  const asked = await run('window.__asked ?? ""')
   check(
-    '«Удалить» после подтверждения убирает запись',
-    !has(removed, 'Думается лучше на ходу') && has(removed, 'Выучить испанский'),
-    line(removed, 'Выучить'),
+    'тап по полке — сразу экран замысла; «Удалить» там предупреждает, сколько вернётся, и дело снова в неразобранном — Р-144',
+    String(byShelf).startsWith('#/goal/') && has(asked, 'В «Неразобранное» вернётся: 1 дело.') &&
+      (await run('location.hash')) === '#/inbox' && !has(removed, 'Думается лучше на ходу') && has(removed, ORPHAN) &&
+      has(removed, '3 записи') && has(removed, 'Выучить испанский'),
+    `${byShelf}; «${asked}»; ${line(removed, 'записи')}`,
   )
+  await openCard(ORPHAN)
+  await sleep(400)
+  await act(`byText('.note__card button', 'Удалить')?.click()`)
+  await sleep(700)
+  check('«Удалить» в карточке после подтверждения убирает запись', !has(await screen(), ORPHAN), line(await screen(), 'записи'))
 
   await goalScenario()
   await notesImportScenario()
 }
 
 /**
- * Экран замысла (Р-103, Р-139): вход из карточки, «Написать, зачем», «Новое дело»
+ * Экран замысла (Р-103, Р-139): вход с полки, «Написать, зачем», «Новое дело»
  * и «Добавить мысль», «Сделать следующим», «На сегодня», галочка туда и обратно,
  * «Сделать делом», «Прикрепить» и «Открепить» с «Отменить», карточки на месте,
  * «Достигнут» с незакрытыми, «не найден».
@@ -4486,14 +4559,12 @@ async function goalScenario() {
       }
     })`))
   await go('/inbox')
-  await act(`startsWith('.note__main', 'Выучить испанский')?.click()`)
-  await sleep(400)
-  await act(`byText('a', 'Открыть замысел')?.click()`)
+  await act(`startsWith('a.shelf__row', 'Выучить испанский')?.click()`)
   await sleep(700)
   const goalHash = await run('location.hash')
   const opened = await screen()
   check(
-    '«Открыть замысел» в карточке ведёт на экран замысла: название, счёт, его дело — «Дальше» — Р-103, Р-139',
+    'тап по замыслу на полке ведёт на его экран: название, счёт, его дело — «Дальше» — Р-103, Р-139, Р-144',
     String(goalHash).startsWith('#/goal/') && has(opened, '1 дело, сделано 0') && (await goalNext()) === FILTER,
     `${goalHash}; ${line(opened, 'дело,')}; дальше «${await goalNext()}»`,
   )
@@ -4617,9 +4688,9 @@ async function goalScenario() {
   await press('.goal-reply button', 'Отменить')
   await sleep(700)
   check(
-    '«Достигнут»: «осталось дел 2 — они не закрыты», «Дальше» нет; «Отменить» возвращает — Р-139',
-    has(reached, 'осталось дел 2 — они не закрыты') && reachedNext === '' && (await goalNext()) === BOOK,
-    `${line(reached, 'осталось дел')}; дальше «${reachedNext}» → «${await goalNext()}»`,
+    '«Достигнут»: сколько дел и мыслей осталось и что они в «Неразобранном», «Дальше» нет; «Отменить» возвращает — Р-139, Р-144',
+    has(reached, 'дел осталось 2, мыслей 1 — они в «Неразобранном»') && reachedNext === '' && (await goalNext()) === BOOK,
+    `${line(reached, 'дел осталось')}; дальше «${reachedNext}» → «${await goalNext()}»`,
   )
 
   // ─ «Прикрепить» уже записанное и «Открепить» с «Отменить» (#66, #79). Берётся
