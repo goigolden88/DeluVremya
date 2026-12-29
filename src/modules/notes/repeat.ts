@@ -30,15 +30,23 @@ import type { Note, NoteRepeat } from '../../app/model.ts'
 import { compareNotes, inboxLink } from './inbox.ts'
 import { ahead, dayPlan, planLoad, withoutMain, type DayGroup, type PlanLoad } from './plan.ts'
 
+/** Кнопка формы правила. «Каждый день» — только кнопка: в записи это «каждые N дней» с шагом 1 (Р-146). */
+export type RuleEvery = 'daily' | NoteRepeat['every']
+
 /** Как часто — в порядке переключателя. */
-export const REPEAT_EVERY: readonly NoteRepeat['every'][] = ['days', 'week', 'month']
+export const REPEAT_EVERY: readonly RuleEvery[] = ['daily', 'week', 'days', 'month']
 
 /** Подписи переключателя. */
-export const EVERY_NAMES: Record<NoteRepeat['every'], string> = {
-  days: 'Каждые N дней',
+export const EVERY_NAMES: Record<RuleEvery, string> = {
+  daily: 'Каждый день',
   week: 'По дням недели',
+  days: 'Каждые N дней',
   month: 'Каждый месяц',
 }
+
+/** Шаг «каждого дня» — и тот, с которого открываются «каждые N дней»: на один больше. */
+const DAILY_STEP = 1
+const FIRST_STEP = DAILY_STEP + 1
 
 /** Дни недели по порядку, с понедельника: номер в правиле — место здесь плюс один. */
 export const WEEKDAY_NAMES: readonly string[] = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс']
@@ -426,13 +434,40 @@ export function stopPattern(pattern: Note, notes: readonly Note[], today: DateSt
   return [pattern, ...pendingOf(pattern, notes, today)].map((note) => ({ ...note, deleted: true }))
 }
 
+/**
+ * «Отменить» после записи: убрать только поставленные повторы, каждый — как
+ * «Остановить повтор» (Р-108, Р-146). `fresh` — записи, какие лежат сейчас;
+ * тем временем остановленный пропускается.
+ */
+export function undoPatterns(added: readonly Note[], fresh: readonly Note[], today: DateStr): Note[] {
+  return fresh
+    .filter((note) => isPattern(note) && added.some((each) => each.id === note.id))
+    .flatMap((note) => stopPattern(note, fresh, today))
+}
+
+/** Правило одной строкой — для сравнения: порядок и лишние поля в записи не в счёт. */
+function ruleKey(rule: NoteRepeat): string {
+  const days = [...new Set(rule.weekdays)].sort((a, b) => a - b).join()
+  const by = { days: rule.step, week: days, month: rule.monthDay }[rule.every]
+  return [rule.from, rule.until ?? '', rule.every, by].join('|')
+}
+
+/** Живые повторы с этим же правилом: второй такой же с тем же текстом не ставится (Р-146). */
+export function patternsBy(rule: NoteRepeat, notes: readonly Note[]): Note[] {
+  const key = ruleKey(rule)
+  return notes.filter((note) => {
+    const own = isPattern(note) ? ruleOf(note) : null
+    return own !== null && ruleKey(own) === key
+  })
+}
+
 // ─── Форма правила ─────────────────────────────────────────────────────────
 
 /** Правило в правке: числа — строками полей, как их вводят. */
 export type RuleDraft = {
   from: string
   until: string
-  every: NoteRepeat['every']
+  every: RuleEvery
   step: string
   weekdays: number[]
   monthDay: string
@@ -440,18 +475,28 @@ export type RuleDraft = {
 
 /**
  * Правка правила. Нового — с `from`: по дням недели, в тот же день недели;
- * «каждые N дней» — каждый день; месяц — того же числа.
+ * месяц — того же числа. Записанное «каждые 1 день» — кнопкой «Каждый день».
  */
 export function draftOfRule(rule: NoteRepeat | null, from: DateStr): RuleDraft {
   const start = rule?.from ?? from
+  const daily = rule?.every === 'days' && rule.step === DAILY_STEP
   return {
     from: start,
     until: rule?.until ?? '',
-    every: rule?.every ?? 'week',
-    step: String(rule?.step ?? 1),
+    every: daily ? 'daily' : (rule?.every ?? 'week'),
+    step: String(daily ? FIRST_STEP : (rule?.step ?? FIRST_STEP)),
     weekdays: rule?.weekdays ?? [weekdayOf(start)],
     monthDay: String(rule?.monthDay ?? Number(start.slice(8))),
   }
+}
+
+/**
+ * Нажата кнопка «как часто». «Каждые N дней» с шагом 1 не открываются: это «Каждый
+ * день». Кнопку меняет только нажатие: набирая «14», на миг проходят через «1».
+ */
+export function chooseEvery(draft: RuleDraft, every: RuleEvery): Partial<RuleDraft> {
+  const again = every === 'days' && draft.every !== 'days' && Number(draft.step) === DAILY_STEP
+  return again ? { every, step: String(FIRST_STEP) } : { every }
 }
 
 /** Выбрать или снять день недели. Порядок — с понедельника. */
@@ -472,9 +517,12 @@ export function readRule(draft: RuleDraft): { rule: NoteRepeat } | { error: stri
   if (until !== '' && (!isDateStr(until) || until < draft.from)) {
     return { error: '«До какого дня» — не раньше первого дня' }
   }
-  const base: NoteRepeat = { from: draft.from, every: draft.every, ...(until !== '' ? { until } : {}) }
+  const every = draft.every === 'daily' ? 'days' : draft.every
+  const base: NoteRepeat = { from: draft.from, every, ...(until !== '' ? { until } : {}) }
 
   switch (draft.every) {
+    case 'daily':
+      return { rule: { ...base, step: DAILY_STEP } }
     case 'days': {
       const step = readWhole(draft.step, 1, MAX_STEP)
       if (step === null) return { error: `Каждые сколько дней — целое число от 1 до ${MAX_STEP}` }

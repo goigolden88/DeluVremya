@@ -3,6 +3,7 @@ import { QUIET_MS, RETRY_MS } from '../shared/core/sync.ts'
 import { ASK_SPANS, askChoice, askSpans, type AskQuestion } from '../shared/core/ask.ts'
 import { NEARBY_DAYS, NEARBY_LIMIT } from '../shared/core/nearby.ts'
 import { MANY_CHANGES } from '../shared/screens/changes.ts'
+import { MAX_TIMES, MIN_TIMES, REPEAT_BATCH } from '../modules/notes/capture.ts'
 import { GOAL_STEPS } from '../modules/notes/goalSteps.ts'
 import { PAST_DAYS, PAST_WEEKS, RECALL_WEEKS, STALE_BATCH } from '../modules/notes/review.ts'
 import {
@@ -44,6 +45,7 @@ import {
   UNPLAN,
   UNSORTED_TITLE,
   WHOLE_LABEL,
+  WHOLE_REPEAT,
 } from '../modules/notes/labels.ts'
 import { LIST_DONE_SHOWN } from '../modules/notes/list.ts'
 import { AHEAD_DAYS, EVERY_NAMES, RARE_STEP, RARE_WEEKDAYS, REPEAT_EVERY } from '../modules/notes/repeat.ts'
@@ -195,6 +197,14 @@ export function Help() {
           «По какой день»: дело встанет в план с этого дня по выбранный. «{REPEAT_LABEL}» — то же правило, что
           в карточке дела, с сегодняшнего дня: дело сразу уйдёт в «{REPEATS_TITLE}». После записи — «Отменить»;
           у повтора он убирает повтор целиком. Выбор после записи снимается, как и вид.
+        </p>
+        <p>
+          При «{REPEAT_LABEL}» каждая строка — свой повтор, правило у всех одно. Делится только по строкам: «Покормить
+          кошку, утро» — одно дело. Несколько раз в день — «×» и число от {MIN_TIMES} до {MAX_TIMES} в конце строки, через
+          пробел: «Покормить кошку ×{MAX_TIMES}» станет {MAX_TIMES} делами с подписью, какое по счёту, у каждого своя
+          галочка. Вместо «×» годятся «*» и буква «х» вплотную к числу. Под правилом видно, что встанет; «{WHOLE_REPEAT}»
+          — не делить. Такой же повтор уже есть — второй не встаёт; за раз — не больше {REPEAT_BATCH}. «Отменить» убирает
+          всё поставленное вместе. Дальше у каждого повтора своё правило: сменить срок — у каждого отдельно.
         </p>
         <p>
           «{PLACE_LABEL}» под видом — сразу к замыслу или в список; не тронули — «{PLACE_LATER}». К замыслу — вместе с днём

@@ -1,12 +1,27 @@
 import { describe, expect, it } from 'vitest'
 import type { Note } from '../../app/model.ts'
-import { captureDraft, NO_DAY_ERROR, PAST_DAY_ERROR } from './capture.ts'
+import {
+  captureDraft,
+  captureRepeats,
+  NO_DAY_ERROR,
+  PAST_DAY_ERROR,
+  REPEAT_BATCH,
+  repeatDraft,
+  repeatLines,
+  repeatSplits,
+} from './capture.ts'
 import { goalIdOf, isUnsorted } from './inbox.ts'
-import { savedToList, SPAN_ERROR } from './labels.ts'
+import { repeatedText, repeatPreviewText, repeatSkippedText, savedToList, SPAN_ERROR } from './labels.ts'
 import { addToList } from './list.ts'
-import { draftOfRule, isPattern, occurrence, patternsOf } from './repeat.ts'
+import { draftOfRule, isPattern, occurrence, patternsOf, undoPatterns, type RuleDraft } from './repeat.ts'
 
 const TODAY = '2026-10-25'
+
+/** Повторы, какие встали бы в пустую базу; ошибка — тест падает. */
+function repeatsOf(read: ReturnType<typeof captureRepeats>): Note[] {
+  if (read === null || 'error' in read) throw new Error('нет повторов')
+  return read.notes
+}
 
 describe('дело при записи — день, период, повтор (Р-73, Р-108)', () => {
   it('ничего не выбрано — в неразобранное', () => {
@@ -45,38 +60,179 @@ describe('дело при записи — день, период, повтор 
   })
 
   it('повтором — сразу образец: не в плане и не в неразобранном (Р-107)', () => {
-    const rule = draftOfRule(null, TODAY)
-    const read = captureDraft('Полить цветы', TODAY, 'task', { at: 'repeat', rule })
-    if (read === null || 'error' in read) throw new Error('нет черновика')
-    expect(read.note).toMatchObject({
-      text: 'Полить цветы',
-      kind: 'task',
-      plannedFor: null,
-      status: 'open',
-      repeat: { from: TODAY, every: 'week', weekdays: [7] },
-    })
-    expect(isPattern(read.note)).toBe(true)
-    expect(isUnsorted(read.note, new Set())).toBe(false)
-    expect(patternsOf([read.note])).toHaveLength(1)
+    const notes = repeatsOf(captureRepeats('Полить цветы', false, draftOfRule(null, TODAY), [], TODAY))
+    expect(notes).toMatchObject([
+      {
+        text: 'Полить цветы',
+        kind: 'task',
+        plannedFor: null,
+        status: 'open',
+        repeat: { from: TODAY, every: 'week', weekdays: [7] },
+      },
+    ])
+    expect(notes.every(isPattern)).toBe(true)
+    expect(notes.some((note) => isUnsorted(note, new Set()))).toBe(false)
+    expect(patternsOf(notes)).toHaveLength(1)
   })
 
   it('кривое правило — та же ошибка, что в карточке, ничего не пишется', () => {
     const rule = { ...draftOfRule(null, TODAY), weekdays: [] }
-    expect(captureDraft('Полить цветы', TODAY, 'task', { at: 'repeat', rule })).toEqual({
-      error: 'Не выбран ни один день недели',
-    })
+    expect(captureRepeats('Полить цветы', false, rule, [], TODAY)).toEqual({ error: 'Не выбран ни один день недели' })
     const early = { ...draftOfRule(null, TODAY), until: '2026-10-20' }
-    expect(captureDraft('Полить цветы', TODAY, 'task', { at: 'repeat', rule: early })).toEqual({
+    expect(captureRepeats('Полить цветы', false, early, [], TODAY)).toEqual({
       error: '«До какого дня» — не раньше первого дня',
     })
   })
 
-  it('у мысли и замысла выбор не действует — в план и повтор ставится дело', () => {
+  it('у мысли и замысла выбор не действует — в план ставится дело', () => {
     const day = captureDraft('Мысль', TODAY, 'thought', { at: 'day', day: TODAY, to: null })
     expect(day).toMatchObject({ note: { kind: 'thought', plannedFor: null } })
-    const repeat = captureDraft('Замысел', TODAY, 'goal', { at: 'repeat', rule: draftOfRule(null, TODAY) })
-    if (repeat === null || 'error' in repeat) throw new Error('нет черновика')
-    expect(repeat.note.repeat).toBeUndefined()
+    const goal = captureDraft('Замысел', TODAY, 'goal', { at: 'day', day: TODAY, to: null })
+    expect(goal).toMatchObject({ note: { kind: 'goal', plannedFor: null } })
+  })
+
+  it('на день и без дня строки не делятся: многострочный текст — одна запись', () => {
+    const text = 'Покормить кошку ×3\nУбрать туалет'
+    for (const when of [{ at: 'unsorted' }, { at: 'day', day: TODAY, to: null }] as const) {
+      expect(captureDraft(text, TODAY, 'task', when)).toMatchObject({ note: { text } })
+    }
+  })
+})
+
+describe('повторы пачкой — Р-146', () => {
+  const daily: RuleDraft = { ...draftOfRule(null, TODAY), every: 'daily', until: '2026-10-31' }
+  const CAT = 'Покормить кошку ×3\nУбрать туалет'
+  const texts = (text: string, whole = false, fresh: readonly Note[] = []) =>
+    repeatsOf(captureRepeats(text, whole, daily, fresh, TODAY)).map((note) => note.text)
+
+  it('каждая непустая строка — свой повтор; запятая не делит, любой перенос — делит', () => {
+    expect(texts('\n  Покормить кошку, утро \r\n\n   \nУбрать туалет\rПолить цветы\n')).toEqual([
+      'Покормить кошку, утро',
+      'Убрать туалет',
+      'Полить цветы',
+    ])
+    expect(captureRepeats(' \n\n ', false, daily, [], TODAY)).toBeNull()
+  })
+
+  it('«×3» в конце строки — три повтора с подписью, правило у всех одно', () => {
+    const notes = repeatsOf(captureRepeats(CAT, false, daily, [], TODAY))
+    expect(notes.map((note) => note.text)).toEqual([
+      'Покормить кошку · 1 из 3',
+      'Покормить кошку · 2 из 3',
+      'Покормить кошку · 3 из 3',
+      'Убрать туалет',
+    ])
+    for (const note of notes) {
+      expect(note.repeat).toEqual({ from: TODAY, until: '2026-10-31', every: 'days', step: 1 })
+      expect(isPattern(note)).toBe(true)
+    }
+    // Порядок пунктов дня держит id.
+    expect(notes.map((note) => note.id)).toEqual(notes.map((note) => note.id).sort())
+  })
+
+  it.each(['×3', 'x3', 'х3', '* 3', '*3', '× 3', '(х3)', '(x3)', '(×3)', '(* 3)'])('«корм %s» — три раза в день', (sign) => {
+    expect(repeatLines(`корм ${sign}`)).toEqual([{ text: 'корм', times: 3 }])
+  })
+
+  it('от двух до девяти; «B12 ×9» — тоже', () => {
+    expect(repeatLines('Принять B12 ×9')).toEqual([{ text: 'Принять B12', times: 9 }])
+    expect(repeatLines('Умыться ×2')).toEqual([{ text: 'Умыться', times: 2 }])
+  })
+
+  it.each([
+    'Купить 3 лампочки', 'корм ×1', 'корм ×0', 'корм ×20', 'корм 2x3', 'корм2×3', 'корм×3', 'корм 3', 'корм (3)', 'корм (х3',
+    'доска 2 х 3', 'Помыть BMW X3', '×3', '×3 корм', 'корм ×3 утром',
+  ])('«%s» остаётся текстом', (text) => {
+    expect(repeatLines(text)).toEqual([{ text, times: 1 }])
+    expect(repeatSplits(text)).toBe(false)
+  })
+
+  it('подсказка: число и названия; длинное — с многоточием, подпись при нём цела', () => {
+    expect(repeatPreviewText(repeatDraft(CAT, false, daily, []), false)).toBe(
+      'Встанет повторов — 4: Покормить кошку — 3 раза в день · Убрать туалет',
+    )
+    expect(repeatPreviewText(repeatDraft('Лекарство ×5', false, daily, []), false)).toBe('Встанет повторов — 5: Лекарство — 5 раз в день')
+    const long = repeatPreviewText(repeatDraft(`${'Д'.repeat(60)} ×2`, false, daily, []), false)
+    expect(long).toBe(`Встанет повторов — 2: ${'Д'.repeat(40)}… — 2 раза в день`)
+    expect([repeatSplits(CAT), repeatSplits('Корм ×2'), repeatSplits('Корм\n'), repeatSplits('')]).toEqual([true, true, false, false])
+  })
+
+  it('«Одним делом» — весь текст одним повтором', () => {
+    expect(texts(CAT, true)).toEqual([CAT])
+    expect(repeatPreviewText(repeatDraft(CAT, true, daily, []), true)).toBe('Встанет одним повтором')
+  })
+
+  it('такой же живой повтор второй раз не встаёт: регистр и «ё» не в счёт', () => {
+    const lying = repeatsOf(captureRepeats('Убрать ёлку', false, daily, [], TODAY))
+    const read = captureRepeats('убрать елку\nПокормить кошку', false, daily, lying, TODAY)
+    expect(repeatsOf(read).map((note) => note.text)).toEqual(['Покормить кошку'])
+    expect(read).toMatchObject({ skipped: 'Уже есть: убрать елку' })
+    expect(captureRepeats('Убрать ёлку', false, daily, lying, TODAY)).toEqual({ error: 'Уже есть: Убрать ёлку' })
+  })
+
+  it('уже есть все — ошибка; часть «×3» — встают остальные, и видно какие', () => {
+    const lying = repeatsOf(captureRepeats(CAT, false, daily, [], TODAY))
+    expect(captureRepeats(CAT, false, daily, lying, TODAY)).toEqual({
+      error: 'Уже есть: Покормить кошку — 3 раза в день, Убрать туалет',
+    })
+    const draft = repeatDraft(CAT, false, daily, lying.slice(1))
+    expect(repeatPreviewText(draft, false)).toBe('Встанет повторов — 1: Покормить кошку · 1 из 3')
+    expect(repeatSkippedText(draft)).toBe('Уже есть: Покормить кошку · 2 из 3, Покормить кошку · 3 из 3, Убрать туалет')
+  })
+
+  it('другое правило, остановленный повтор и обычное дело не мешают', () => {
+    const [lying] = repeatsOf(captureRepeats('Убрать туалет', false, daily, [], TODAY))
+    if (!lying) throw new Error('нет повтора')
+    const { repeat: _repeat, ...plain } = lying
+    const others: Note[] = [
+      { ...lying, repeat: { from: TODAY, every: 'days', step: 1 } },
+      { ...lying, repeat: { from: '2026-10-24', until: '2026-10-31', every: 'days', step: 1 } },
+      { ...lying, repeat: { from: TODAY, until: '2026-10-31', every: 'days', step: 2 } },
+      { ...lying, deleted: true },
+      { ...lying, status: 'done' },
+      plain,
+    ]
+    expect(texts('Убрать туалет', false, others)).toEqual(['Убрать туалет'])
+    // Порядок полей и дней в записи — не другое правило.
+    const weekly = { ...daily, every: 'week' as const, weekdays: [1, 3] }
+    const same: Note = { ...lying, repeat: { weekdays: [3, 1], every: 'week', until: '2026-10-31', from: TODAY } }
+    expect(captureRepeats('Убрать туалет', false, weekly, [same], TODAY)).toHaveProperty('error')
+  })
+
+  it('набрано дважды — встаёт один раз, и это сказано', () => {
+    const read = captureRepeats('Корм\nкорм\nВода', false, daily, [], TODAY)
+    expect(repeatsOf(read).map((note) => note.text)).toEqual(['Корм', 'Вода'])
+    expect(read).toMatchObject({ skipped: 'Набрано дважды: корм' })
+  })
+
+  it('больше предела за раз не ставится; ровно предел — ставится', () => {
+    const lines = (count: number) => Array.from({ length: count }, (_, i) => `Дело ${i}`).join('\n')
+    expect(texts(lines(REPEAT_BATCH))).toHaveLength(REPEAT_BATCH)
+    expect(captureRepeats(lines(REPEAT_BATCH + 1), false, daily, [], TODAY)).toEqual({
+      error: 'За раз — не больше 20 повторов, а набрано 21: запишите частями',
+    })
+    expect(captureRepeats('А ×9\nБ ×9\nВ ×3', false, daily, [], TODAY)).toHaveProperty('error')
+    expect(texts(lines(REPEAT_BATCH + 1), true)).toHaveLength(1)
+  })
+
+  it('замысел из «Куда» — у каждого из пачки', () => {
+    const notes = repeatsOf(captureRepeats(CAT, false, daily, [], TODAY, 'G'))
+    expect(notes.map(goalIdOf)).toEqual(['G', 'G', 'G', 'G'])
+    const goal: Note = { ...(notes[0] as Note), id: 'G', kind: 'goal', text: 'Кошка' }
+    expect(repeatedText(4, goal)).toBe('Поставлено повторов — 4 к замыслу «Кошка»')
+    expect(repeatedText(4, null)).toBe('Поставлено повторов — 4')
+  })
+
+  it('«Отменить» убирает только пачку, вместе с её пунктами на сегодня', () => {
+    const [other] = repeatsOf(captureRepeats('Зарядка', false, daily, [], TODAY))
+    const notes = repeatsOf(captureRepeats(CAT, false, daily, [], TODAY))
+    if (!other) throw new Error('нет повтора')
+    const items = [other, ...notes].map((note) => occurrence(note, TODAY))
+    const undone = undoPatterns(notes, [other, ...notes, ...items], TODAY)
+    expect(undone.every((note) => note.deleted)).toBe(true)
+    expect(undone.map((note) => note.id).sort()).toEqual([...notes, ...items.slice(1)].map((note) => note.id).sort())
+    // Остановленный тем временем в другом окне — уже не наш.
+    expect(undoPatterns(notes, notes.map((note) => ({ ...note, deleted: true })), TODAY)).toEqual([])
   })
 })
 
@@ -105,7 +261,8 @@ describe('«Куда» при записи — Р-143', () => {
   it('к замыслу вместе с днём, периодом и повтором; пункт повтора — тоже к нему', () => {
     const day = captureDraft('Краска', TODAY, 'task', { at: 'day', day: TODAY, to: '2026-10-30' }, 'G')
     expect(noteOf(day)).toMatchObject({ plannedFor: TODAY, plannedTo: '2026-10-30', refs: ['note:G'] })
-    const pattern = noteOf(captureDraft('Полив', TODAY, 'task', { at: 'repeat', rule: draftOfRule(null, TODAY) }, 'G'))
+    const [pattern] = repeatsOf(captureRepeats('Полив', false, draftOfRule(null, TODAY), [], TODAY, 'G'))
+    if (!pattern) throw new Error('нет повтора')
     expect(isPattern(pattern)).toBe(true)
     expect(goalIdOf(pattern)).toBe('G')
     expect(goalIdOf(occurrence(pattern, TODAY))).toBe('G')

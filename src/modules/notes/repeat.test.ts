@@ -10,9 +10,11 @@ import { dayPlan, mainOf, overdue } from './plan.ts'
 import {
   AHEAD_DAYS,
   amendPattern,
+  chooseEvery,
   draftOfRule,
   dueOccurrences,
   editPattern,
+  EVERY_NAMES,
   everyText,
   fallsOn,
   isRare,
@@ -26,6 +28,7 @@ import {
   patternOf,
   patternsOf,
   readRule,
+  REPEAT_EVERY,
   REPEAT_STAMP,
   ruleOf,
   ruleText,
@@ -658,10 +661,40 @@ describe('форма правила', () => {
       from: TODAY,
       until: '',
       every: 'week',
-      step: '1',
+      step: '2',
       weekdays: [7],
       monthDay: '25',
     })
+  })
+
+  it('«Каждый день» — шаг 1 в обе стороны, в записи — «каждые N дней» — Р-146', () => {
+    const rule: NoteRepeat = { from: TODAY, every: 'days', step: 1 }
+    expect(readRule({ ...draftOfRule(null, TODAY), every: 'daily' })).toEqual({ rule })
+    const opened = draftOfRule(rule, TODAY)
+    expect(opened.every).toBe('daily')
+    expect(readRule(opened)).toEqual({ rule })
+    expect(draftOfRule({ ...rule, step: 3 }, TODAY)).toMatchObject({ every: 'days', step: '3' })
+    // Что стоит в поле шага, «каждому дню» всё равно.
+    expect(readRule({ ...opened, step: 'x' })).toEqual({ rule })
+  })
+
+  it('«Каждые N дней» открываются с шага 2; набранная единица кнопку не меняет — Р-146', () => {
+    const opened = draftOfRule({ from: TODAY, every: 'days', step: 1 }, TODAY)
+    const days = { ...opened, ...chooseEvery(opened, 'days') }
+    expect(days).toMatchObject({ every: 'days', step: '2' })
+    const typed = { ...days, step: '1' }
+    expect({ ...typed, ...chooseEvery(typed, 'days') }).toMatchObject({ every: 'days', step: '1' })
+    expect(readRule(typed)).toEqual({ rule: { from: TODAY, every: 'days', step: 1 } })
+    const back = { ...typed, ...chooseEvery(typed, 'daily') }
+    expect({ ...back, ...chooseEvery(back, 'days') }).toMatchObject({ every: 'days', step: '2' })
+    const kept = { ...days, step: '14', every: 'week' as const }
+    expect({ ...kept, ...chooseEvery(kept, 'days') }).toMatchObject({ every: 'days', step: '14' })
+    expect(REPEAT_EVERY.map((every) => EVERY_NAMES[every])).toEqual([
+      'Каждый день',
+      'По дням недели',
+      'Каждые N дней',
+      'Каждый месяц',
+    ])
   })
 
   it('читается каждый вид; «до» — по желанию', () => {

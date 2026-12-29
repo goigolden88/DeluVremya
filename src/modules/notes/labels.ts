@@ -348,9 +348,66 @@ export function listPreviewText(texts: readonly string[], whole: boolean): strin
 
 /** Что не встанет: уже открыто в списке, набрано дважды. Пусто — всё встанет. */
 export function listSkippedText({ present, twice }: { present: readonly string[]; twice: readonly string[] }): string {
-  const named = (title: string, texts: readonly string[]) =>
-    texts.length > 0 ? [`${title}: ${texts.map(shortText).join(', ')}`] : []
+  return skippedText(present.map(shortText), twice.map(shortText))
+}
+
+function skippedText(present: readonly string[], twice: readonly string[]): string {
+  const named = (title: string, names: readonly string[]) => (names.length > 0 ? [`${title}: ${names.join(', ')}`] : [])
   return [...named('Уже есть', present), ...named('Набрано дважды', twice)].join('. ')
+}
+
+// ─── Повторы пачкой (Р-146) ────────────────────────────────────────────────
+
+/** Не делить набранное; обратно — `SPLIT_LABEL`. */
+export const WHOLE_REPEAT = 'Одним делом'
+
+/** Строка набранного: дело и сколько раз в день. */
+export type RepeatLine = { text: string; times: number }
+/** Какие из повторов строки — номерами с единицы. */
+export type RepeatPart = { line: RepeatLine; numbers: readonly number[] }
+export type RepeatDraft = {
+  /** Что встанет, в порядке набранного. */
+  add: RepeatPart[]
+  /** Такой повтор уже есть живой. */
+  present: RepeatPart[]
+  /** Набрано дважды: встанет один раз. */
+  twice: RepeatPart[]
+}
+
+/** Текст повтора: «Покормить кошку · 1 из 3»; дело раз в день — как набрано. */
+export function repeatPartText({ text, times }: RepeatLine, number: number): string {
+  return times === 1 ? text : `${text} · ${number} из ${times}`
+}
+
+/** Строка целиком — «Покормить кошку — 3 раза в день», иначе — повторы по одному. */
+function repeatPartName({ line, numbers }: RepeatPart): string {
+  const short = { ...line, text: shortText(line.text) }
+  if (numbers.length < line.times) return numbers.map((number) => repeatPartText(short, number)).join(', ')
+  return line.times === 1 ? short.text : `${short.text} — ${counted(line.times, ['раз', 'раза', 'раз'])} в день`
+}
+
+export function repeatCount({ add }: RepeatDraft): number {
+  return add.reduce((sum, { numbers }) => sum + numbers.length, 0)
+}
+
+/** «Встанет повторов — 4: Покормить кошку — 3 раза в день · Убрать туалет». */
+export function repeatPreviewText(draft: RepeatDraft, whole: boolean): string {
+  if (whole) return 'Встанет одним повтором'
+  return `Встанет повторов — ${repeatCount(draft)}: ${draft.add.map(repeatPartName).join(' · ')}`
+}
+
+/** Что не встанет. Пусто — всё встанет. */
+export function repeatSkippedText({ present, twice }: RepeatDraft): string {
+  return skippedText(present.map(repeatPartName), twice.map(repeatPartName))
+}
+
+export function repeatTooManyText(count: number, limit: number): string {
+  return `За раз — не больше ${limit} повторов, а набрано ${count}: запишите частями`
+}
+
+/** Отклик на пачку; `goal` — замысел, к которому она легла. */
+export function repeatedText(count: number, goal: Note | null): string {
+  return `Поставлено повторов — ${count}${goal === null ? '' : ` ${goalLine(goal)}`}`
 }
 
 // ─── План дня (Р-33) ───────────────────────────────────────────────────────
