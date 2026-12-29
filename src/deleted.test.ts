@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { SYNCED_STORES, type Category, type Note, type Review, type Sleep } from './app/model.ts'
 import { deletedRows } from './deleted.ts'
+import { removeList } from './modules/notes/list.ts'
 import type { Data } from './registry.ts'
 import { deletions } from './shared/core/deleted.ts'
 
@@ -43,6 +44,20 @@ describe('подписи «Недавно удалённого» — Я-54 «Fam
       id: 'l', text: 'Покупки', kind: 'goal', list: true, capturedOn: '2026-12-22', plannedFor: null, status: 'dropped', ...gone,
     }
     expect(titles({ notes: [list] })).toEqual(['Список: Покупки'])
+  })
+
+  it('список, удалённый с пунктами, — одной строкой: возвращается вместе с ними — Р-142', () => {
+    const list: Note = {
+      id: '01L', updatedAt: AT, text: 'Покупки', kind: 'goal', list: true, capturedOn: '2026-12-22', plannedFor: null, status: 'dropped',
+    }
+    const item = (id: string, more: Partial<Note> = {}): Note => ({
+      id, updatedAt: AT, text: id, kind: 'task', capturedOn: '2026-12-22', plannedFor: null, status: 'open', refs: ['list:01L'], ...more,
+    })
+    const notes = [list, item('02соль'), item('03хлеб'), item('04краска', { plannedFor: '2026-12-24' })]
+    const removed = removeList('01L', notes, ['02соль', '03хлеб']).map((each) => ({ ...each, updatedAt: LATER }))
+    const after = notes.map((each) => removed.find((one) => one.id === each.id) ?? each)
+    const { list: rows } = deletions(data({ notes: after }), { stores: SYNCED_STORES, rows: deletedRows, limit: 20 })
+    expect(rows.map((each) => each.records.map((record) => record.title))).toEqual([['Список: Покупки', 'Дело: 02соль', 'Дело: 03хлеб']])
   })
 
   it('категория с тем же названием жива — удалённой в списке нет', () => {

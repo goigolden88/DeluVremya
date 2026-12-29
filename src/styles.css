@@ -498,6 +498,25 @@
   margin-top: 8px;
 }
 
+/* Над всем списком (Р-142): «Убрать сделанное», «Весь список — в план», «Править». */
+.list-all,
+.list-edit__name,
+.list-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.list-all .goal-form {
+  margin-top: 0;
+}
+
+/* Вопрос об открытых пунктах: ответы — друг под другом на любой ширине. */
+.list-ask p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 .month-group + .month-group {
   margin-top: 16px;
 }

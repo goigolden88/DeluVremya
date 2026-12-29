@@ -1,43 +1,56 @@
-import { useRef, useState, type ReactNode } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { db } from '../app/core.ts'
 import type { Note } from '../app/model.ts'
 import { movedBack, SLOT_ORDER } from '../modules/notes/goal.ts'
 import { liveOf, placed, useHeldNote } from '../modules/notes/heldNote.ts'
 import { goalsOf, listIdOf, markDone, reopen } from '../modules/notes/inbox.ts'
 import {
+  CLEAR_DONE,
+  clearedText,
   DONE_LABELS,
+  EDIT_LIST,
   KIND_NAMES,
   LIST_HINT,
+  LIST_IN_PLAN,
   LIST_NAME,
   listLeftText,
   listPreviewText,
   listSkippedText,
+  PLAN_LIST,
   SPLIT_LABEL,
   WHOLE_LABEL,
 } from '../modules/notes/labels.ts'
 import {
   addedStands,
   captureForList,
+  clearDone,
+  clearedStands,
   findList,
   LIST_DONE_SHOWN,
   listBoard,
   listDraft,
   listName,
+  listRemoval,
+  planTrip,
+  removeList,
   splitItems,
+  tripToday,
   undoAdded,
+  undoCleared,
   type ListDraft,
 } from '../modules/notes/list.ts'
+import { ListEdit } from '../modules/notes/ListEdit.tsx'
 import { ListRow } from '../modules/notes/ListRow.tsx'
 import { patternLine, patternLink } from '../modules/notes/repeat.ts'
 import { REPEATS_TITLE } from '../modules/notes/Repeat.tsx'
 import { answerStands } from '../modules/notes/review.ts'
 import { useNotes } from '../modules/notes/useNotes.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
-import { differs } from '../shared/ui/leave.ts'
+import { askToLeave, differs } from '../shared/ui/leave.ts'
 import { useToday } from '../shared/ui/useToday.ts'
 import { useUnsaved } from '../shared/ui/useUnsaved.ts'
-import { useCards, useTyped } from '../ui/card.ts'
+import { Card, useCards, useTyped } from '../ui/card.ts'
 import { SETTLE_MS, useSettled } from '../ui/useSettled.ts'
 import { useScreenNames } from '../ui/useScreenNames.ts'
 
@@ -70,6 +83,7 @@ type Added = { notes: Note[]; skipped: string }
 /**
  * Экран списка `#/list/<id>` (Р-141): поле, которое делит набранное на пункты,
  * сами пункты с галочками и сделанное. Вход — «Списки» на «Сегодня» и Лента.
+ * Внизу — над всем списком (Р-142): «Убрать сделанное», «Весь список — в план», «Править».
  */
 function ListScreen({ id }: { id: string }) {
   const read = useNotes()
@@ -88,19 +102,32 @@ function ListScreen({ id }: { id: string }) {
   const { cards, typed } = useTyped(useCards(() => setOpenId(null)))
   /** Открытая карточка: правка из соседнего окна её с места не сдвигает (Р-135). */
   const held = useHeldNote(read, openId, typed)
-  const { act } = useSettled()
+  const { settling, act } = useSettled()
   /** Последняя галочка: когда и где. */
   const checked = useRef({ at: Number.NEGATIVE_INFINITY, y: Number.NaN })
+  /** Что убрали последним «Убрать сделанное»: id — их возвращает «Отменить». */
+  const [cleared, setCleared] = useState<string[]>([])
+  /** «Править»: свой счёт набранного — чистым карточкам строк он не помеха. */
+  const [editing, setEditing] = useState(false)
+  const { cards: edits, typed: editTyped } = useTyped(useCards(() => setEditing(false)))
   /** Список, каким его видели: удалённый там не уносит с экрана набранное (Р-135). */
   const [seen, setSeen] = useState<Note | null>(null)
   const found = findList(id, read.notes ?? [])
   if (found !== null && found !== seen) setSeen(found)
 
+  /** Удаляют отсюда: пока экран не сменился, «Список не найден» не мелькает. Удалён — уходим на «Сегодня». */
+  const [removing, setRemoving] = useState<'asked' | 'done' | null>(null)
+  const navigate = useNavigate()
+  useEffect(() => {
+    if (removing === 'done') void navigate('/')
+  }, [removing, navigate])
+
   if (read.error) return <p className="error">Записи не прочитались: {read.error}</p>
   if (read.notes === null) return null
+  if (removing !== null && found === null) return null
 
   const all = read.notes
-  const list = found ?? (typed || captured ? seen : null)
+  const list = found ?? (typed || captured || editTyped ? seen : null)
   if (list === null) {
     return (
       <>
@@ -167,6 +194,51 @@ function ListScreen({ id }: { id: string }) {
     else go()
   }
 
+  // ─── Весь список (Р-142) ─────────────────────────────────────────────────
+
+  /** Несколько записей одним действием. Null — не записалось. */
+  async function writeAll(change: (fresh: Note[]) => Note[]): Promise<Note[] | null> {
+    setError('')
+    try {
+      return await db.updateMany('notes', change)
+    } catch (failure) {
+      setError(describe(failure))
+      return null
+    }
+  }
+
+  /** Раскрытая карточка сделанного уйдёт вместе со строкой: набрано в ней — сначала вопрос. */
+  function clear() {
+    const go = () =>
+      void act(async () => {
+        const gone = await writeAll((fresh) => clearDone(id, fresh))
+        if (gone === null || gone.length === 0) return
+        const ids = gone.map((note) => note.id)
+        setCleared(ids)
+        setOpenId((now) => (now !== null && ids.includes(now) ? null : now))
+      })
+    if (board.done.some((note) => note.id === openId)) cards.ask(go)
+    else go()
+  }
+
+  const unclear = () =>
+    act(async () => {
+      if ((await writeAll((fresh) => undoCleared(id, cleared, fresh))) !== null) setCleared([])
+    })
+
+  const planned = tripToday(id, all, today) !== null
+
+  /** Удаление уводит с экрана: о набранном — в поле, карточке, названии — спросить до записи. */
+  function remove(drop: readonly string[]) {
+    askToLeave(() => {
+      setText('')
+      setOpenId(null)
+      setEditing(false)
+      setRemoving('asked')
+      void writeAll((fresh) => removeList(id, fresh, drop)).then((gone) => setRemoving(gone === null ? null : 'done'))
+    })
+  }
+
   // ─── Пункты ──────────────────────────────────────────────────────────────
 
   /** Правка одной записи поверх свежей. Запись уходит с места — её карточка закрывается. */
@@ -188,6 +260,8 @@ function ListScreen({ id }: { id: string }) {
    * второе касание двойного — в ту же точку — отметило бы и его.
    */
   function check(note: Note, y: number) {
+    // После «Убрать сделанное» страница короче, и под палец встаёт строка пункта.
+    if (settling()) return
     const last = checked.current
     const now = performance.now()
     if (now - last.at < SETTLE_MS && Math.abs(y - last.y) < SAME_SPOT) return
@@ -275,7 +349,8 @@ function ListScreen({ id }: { id: string }) {
       <section className="block">
         {found === null && (
           <p className="error">
-            Список удалили в другом окне или на другом устройстве. Набранное можно записать — оно ляжет в неразобранное.
+            Список удалили в другом окне или на другом устройстве.
+            {(typed || captured) && ' Набранное можно записать — оно ляжет в неразобранное.'}
           </p>
         )}
         <form
@@ -351,6 +426,64 @@ function ListScreen({ id }: { id: string }) {
           <ul className="plain">{board.done.map(row)}</ul>
         </Fold>
       )}
+
+      <section className="block list-all">
+        {/* Вне «Сделано»: блок бывает свёрнут, а после «Убрать» его нет вовсе. */}
+        {found !== null && board.done.length > 0 && (
+          <div className="row row--wrap">
+            <button type="button" className="btn" onClick={clear}>
+              {CLEAR_DONE}
+            </button>
+          </div>
+        )}
+        {found !== null && clearedStands(id, cleared, all) && (
+          <p className="added goal-reply">
+            <span>{clearedText(cleared.length)}</span>
+            <button type="button" className="link-btn" onClick={() => void unclear()}>
+              Отменить
+            </button>
+          </p>
+        )}
+        <div className="row row--wrap">
+          {found !== null &&
+            (planned ? (
+              <span className="muted">{LIST_IN_PLAN}</span>
+            ) : (
+              board.open.length > 0 && (
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => void act(async () => void (await writeAll((fresh) => planTrip(id, fresh, today))))}
+                >
+                  {PLAN_LIST}
+                </button>
+              )
+            ))}
+          {(found !== null || editing) && (
+            <button
+              type="button"
+              className="btn"
+              aria-expanded={editing}
+              onClick={() => {
+                // Ряд сдвинулся после «Убрать сделанное» — второе касание двойного не сюда.
+                if (!settling()) edits.ask(() => setEditing(!editing))
+              }}
+            >
+              {EDIT_LIST}
+            </button>
+          )}
+        </div>
+        {editing && (
+          <Card cards={edits}>
+            <ListEdit
+              list={found ?? { ...list, deleted: true }}
+              removal={listRemoval(id, all)}
+              onRemove={remove}
+              onClose={() => setEditing(false)}
+            />
+          </Card>
+        )}
+      </section>
     </>
   )
 }

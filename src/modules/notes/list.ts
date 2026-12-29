@@ -8,11 +8,24 @@
  */
 
 import { nowIso, type DateStr } from '../../shared/core/dates.ts'
+import { applyEdit, type Edited, type EditOptions } from '../../shared/core/edited.ts'
 import { ulid } from '../../shared/core/id.ts'
 import type { Note } from '../../app/model.ts'
 import { SLOT_ORDER } from './goal.ts'
-import { captureNote, isList, isListed, normalize, withList } from './inbox.ts'
-import { firstLine } from './labels.ts'
+import {
+  captureNote,
+  clearedIdOf,
+  goalOf,
+  isList,
+  isListed,
+  normalize,
+  tripIdOf,
+  withCleared,
+  withList,
+  withTrip,
+} from './inbox.ts'
+import { firstLine, listLeftText } from './labels.ts'
+import { dayPlan, planNote } from './plan.ts'
 import { answerStands } from './review.ts'
 
 /** Больше стольких сделанных — «Сделано» само свёрнуто. */
@@ -43,9 +56,12 @@ export function listNamed(name: string, notes: readonly Note[]): Note | null {
   return listsOf(notes).find(({ list }) => normalize(listName(list)) === normalize(name))?.list ?? null
 }
 
+/** Название одной строкой: пробелы и переносы внутри — один пробел. */
+const oneLine = (name: string) => name.trim().replace(/\s+/g, ' ')
+
 /** Новый список. Null — названия нет. Статус — для сборок, которые о списках не знают (Р-141). */
 export function newList(name: string, today: DateStr): Note | null {
-  const text = name.trim().replace(/\s+/g, ' ')
+  const text = oneLine(name)
   if (!text) return null
   return {
     id: ulid(),
@@ -73,6 +89,110 @@ export function listBoard(listId: string, notes: readonly Note[]): ListBoard {
     open: openItems(listId, notes).sort(SLOT_ORDER.tasks),
     done: notes.filter((note) => note.status === 'done' && isListed(note, listId)).sort(SLOT_ORDER.done),
   }
+}
+
+// ─── Действия над всем списком (Р-142) ─────────────────────────────────────
+
+/**
+ * «Убрать сделанное»: что записать. Записи остаются — в Ленте, в плане своего дня
+ * и в итогах; в списке их нет, пока не снимут галочку.
+ */
+export function clearDone(listId: string, fresh: readonly Note[]): Note[] {
+  return listBoard(listId, fresh).done.map(withCleared)
+}
+
+/** Какие из убранных отсюда ещё можно вернуть: сделаны и убраны из этого же списка. */
+function clearedOf(listId: string, ids: readonly string[], notes: readonly Note[]): Note[] {
+  return notes.filter((note) => !note.deleted && ids.includes(note.id) && clearedIdOf(note) === listId)
+}
+
+/** Есть ли что отменять после «Убрать сделанное». */
+export function clearedStands(listId: string, ids: readonly string[], notes: readonly Note[]): boolean {
+  return clearedOf(listId, ids, notes).length > 0
+}
+
+/** «Отменить» после «Убрать сделанное»: что записать. Остальное в записях — как лежит сейчас. */
+export function undoCleared(listId: string, ids: readonly string[], fresh: readonly Note[]): Note[] {
+  return clearedOf(listId, ids, fresh).map((note) => withList(note, listId))
+}
+
+/** Открытое дело «весь список» в сегодняшнем плане. Null — его нет, сделано или стоит на другой день. */
+export function tripToday(listId: string, notes: readonly Note[], today: DateStr): Note | null {
+  return dayPlan(notes, today).all.find((note) => note.status === 'open' && tripIdOf(note) === listId) ?? null
+}
+
+/**
+ * «Весь список — в план»: что записать — одно обычное дело с названием списка на
+ * сегодня. Пусто — уже стоит, покупать нечего или списка больше нет.
+ */
+export function planTrip(listId: string, fresh: readonly Note[], today: DateStr): Note[] {
+  const list = findList(listId, fresh)
+  if (list === null || openItems(listId, fresh).length === 0 || tripToday(listId, fresh, today) !== null) return []
+  const note = planNote(listName(list), today, today)
+  return note === null ? [] : [withTrip(note, listId)]
+}
+
+/** Список, который зовёт открыть дело плана, и сколько в нём осталось. */
+export type Trip = { list: Note; left: string }
+
+/** Null — обычное дело или списка больше нет: ссылка тогда молчит. */
+export function tripOf(note: Note, notes: readonly Note[]): Trip | null {
+  const id = tripIdOf(note)
+  const list = id === null ? null : findList(id, notes)
+  if (list === null) return null
+  const board = listBoard(list.id, notes)
+  return { list, left: listLeftText(board.open.length, board.done.length) }
+}
+
+/**
+ * «Сохранить» название — поверх записи, какая лежит сейчас (Р-135). `fresh` — вместе
+ * с удалёнными. Null — название занято другим списком, писать нечего.
+ */
+export function renameList(
+  fresh: readonly Note[],
+  opened: Note,
+  edited: Note,
+  options: EditOptions<Note> = {},
+): { result: Edited<Note>; records: Note[] } | null {
+  const lying = fresh.find((note) => note.id === opened.id)
+  const text = oneLine(edited.text)
+  const result = applyEdit(lying, opened, { ...edited, text }, options)
+  if (result.kind === 'gone') return { result, records: [] }
+  if (listNamed(text, fresh.filter((note) => note.id !== opened.id)) !== null) return null
+  return { result, records: [result.record] }
+}
+
+/** Нужен только списку: без замысла и не в плане. Прочие пункты живут и без него. */
+function isOnlyListed(note: Note, notes: readonly Note[]): boolean {
+  return note.plannedFor === null && goalOf(note, notes) === null
+}
+
+/** О чём спросить, удаляя список. */
+export type ListRemoval = {
+  /** Сколько в нём открытых пунктов. */
+  open: number
+  /** Сколько из них «Удалить и пункты» не тронет. */
+  kept: number
+  /** Что оно удалит: пункт, дописанный позже вопроса, сюда не входит. */
+  drop: string[]
+}
+
+export function listRemoval(listId: string, notes: readonly Note[]): ListRemoval {
+  const open = openItems(listId, notes)
+  const drop = open.filter((note) => isOnlyListed(note, notes))
+  return { open: open.length, kept: open.length - drop.length, drop: drop.map((note) => note.id) }
+}
+
+/**
+ * Удалить список, а с ним — пункты `drop`: что записать. Тем временем отмеченное,
+ * поставленное в план или к замыслу остаётся, сделанное не удаляется никогда. Связь
+ * со списком у оставшихся цела: вернут список — вернутся в него и они.
+ */
+export function removeList(listId: string, fresh: readonly Note[], drop: readonly string[] = []): Note[] {
+  const list = findList(listId, fresh)
+  if (list === null) return []
+  const items = openItems(listId, fresh).filter((note) => drop.includes(note.id) && isOnlyListed(note, fresh))
+  return [list, ...items].map((note) => ({ ...note, deleted: true }))
 }
 
 // ─── Набранное — в пункты ──────────────────────────────────────────────────

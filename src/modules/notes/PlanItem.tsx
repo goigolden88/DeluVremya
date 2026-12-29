@@ -7,8 +7,9 @@ import { differs } from '../../shared/ui/leave.ts'
 import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
 import { Card, type Cards } from '../../ui/card.ts'
 import { goalLink, goalTitle, type GoalPick } from './goal.ts'
-import { markDone, reopen, withGoal } from './inbox.ts'
+import { listLink, markDone, reopen, withGoal } from './inbox.ts'
 import { deleteConfirm, durationText, firstLine, MOVE_TITLE, shortText, SPAN_ERROR, spanText, TO_LIST, TO_UNSORTED } from './labels.ts'
+import { listName, type Trip } from './list.ts'
 import { NoteText, useNoteText } from './NoteText.tsx'
 import { changesList, ESTIMATE_CHOICES, readEstimate, spanEnd, withEstimate, withPlan, withSpan } from './plan.ts'
 import { patternIdOf } from './repeat.ts'
@@ -98,6 +99,17 @@ export function GoalLine({ goal }: { goal: Note }) {
   )
 }
 
+/** У дела «весь список» — сколько в нём осталось, ссылкой на его экран (Р-142). */
+function TripLine({ trip: { list, left } }: { trip: Trip }) {
+  return (
+    <span className="plan-item__goal">
+      <Link className="note__meta" to={listLink(list.id)} aria-label={`Список «${listName(list)}»: ${left}`}>
+        <span>{left} →</span>
+      </Link>
+    </span>
+  )
+}
+
 /**
  * Перенос пункта (Р-80): на завтра, любой день или обратно в неразобранное, а пункт
  * списка — в список (Р-141). Одни и те же кнопки — под ↷ в строке и в карточке пункта.
@@ -170,6 +182,8 @@ type RowProps = {
   pick: GoalPick
   /** Стоит ли дело в живом списке: из плана оно вернётся туда, а не в неразобранное (Р-141). */
   listed: boolean
+  /** Дело «весь список»: какой это список и сколько в нём осталось (Р-142). */
+  trip?: Trip | null
   /** «Сделано» поставлено или снято и записано — галочкой или в карточке; `note` — какой стала (Р-119). */
   onMarked?: ((note: Note) => void) | undefined
   /** Что показать под пунктом — у последнего отмеченного (Р-119). */
@@ -198,6 +212,7 @@ export function PlanRow({
   pattern = null,
   pick,
   listed,
+  trip = null,
   onMarked,
   below,
 }: RowProps) {
@@ -262,12 +277,13 @@ export function PlanRow({
           </button>
         )}
       </div>
-      {pick.goal === null ? (
+      {pick.goal === null && trip === null ? (
         line && <span className="muted note__meta">{line}</span>
       ) : (
         <div className={check && !line ? 'plan-item__under plan-item__under--text' : 'plan-item__under'}>
           {line && <span className="muted note__meta">{line}</span>}
-          <GoalLine goal={pick.goal} />
+          {trip !== null && <TripLine trip={trip} />}
+          {pick.goal !== null && <GoalLine goal={pick.goal} />}
         </div>
       )}
       {below}
