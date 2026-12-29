@@ -25,7 +25,7 @@ import {
   withKind,
 } from './inbox.ts'
 import { firstLine, KIND_NAMES, planDayText } from './labels.ts'
-import { withPlan } from './plan.ts'
+import { isOverdue, withPlan } from './plan.ts'
 import { patternsOf } from './repeat.ts'
 
 /** Адрес экрана замысла. */
@@ -107,18 +107,24 @@ export const SLOT_ORDER: Record<GoalSlot, (a: Note, b: Note) => number> = {
 
 /**
  * Что делать дальше: выбранное рукой, иначе самое давнее открытое дело не в плане.
- * Все в плане — ближайшее по дню. Выбор, который не годится, — сделан, отложен,
- * в плане, у другого замысла — просто молчит: вернётся дело — вернётся и он.
+ * Все в плане — ближайшее с сегодняшнего дня; просроченное — только если других нет
+ * (Р-140). Выбор, который не годится, — сделан, отложен, в плане, у другого
+ * замысла — просто молчит: вернётся дело — вернётся и он.
  */
-function nextOf(goal: Note, open: readonly Note[]): Note | null {
+function nextOf(goal: Note, open: readonly Note[], today: DateStr): Note | null {
   if (goal.status !== 'open') return null
   const free = open.filter((task) => task.plannedFor === null)
   const chosen = nextIdOf(goal)
   const next = free.find((task) => task.id === chosen) ?? free[0]
   if (next) return next
-  // Кривой день — после всех: какой он, не сказать.
-  const day = (task: Note) => readable(task.plannedFor) || '9999-12-31'
-  return [...open].sort((a, b) => day(a).localeCompare(day(b)) || byAge(a, b))[0] ?? null
+  const day = (task: Note) => {
+    // Кривой день — после всех: какой он, не сказать.
+    const from = readable(task.plannedFor) || '9999-12-31'
+    // Период уже идёт — дело стоит и сегодня.
+    return from < today && !isOverdue(task, today) ? today : from
+  }
+  const late = (task: Note) => Number(isOverdue(task, today))
+  return [...open].sort((a, b) => late(a) - late(b) || day(a).localeCompare(day(b)) || byAge(a, b))[0] ?? null
 }
 
 export type GoalBoard = {
@@ -136,11 +142,11 @@ export type GoalBoard = {
 }
 
 /** Записи замысла по спискам экрана. Отброшенных нет — как в счёте у замысла. */
-export function goalBoard(goal: Note, notes: readonly Note[]): GoalBoard {
+export function goalBoard(goal: Note, notes: readonly Note[], today: DateStr): GoalBoard {
   const own = [...tasksOfGoal(goal.id, notes), ...thoughtsOfGoal(goal.id, notes)]
   const list = (slot: GoalSlot) => own.filter((note) => slotOf(note) === slot).sort(SLOT_ORDER[slot])
   const open = list('tasks')
-  const next = nextOf(goal, open)
+  const next = nextOf(goal, open, today)
   return {
     next,
     tasks: open.filter((task) => task !== next),
@@ -189,7 +195,16 @@ export function replyStands({ after }: GoalReply, now: Note | undefined, goalId:
 
 /** «Отменить» — поверх записи, какая лежит сейчас. */
 export function undoReply({ act, before }: GoalReply, fresh: Note, goalId: string): Note {
-  if (act === 'planned') return withPlan(fresh, null)
+  if (act === 'planned') {
+    // Просроченное возвращается на свой день — вместе с периодом, «главным» и местом в дне.
+    const { plannedFor, plannedTo, main, order } = before
+    return {
+      ...withPlan(fresh, plannedFor),
+      ...(plannedTo !== undefined && { plannedTo }),
+      ...(main !== undefined && { main }),
+      ...(order !== undefined && { order }),
+    }
+  }
   // «Сделано» бывает и у отложенного: возвращается туда, где стояло.
   if (act === 'done') return { ...reopen(fresh), status: before.status }
   return withGoal(withKind(fresh, before.kind), goalId)

@@ -70,6 +70,12 @@ export function ageText(note: Note, today: DateStr): string {
   return `${ageSpan(age)} назад`
 }
 
+/** Возраст рядом с планом: «записано вчера» — голое «сегодня» читалось бы как день дела (Р-140). */
+export function capturedText(note: Note, today: DateStr): string {
+  const age = ageText(note, today)
+  return note.capturedOn === null ? age : `записано ${age}`
+}
+
 /** Сколько это дней словами: «5 дней», «3 недели», «2 месяца», «1 год». */
 function ageSpan(age: number): string {
   if (age < AGE_WEEKS_FROM) return days(age)
@@ -108,6 +114,11 @@ export function progressText(progress: GoalProgress): string {
 /** Отклик после записи. */
 export function savedLine(kind: NoteKind): string {
   return `Записано: ${KIND_NAMES[kind].toLowerCase()}`
+}
+
+/** Отклик на запись с «Сегодня»: списка на экране нет, и сказано, где она (Р-140). */
+export function quickLine(kind: NoteKind): string {
+  return `${savedLine(kind)} — в неразобранном`
 }
 
 /** Кнопка выполнения: у дела — «Сделано», у замысла — «Достигнут» (Р-31). У мысли её нет. */
@@ -165,7 +176,13 @@ export const PLAN_TITLE = 'План'
 export const OVERDUE_TITLE = 'С прошлых дней'
 export const AHEAD_TITLE = 'Впереди'
 export const DONE_OFF_PLAN_TITLE = 'Сделано вне плана'
-export const FROM_UNSORTED_TITLE = 'Дела из неразобранного'
+/** Чипы под полем плана — откуда взять дело (Р-140): «Из замыслов · 4». */
+export const FROM_GOALS_TITLE = 'Из замыслов'
+export const FROM_UNSORTED_TITLE = 'Из неразобранного'
+/** Блок под планом: по одному делу замысла (Р-140). */
+export const GOAL_STEPS_TITLE = 'Дальше по замыслам'
+/** Блок с полем внизу «Сегодня» (Р-140). */
+export const QUICK_TITLE = 'Записать'
 /** Кнопка возврата пункта из плана. */
 export const TO_UNSORTED = 'В неразобранное'
 /** Заголовок кнопок переноса в карточке пункта (Р-80). */

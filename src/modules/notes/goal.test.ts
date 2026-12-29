@@ -97,7 +97,8 @@ describe('раскладка экрана замысла — Р-139', () => {
   const mid = of('mid', { capturedOn: '2026-10-01' })
   const fresh = of('new', { capturedOn: '2026-11-01' })
   const undated = of('none', { capturedOn: null })
-  const board = (notes: readonly Note[], of_: Note = goal) => goalBoard(of_, [of_, ...notes])
+  const TODAY = '2026-12-28'
+  const board = (notes: readonly Note[], of_: Note = goal) => goalBoard(of_, [of_, ...notes], TODAY)
   const next = (notes: readonly Note[], of_: Note = goal) => board(notes, of_).next?.id ?? null
   /** Замысел, где кнопкой выбрано дело `mid`. */
   const chosen = withNext(goal, 'mid')
@@ -148,6 +149,22 @@ describe('раскладка экрана замысла — Р-139', () => {
     expect(next(notes)).toBe('new')
     expect(ids(board(notes).tasks)).toEqual(['old', 'mid'])
     expect(next([{ ...old, plannedFor: 'когда-то' }])).toBe('old')
+  })
+
+  it('все в плане, есть просроченное — «дальше» ближайшее с сегодняшнего дня — Р-140', () => {
+    const late = { ...old, plannedFor: '2026-12-27' }
+    expect(next([late, { ...mid, plannedFor: '2026-12-30' }, { ...fresh, plannedFor: TODAY }])).toBe('new')
+    expect(next([late, { ...mid, plannedFor: '2027-01-02' }])).toBe('mid')
+    // Период, который уже идёт, — сегодняшнее дело, а не просроченное; закончился — просрочен.
+    const span = { ...fresh, plannedFor: '2026-12-26', plannedTo: '2026-12-29' }
+    expect(next([late, span, { ...mid, plannedFor: '2026-12-29' }])).toBe('new')
+    expect(next([{ ...span, plannedTo: '2026-12-27' }, { ...mid, plannedFor: '2026-12-29' }])).toBe('mid')
+  })
+
+  it('в плане только просроченные — «дальше» то, что ждёт дольше — Р-140', () => {
+    expect(next([{ ...mid, plannedFor: '2026-12-27' }, { ...fresh, plannedFor: '2026-12-20' }])).toBe('new')
+    // Есть дело не в плане — оно, как и было.
+    expect(next([{ ...old, plannedFor: '2026-12-27' }, fresh])).toBe('new')
   })
 
   it('пусто — «дальше» нет и списки пусты; чужое, удалённое и отброшенное не видно', () => {
@@ -224,6 +241,19 @@ describe('отклик с «Отменить» на экране замысла 
     expect(replyText(make('planned', task, { ...task, plannedFor: TODAY }), 'g', TODAY)).toBe('В плане на сегодня')
     expect(replyText(make('planned', task, after), 'g', TODAY)).toBe('В плане на 28.12–30.12')
     expect(undoReply(make('planned', task, after), after, 'g')).toEqual(task)
+  })
+
+  it('просроченное на сегодня и обратно: день, период, «главное» и место — прежние — Р-140', () => {
+    const late: Note = { ...task, plannedFor: '2026-12-25', plannedTo: '2026-12-27' }
+    const main: Note = { ...task, plannedFor: '2026-12-27', main: true, order: 2 }
+    for (const before of [late, main]) {
+      const after = withPlan(before, TODAY)
+      expect(after).toEqual({ ...task, plannedFor: TODAY })
+      expect(undoReply(make('planned', before, after), { ...after, text: 'Поправлено' }, 'g')).toEqual({
+        ...before,
+        text: 'Поправлено',
+      })
+    }
   })
 
   it('«Сделать делом» и обратно: замысел тот же, правленый тем временем текст остаётся', () => {
@@ -356,8 +386,8 @@ describe('«Прикрепить» и «Открепить» — задача #6
   it('прикреплённая — на экране и уходит из другого замысла; откреплённая — без замысла', () => {
     const moved = withGoal(elsewhere, 'g')
     expect(goalIdOf(moved)).toBe('g')
-    expect(goalBoard(goal, [goal, other, moved]).next).toBe(moved)
-    expect(goalBoard(other, [goal, other, moved]).left).toBe(0)
+    expect(goalBoard(goal, [goal, other, moved], '2026-10-11').next).toBe(moved)
+    expect(goalBoard(other, [goal, other, moved], '2026-10-11').left).toBe(0)
     expect(attachable('g', [goal, moved])).toEqual([])
     const detached = withGoal(moved, null)
     expect(goalIdOf(detached)).toBeNull()

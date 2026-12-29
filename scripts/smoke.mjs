@@ -691,6 +691,8 @@ async function scenario() {
     has(start, 'Посмотреть на демо-данных?') && has(start, 'Открыть демо'),
     line(start, 'демо'),
   )
+  const bare = await run(`[...document.querySelectorAll('.goal-step, .plan-sources')].length + ' ' + document.querySelectorAll('.quick input').length`)
+  check('на пустой базе — ни «Дальше по замыслам», ни чипов, только «Записать» — Р-140', bare === '0 1', bare)
   await act(`byText('button', 'Понятно')?.click()`)
   await sleep(400)
   await reload()
@@ -1664,7 +1666,8 @@ async function planScenario() {
   await sleep(300)
 
   // ─ Дело из неразобранного — одним тапом «+».
-  await unfold('Дела из неразобранного')
+  await act(`startsWith('.plan-sources .chip', 'Из неразобранного · ')?.click()`)
+  await sleep(400)
   await press('В план на сегодня: Починить полку')
   await sleep(700)
   const picked = await block('План')
@@ -1837,6 +1840,174 @@ async function planScenario() {
   await aheadScenario()
   await doneToTimeScenario()
   await planGoalScenario()
+  await goalStepsScenario()
+}
+
+/**
+ * Вход к замыслам с «Сегодня» (Р-140): «Дальше по замыслам» — три строки из пяти
+ * замыслов, «В план» двойным касанием — одно дело, строка под пальцем на месте,
+ * «Отменить»; «+» из чипов; «Записать», «Это мысль», «Отменить»; «Дальше»
+ * с просроченным на экране замысла. Записи свои; замысел прежних сценариев уже
+ * с делом в плане — он ниже своих.
+ */
+async function goalStepsScenario() {
+  const { value, press, label, type, submit, stored } = leaving
+  const updatedAt = new Date().toISOString()
+  const today = localDay()
+  const note = (id, text, more = {}) => ({
+    id: `steps-${id}`, updatedAt, text, kind: 'task', capturedOn: today, plannedFor: null, status: 'open', ...more,
+  })
+  const goal = (id, text) => note(id, text, { kind: 'goal' })
+  const of = (id, own, text, more = {}) => note(id, text, { refs: [`note:steps-${own}`], ...more })
+  await leaving.put({
+    notes: [
+      goal('a', 'Шаг А'), of('a1', 'a', 'Шаг А: первое'),
+      goal('b', 'Шаг Б'), of('b1', 'b', 'Шаг Б: первое'), of('b2', 'b', 'Шаг Б: второе'),
+      goal('c', 'Шаг В'), of('c1', 'c', 'Шаг В: первое'),
+      goal('d', 'Шаг Г'), of('d1', 'd', 'Шаг Г: первое'),
+      goal('late', 'Шаг Д'), of('l1', 'late', 'Шаг Д: вчерашнее', { plannedFor: localDay(-1) }),
+    ],
+  })
+  const rows = async () =>
+    (await run(`[...document.querySelectorAll('.goal-step')].map((el) => el.innerText.replace(/\\s+/g, ' ').trim()).join('|')`)) ?? ''
+  const chips = () => run(`[...document.querySelectorAll('.plan-sources .chip')].map((el) => el.textContent.trim()).join('|')`)
+  const day = async (id) => (await stored('notes', `steps-${id}`)).plannedFor
+
+  // ─ Три строки, у каждой дело и замысел; «Все» — со счётом; блок — под планом, над учётом.
+  await go('/')
+  await waitFor(`document.querySelectorAll('.goal-step').length === 3`, 5000)
+  const before = await rows()
+  const all = await run(`(() => { const link = document.querySelector('.goal-steps__all'); return link ? link.textContent.trim() + ' ' + link.getAttribute('href') : '' })()`)
+  const placed = await run(`(() => {
+    const at = (el) => el ? el.getBoundingClientRect().top : NaN
+    return at(document.querySelector('.goal-step')) > at(document.querySelector('.plan__add')) &&
+      at(document.querySelector('.goal-step')) < at(document.querySelector('.quick'))
+  })()`)
+  check(
+    '«Дальше по замыслам»: три замысла из шести, просроченного нет, «Все» — на «Заметки» — Р-140',
+    before === 'Шаг А: первое Шаг А В план|Шаг Б: первое Шаг Б В план|Шаг В: первое Шаг В В план' &&
+      all === 'Все · 6 #/inbox' && placed === true,
+    `${before}; «${all}»`,
+  )
+
+  // ─ «В план» двойным касанием: план над блоком вырос, а под пальцем — та же строка.
+  const spot = JSON.parse(await run(`(() => {
+    const button = document.querySelectorAll('.goal-step')[1].querySelector('button')
+    button.scrollIntoView({ block: 'center' })
+    const rect = button.getBoundingClientRect()
+    button.click()
+    return JSON.stringify({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, top: button.closest('li').getBoundingClientRect().top })
+  })()`))
+  await sleep(200)
+  await run(`document.elementFromPoint(${spot.x}, ${spot.y})?.closest('button')?.click()`)
+  await sleep(800)
+  const put = await rows()
+  const top = await run(`document.querySelectorAll('.goal-step')[1].getBoundingClientRect().top`)
+  const putDays = [await day('a1'), await day('b1'), await day('b2'), await day('c1')]
+  check(
+    '«В план» из блока, хоть двойным касанием: в плане одно дело, строка на месте и под пальцем — Р-140',
+    put === 'Шаг А: первое Шаг А В план|Шаг Б: первое Шаг Б В плане на сегодня Отменить|Шаг В: первое Шаг В В план' &&
+      putDays.join() === `,${today},,` && Math.abs(top - spot.top) < 3,
+    `${put}; дни ${putDays.join()}; сдвиг строки ${Math.round(top - spot.top)} px`,
+  )
+
+  await label('Отменить: Шаг Б: первое')
+  await sleep(700)
+  check('«Отменить» в блоке возвращает дело, строки те же — Р-140', (await rows()) === before && (await day('b1')) === null, await rows())
+
+  // ─ Чипы: открыт один, «+» — на сегодня; дело замысла во втором списке не стоит.
+  const chipsBefore = await chips()
+  const openChip = async (title) => {
+    await act(`startsWith('.plan-sources .chip', ${JSON.stringify(title)})?.click()`)
+    await sleep(400)
+  }
+  const list = () => run(`document.querySelector('.plan-sources')?.innerText.replace(/\\s+/g, ' ') ?? ''`)
+  await openChip('Из неразобранного')
+  const unsorted = await list()
+  await openChip('Из замыслов')
+  const fromGoals = await list()
+  await act(`document.querySelector('.plan-sources [aria-label="В план на сегодня: Шаг Б: второе"]')?.click()`)
+  await sleep(800)
+  const chipsAfter = await chips()
+  const count = (text) => Number(/Из замыслов · (\d+)/.exec(text)?.[1])
+  const picked = await day('b2')
+  await openChip('Из замыслов')
+  const closed = await run(`document.querySelectorAll('.plan-sources li').length`)
+  check(
+    'чипы под полем плана: открыт один, «+» ставит на сегодня, счёт меньше, второй тап убирает — Р-140',
+    !has(unsorted, 'Шаг') && has(fromGoals, 'Шаг Б: второе записано сегодня') && picked === today &&
+      count(chipsBefore) - count(chipsAfter) === 1 && closed === 0,
+    `${chipsBefore} → ${chipsAfter}; ${picked}; осталось строк ${closed}`,
+  )
+
+  // ─ «Записать»: дело, «Это мысль» двойным касанием — мысль, а не удалённое; «Отменить».
+  const QUICK = 'input[name=quick-text]'
+  const reply = () => run(`document.querySelector('.quick .added')?.innerText.replace(/\\s+/g, ' ').trim() ?? ''`)
+  const lying = async (text) =>
+    JSON.parse(await run(`new Promise((done, fail) => {
+      const request = indexedDB.open('deluvremya')
+      request.onerror = () => fail(request.error)
+      request.onsuccess = () => {
+        const found = request.result.transaction('notes').objectStore('notes').getAll()
+        found.onsuccess = () => { request.result.close(); done(JSON.stringify(found.result.find((each) => each.text === ${JSON.stringify(text)}) ?? {})) }
+        found.onerror = () => fail(found.error)
+      }
+    })`))
+  await type(QUICK, 'Шаг: мысль на ходу')
+  await submit(QUICK)
+  const asTask = await reply()
+  const emptied = await value(QUICK)
+  const thinkAt = JSON.parse(await run(`(() => {
+    const button = document.querySelector('.quick .added button')
+    button.scrollIntoView({ block: 'center' })
+    const rect = button.getBoundingClientRect()
+    button.click()
+    return JSON.stringify({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 })
+  })()`))
+  await sleep(200)
+  await run(`document.elementFromPoint(${thinkAt.x}, ${thinkAt.y})?.closest('button')?.click()`)
+  await sleep(800)
+  const asThought = await reply()
+  const thought = await lying('Шаг: мысль на ходу')
+  await press('.quick button', 'Отменить')
+  await sleep(500)
+  const gone = await lying('Шаг: мысль на ходу')
+  check(
+    '«Записать» на «Сегодня»: дело, «Это мысль» — мысль, хоть двойным касанием; «Отменить» убирает — Р-140',
+    asTask === 'Записано: дело — в неразобранном Это мысль Отменить' && emptied === '' &&
+      asThought === 'Записано: мысль — в неразобранном Отменить' && thought.kind === 'thought' && !thought.deleted &&
+      gone.deleted === true && (await reply()) === '',
+    `«${asTask}» → «${asThought}»; ${thought.kind}; удалена ${gone.deleted}`,
+  )
+
+  // ─ Поставили записанное в план — «Отменить» под полем уже ни к чему.
+  await type(QUICK, 'Шаг: дело на ходу')
+  await submit(QUICK)
+  await openChip('Из неразобранного')
+  await act(`document.querySelector('.plan-sources [aria-label="В план на сегодня: Шаг: дело на ходу"]')?.click()`)
+  await sleep(800)
+  const stale = await reply()
+  check(
+    'записанное поставили в план — отклик с «Отменить» уходит, дело остаётся — Р-140',
+    stale === '' && (await lying('Шаг: дело на ходу')).plannedFor === today,
+    `отклик «${stale}»`,
+  )
+
+  // ─ Экран замысла: в плане только просроченное — с кнопками дня; «Отменить» возвращает его день.
+  await go('/goal/steps-late')
+  const late = await run(`document.querySelector('.goal-next')?.innerText.replace(/\\s+/g, ' ') ?? ''`)
+  await press('.goal-next button', 'На сегодня')
+  await sleep(500)
+  const moved = await day('l1')
+  await sleep(300)
+  await press('.goal-reply button', 'Отменить')
+  await sleep(500)
+  check(
+    '«Дальше» с одним просроченным: «На сегодня» и «Другой день»; «Отменить» возвращает прежний день — Р-140',
+    has(late, 'В плане на вчера') && has(late, 'На сегодня') && has(late, 'Другой день') && moved === today &&
+      (await day('l1')) === localDay(-1),
+    `«${late}»; ${moved} → ${await day('l1')}`,
+  )
 }
 
 /** Замысел в раскрытой карточке пункта плана — выбором по названию; '— без замысла —' снимает. */
@@ -4780,8 +4951,8 @@ async function nearbyScenario() {
   )
   const place = seen.titles?.indexOf('Рядом') ?? -1
   check(
-    '«Рядом» — сразу под учётом и над «Итогами и историей» — Р-127',
-    place > 0 && seen.titles[place - 1] === 'Учёт' && seen.titles[place + 1] === 'Итоги и история',
+    '«Рядом» — сразу под учётом; «Записать» — под ним, перед «Итогами и историей» — Р-127, Р-140',
+    place > 0 && seen.titles.slice(place - 1).join('|') === 'Учёт|Рядом|Записать|Итоги и история',
     seen.titles?.join(' · '),
   )
   check(
@@ -6145,7 +6316,7 @@ async function leaveScenario() {
   }
   const stored = (id) => leaving.stored('notes', `leave-${id}`)
 
-  // ─ Десять форм: открыть, набрать, «Назад».
+  // ─ Каждая форма: открыть, набрать, «Назад».
   const saveText = (selector) => () => press(selector, 'Сохранить текст')
   await leaving.checkForms([
     { name: 'запись', at: '/inbox', open: async () => {}, field: 'textarea[name=text]', text: 'Уход: мысль' },
@@ -6154,6 +6325,7 @@ async function leaveScenario() {
       field: 'textarea[name=note-text]', text: 'Уход: заметка дополнена', save: saveText('.note__card button'),
     },
     { name: '«Добавить в план»', at: '/', open: async () => {}, field: 'input[name=plan-text]', text: 'Уход: добавлено' },
+    { name: '«Записать» на «Сегодня»', at: '/', open: async () => {}, field: 'input[name=quick-text]', text: 'Уход: на ходу' },
     {
       name: 'дело на день во «Впереди»', at: '/',
       open: async () => {
@@ -6971,9 +7143,9 @@ async function midnightScenario() {
   const waiting = await main()
   // Кнопка категории пишет туда же, куда сказано в подписи; форму не трогает.
   const known = new Set((await blocks()).map((each) => each.id))
-  await run(`document.querySelector('button.preset').click()`)
+  await run(`document.querySelector(${JSON.stringify(LINE)}).closest('section').querySelector('button.preset').click()`)
   await sleep(700)
-  const tapped = (await blocks()).find((each) => !known.has(each.id))
+  const tapped= (await blocks()).find((each) => !known.has(each.id))
   await submit(BED)
   const marked = await main()
   const [mark, nextMark] = [await stored('sleep', `sleep:${day}`), await stored('sleep', `sleep:${next}`)]

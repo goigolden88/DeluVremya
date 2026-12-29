@@ -106,6 +106,11 @@ const SCREENS = [
   { name: 'today-stuck-goal', route: '/', stuck: 'goal' },
   // Замысел в строке плана и в карточке пункта (Р-138), см. `planGoalScreen`.
   { name: 'today-plan-goal', route: '/', planGoal: true },
+  // Вход к замыслам с «Сегодня» (Р-140): десять замыслов по пять дел, после «В план» и записи, раскрытые чипы, см. `stepsScreen`.
+  { name: 'today-steps', route: '/', steps: 'full' },
+  { name: 'today-steps-put', route: '/', steps: 'put' },
+  { name: 'today-steps-goals', route: '/', steps: 'goals' },
+  { name: 'today-steps-unsorted', route: '/', steps: 'unsorted' },
   // Экран замысла (Р-139): полный, пустой, после «На сегодня», с карточкой, достигнутый, см. `goalScreen`.
   { name: 'goal-full', route: null, goalState: 'full' },
   { name: 'goal-empty', route: null, goalState: 'empty' },
@@ -1172,6 +1177,91 @@ async function planGoalScreen({ name, route }) {
 }
 
 /**
+ * Вход к замыслам с «Сегодня» (Р-140): десять замыслов по пять дел, у первого дело
+ * и название длинные. `full` — как открылся, `put` — «В план» у первого и запись
+ * с раскрытым откликом, `goals` и `unsorted` — раскрытый чип. Сверх общего замера:
+ * всё нажимаемое — под палец, кнопка справа не сжата и не налезает на текст,
+ * чипы на 320 px — в две строки. Записи за собой убирает.
+ */
+async function stepsScreen({ name, route, steps }) {
+  place = name
+  await resize(WIDTHS[1])
+  const note = (id, text, capturedOn, more = {}) => ({
+    id: `01SHOTSST${id}`, updatedAt: '2026-10-15T08:00:00.000Z', text, kind: 'task', capturedOn, plannedFor: null, status: 'open', ...more,
+  })
+  const names = [
+    'Подготовиться к международному экзамену по испанскому и сдать его с запасом', 'Мастерская на балконе', 'Байкал летом',
+    'Дача', 'Гитара', 'Архив фотографий', 'Полумарафон', 'Книга рецептов', 'Свой сайт', 'Машина',
+  ]
+  const long = 'Договориться с преподавателем о пробном занятии и выбрать учебник, по которому заниматься до весны'
+  const notes = [
+    ...names.flatMap((title, g) => [
+      note(`G${g}`, title, '2026-10-01', { kind: 'goal' }),
+      ...Array.from({ length: 5 }, (_, t) =>
+        note(`G${g}T${t}`, g === 0 && t === 0 ? long : `Шаг ${t + 1}: ${title.split(' ')[0].toLowerCase()}`, `2026-10-${14 - g}`, { refs: [`note:01SHOTSSTG${g}`] })),
+    ]),
+    note('F1', 'Разобрать антресоль и отвезти в благотворительный магазин всё, чем не пользовались больше года', '2026-09-20'),
+  ]
+  const inBase = (body) => run(`new Promise((done, fail) => {
+    const request = indexedDB.open('deluvremya-demo')
+    request.onerror = () => fail(request.error)
+    request.onsuccess = () => {
+      const tx = request.result.transaction('notes', 'readwrite')
+      for (const each of ${JSON.stringify(notes)}) ${body}
+      tx.oncomplete = () => { request.result.close(); done(true) }
+      tx.onerror = () => fail(tx.error)
+    }
+  })`)
+  await inBase(`tx.objectStore('notes').put(each)`)
+  await go('/help')
+  await go(route)
+  if (steps === 'put') {
+    await press('.goal-step button', 'В план')
+    await run(`(() => {
+      const field = document.querySelector('input[name=quick-text]')
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, 'Спросить у соседа про дрель')
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })()`)
+    await quiet()
+    await press('.quick button', 'Записать')
+  }
+  if (steps === 'goals') await press('.plan-sources .chip', 'Из замыслов')
+  if (steps === 'unsorted') await press('.plan-sources .chip', 'Из неразобранного')
+  const text = await run(`document.querySelector('#root').innerText.replace(/\\u00A0/g, ' ')`)
+  const expected = {
+    full: ['Дальше по замыслам', 'Все · ', 'Из замыслов · '],
+    put: ['В плане на сегодня', 'Записано: дело — в неразобранном', 'Это мысль'],
+    goals: ['Полумарафон', 'записано вчера'],
+    unsorted: ['Разобрать антресоль', 'записано 3 недели назад'],
+  }
+  for (const part of expected[steps]) if (!shown(text, part)) problem(`нет «${part}»`)
+  const count = await run(`document.querySelectorAll('.goal-step').length`)
+  if (count !== 3) problem(`строк в «Дальше по замыслам» — ${count}, а не 3`)
+  await pass(name, 'open', [320])
+  await touchable(name, '.goal-step a, .goal-step button, .goal-steps__all, .plan-sources button, .quick button, .quick input')
+  for (const size of WIDTHS) {
+    place = `${name}, ${size.width} px`
+    await resize(size)
+    await quiet()
+    const bad = await run(`[...document.querySelectorAll('.goal-step .goal-row, .plan-sources .goal-row')].flatMap((row) => {
+      const main = row.querySelector('.pick-row__main').getBoundingClientRect()
+      const button = row.querySelector('button')
+      if (!button) return []
+      const side = button.getBoundingClientRect()
+      return side.left < main.right - 0.5 || side.height > 50 || side.right > row.getBoundingClientRect().right + 0.5 || main.width < 120
+        ? [row.innerText.slice(0, 40)] : []
+    }).join('; ')`)
+    if (bad) problem(`кнопка справа сжата, вылезла или налезла на текст — ${bad}`)
+    const lines = await run(`new Set([...document.querySelectorAll('.plan-sources .chip')].map((el) => Math.round(el.getBoundingClientRect().top))).size`)
+    if (size.width === 320 && lines !== 2) problem(`чипы на 320 px — строк ${lines}, а не 2`)
+  }
+  // Записанное с «Сегодня» — со своим id: убирается его же «Отменить».
+  if (steps === 'put') await press('.quick .added button', 'Отменить')
+  await inBase(`tx.objectStore('notes').delete(each.id)`)
+  await go('/help')
+}
+
+/**
  * Экран замысла (Р-139). `full` — длинные дела, мысль, повтор, сделанного больше
  * показанного, отложенное; `empty` — одно название; `planned` — после «На сегодня»;
  * `card` — раскрытая карточка дела; `reached` — достигнут с незакрытыми делами.
@@ -1647,8 +1737,8 @@ async function scenario(url) {
   const goal = chosen.some(({ route, goalState }) => route === null && !goalState) ? await findGoal() : null
 
   for (const view of VIEWS) {
-    for (const { name, route, bell, fold, work, done, draft, held, heldMain, edited, card, past, stuck, planGoal, goalState, ahead, shifts, yearly, measure } of chosen) {
-      if (bell || work || done || draft || held || heldMain || edited || card || past || stuck || planGoal || goalState || ahead || shifts || yearly ||measure !== undefined || (fold && view === 'all')) continue
+    for (const { name, route, bell, fold, work, done, draft, held, heldMain, edited, card, past, stuck, planGoal, steps, goalState, ahead, shifts, yearly, measure } of chosen) {
+      if (bell || work || done || draft || held || heldMain || edited || card || past || stuck || planGoal || steps || goalState || ahead || shifts || yearly ||measure !== undefined || (fold && view === 'all')) continue
       place = `${name}, ${view}`
       await resize(WIDTHS[1])
       await go(route ?? goal)
@@ -1678,6 +1768,7 @@ async function scenario(url) {
   for (const each of chosen) if (each.past) await pastScreen(each)
   for (const each of chosen) if (each.stuck) await stuckScreen(each)
   for (const each of chosen) if (each.planGoal) await planGoalScreen(each)
+  for (const each of chosen) if (each.steps) await stepsScreen(each)
   for (const each of chosen) if (each.goalState) await goalScreen(each)
   for (const each of chosen) if (each.ahead) await aheadScreen(each)
   const shifted = chosen.filter(({ shifts }) => shifts)

@@ -365,6 +365,52 @@
   overflow-wrap: anywhere;
 }
 
+/* Дело с подписью и кнопкой справа (Р-140): «Дальше по замыслам» и списки под полем
+   плана. Текст переносится, кнопка — нет. */
+.pick-row__main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 6px 0;
+}
+
+.pick-row__text {
+  font-size: 15px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Название замысла — ссылка под палец: отступ строки снизу ей не нужен. */
+.goal-step .pick-row__main {
+  padding-bottom: 0;
+}
+
+.goal-step__goal,
+.goal-steps__all {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  min-width: 44px;
+  min-height: 44px;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Чипы, откуда взять дело (Р-140): под палец, на узком экране — в две строки. */
+.plan-sources {
+  margin-bottom: 8px;
+}
+
+.plan-sources .chip {
+  min-height: 44px;
+}
+
+.plan-sources__goal {
+  margin-top: 12px;
+}
+
 .goal-add,
 .goal-think,
 .goal-more,

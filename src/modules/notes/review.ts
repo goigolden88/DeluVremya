@@ -73,7 +73,8 @@ export type StuckGoal = {
   since: DateStr | null
 }
 
-function lastMove(goal: Note, notes: readonly Note[]): DateStr | null {
+/** Последнее движение замысла — `StuckGoal.since`. По нему же стоит «Дальше по замыслам» на «Сегодня». */
+export function lastMove(goal: Note, notes: readonly Note[]): DateStr | null {
   const dates = [
     goal.capturedOn,
     ...tasksOfGoal(goal.id, notes).flatMap((task) => [task.capturedOn, task.doneOn ?? null]),
