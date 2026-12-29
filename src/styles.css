@@ -1031,6 +1031,23 @@
   min-height: 44px;
 }
 
+/* «Рассказать ИИ» под формой записи (Р-147) — к ней вплотную, а от полок — как сама форма. */
+.tell-ai {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  margin-bottom: 16px;
+}
+
+.block:has(+ .tell-ai) {
+  margin-bottom: 4px;
+}
+
+/* Сюда прокручивает та же ссылка: над строкой остаётся место заголовку раздела. */
+.import-intro {
+  scroll-margin-top: 4.5rem;
+}
+
 .tblock {
   display: flex;
   align-items: center;

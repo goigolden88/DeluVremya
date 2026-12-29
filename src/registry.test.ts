@@ -50,6 +50,29 @@ describe('импорт записей', () => {
     expect(prompt).not.toContain('Дневники')
   })
 
+  it('промпт зовёт рассказать планы, называет день недели и различает период и повтор — Р-147', () => {
+    const prompt = importPrompt('2026-09-13')
+    expect(prompt).toContain('планы своими словами')
+    expect(prompt).toContain('рассказать своими словами, что и когда предстоит')
+    expect(prompt).toContain('Сегодня — воскресенье, 13 сентября: от него считай «завтра», «в пятницу», «через неделю»')
+    expect(prompt).toContain('«до пятницы сдать отчёт» — "day" сегодня, "to" пятница')
+    expect(prompt).toContain('«с 1 по 10 марта поливать рассаду» — это повтор')
+    expect(prompt).toContain('времени суток у плана нет')
+  })
+
+  it('пример в самом промпте — и на другой день — проходит проверку; повтор, период и день в нём есть', () => {
+    for (const day of ['2026-09-13', '2027-12-31']) {
+      const prompt = importPrompt(day)
+      const text = prompt.slice(prompt.indexOf('Пример файла:'), prompt.indexOf('Мои данные:'))
+      const plan = planImport(text, empty(), { ...ctx(), now: `${day}T10:00:00.000Z` })
+      expect(plan.issues).toEqual([])
+      const notes = plan.writes.notes ?? []
+      expect(notes.some((note) => note.repeat !== undefined)).toBe(true)
+      expect(notes.some((note) => note.plannedTo !== undefined)).toBe(true)
+      expect(notes.some((note) => note.plannedFor !== null && note.plannedTo === undefined)).toBe(true)
+    }
+  })
+
   it('промпт без личных занятий: уезжает к любому, кто открыл приложение', () => {
     const prompt = importPrompt('2026-09-13').toLowerCase()
     for (const word of ['ютуб', 'шахмат', 'покер']) expect(prompt).not.toContain(word)

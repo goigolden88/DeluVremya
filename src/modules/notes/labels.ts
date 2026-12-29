@@ -15,13 +15,13 @@ import {
   type DateStr,
   type Period,
 } from '../../shared/core/dates.ts'
-import type { Note, NoteKind } from '../../app/model.ts'
+import type { Note, NoteKind, NoteRepeat } from '../../app/model.ts'
 import { quoted } from '../../ui/screenNames.ts'
 import type { Done, DoneLine, GoalMove } from './goalPeriod.ts'
 import { ageDays, type GoalProgress } from './inbox.ts'
 import type { PlanFact, Repeat } from './period.ts'
 import { spanEnd, type PlanLoad, type Realism } from './plan.ts'
-import { WEEKDAY_NAMES, weekdayOf, type WeekAhead } from './repeat.ts'
+import { everyText, WEEKDAY_NAMES, weekdayOf, type WeekAhead } from './repeat.ts'
 import { ASK_AGAIN_WEEKS, PAST_WEEKS } from './review.ts'
 
 /** Вид записи на переключателе и в карточке (Р-13, Р-31). */
@@ -383,7 +383,11 @@ export function repeatPartText({ text, times }: RepeatLine, number: number): str
 function repeatPartName({ line, numbers }: RepeatPart): string {
   const short = { ...line, text: shortText(line.text) }
   if (numbers.length < line.times) return numbers.map((number) => repeatPartText(short, number)).join(', ')
-  return line.times === 1 ? short.text : `${short.text} — ${counted(line.times, ['раз', 'раза', 'раз'])} в день`
+  return line.times === 1 ? short.text : `${short.text} — ${timesText(line.times)}`
+}
+
+function timesText(times: number): string {
+  return `${counted(times, ['раз', 'раза', 'раз'])} в день`
 }
 
 export function repeatCount({ add }: RepeatDraft): number {
@@ -408,6 +412,43 @@ export function repeatTooManyText(count: number, limit: number): string {
 /** Отклик на пачку; `goal` — замысел, к которому она легла. */
 export function repeatedText(count: number, goal: Note | null): string {
   return `Поставлено повторов — ${count}${goal === null ? '' : ` ${goalLine(goal)}`}`
+}
+
+// ─── Планы от ИИ (Р-147) ───────────────────────────────────────────────────
+
+/** Ссылка под формой записи на «Импорт записей». */
+export const TELL_AI = 'Рассказать ИИ — встанет в план'
+
+/** «02.01»; год и дальше — с годом: иначе ошибку ИИ в годе в сводке не увидеть. */
+function importedShort(day: DateStr, today: DateStr): string {
+  const full = formatDate(day)
+  return Math.abs(daysBetween(today, day)) < AGE_YEARS_FROM ? full.slice(0, 5) : full
+}
+
+/** Когда встанет дело: «02.01», на период — «30.12–05.01». */
+export function importedDayText(day: DateStr, to: DateStr | null, today: DateStr): string {
+  return [day, ...(to === null || to === day ? [] : [to])].map((each) => importedShort(each, today)).join('–')
+}
+
+/** Правило в сводке: «каждый день, 30.12–05.01», без последнего дня — «каждый пн, с 30.12». */
+export function importedRuleText(rule: NoteRepeat, today: DateStr): string {
+  const span =
+    rule.until === undefined ? `с ${importedShort(rule.from, today)}` : importedDayText(rule.from, rule.until, today)
+  return `${everyText(rule)}, ${span}`
+}
+
+/** «„Покормить кошку“ 3 раза в день»; часть уже есть — «„Покормить кошку“ — 2, 3 из 3». */
+export function importedRepeatName({ line, numbers }: RepeatPart): string {
+  const name = `«${shortText(line.text)}»`
+  if (line.times === 1) return name
+  if (numbers.length < line.times) return `${name} — ${numbers.join(', ')} из ${line.times}`
+  return `${name} ${timesText(line.times)}`
+}
+
+/** Названного замысла нет — или их несколько: дело встаёт без него. */
+export function noGoalText(name: string, found: number): string {
+  const reason = found === 0 ? `замысла «${shortText(name)}» в работе нет` : `замыслов «${shortText(name)}» в работе ${found}`
+  return `${reason} — будет без замысла`
 }
 
 // ─── План дня (Р-33) ───────────────────────────────────────────────────────

@@ -443,7 +443,7 @@ describe('промпт импорта', () => {
   it('свои правила — первыми, общие ядра — следом, нумерация сплошная', () => {
     const prompt = importing.buildPrompt([], '2026-09-24')
     expect(prompt).toContain('приложение «Делу Время»')
-    expect(prompt).toContain('таблицы учёта времени, заметки или скриншоты из других сервисов')
+    expect(prompt).toContain('таблицы учёта времени, заметки или скриншоты из других сервисов, планы своими словами')
     expect(prompt).toContain('2. Даты — ГГГГ-ММ-ДД.')
     expect(prompt).toContain('пиши ГГГГ-ММ, без выдуманного числа')
     expect(prompt).toContain('3. Время — в минутах')
