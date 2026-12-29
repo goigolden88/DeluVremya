@@ -66,6 +66,11 @@ const SCREENS = [
   { name: 'measure-remind-only', route: '/', bell: true, remindOnly: { from: '2026-10-05', expect: 'О пустом дне сейчас молчит: стоит' } },
   { name: 'help', route: '/help' },
   { name: 'ai', route: '/ai' },
+  // Планы от ИИ (Р-147) — не в демо: импорта там нет. Ссылка, раздел по ней, сводка, план, см. `tellAiScreen`.
+  { name: 'plans-link', route: '/inbox', tellAi: 'link' },
+  { name: 'plans-import', route: '/settings', tellAi: 'import' },
+  { name: 'plans-summary', route: '/settings', tellAi: 'summary' },
+  { name: 'plans-today', route: '/', tellAi: 'today' },
   // Прогноз, дело в план и минуты в учёт (Р-124): после чужих экранов, см. `workScreen`.
   { name: 'productivity-forecast', route: '/productivity', work: 'forecast' },
   { name: 'productivity-planned', route: '/productivity', work: 'planned' },
@@ -486,6 +491,79 @@ async function remindOnlyScreen(url, { name, route, remindOnly: { from, press: l
   await touchable(name, '.remind-only button')
   await send('Page.removeScriptToEvaluateOnNewDocument', { identifier })
   await send('Browser.resetPermissions')
+}
+
+/** Ответ ИИ для снимков: три кормления, длинное дело на период, прошедший день и незнакомый замысел. */
+const AI_ANSWER = {
+  format: 'deluvremya-import',
+  version: 1,
+  notes: [
+    { text: 'Покормить кошку', repeat: { every: 'days', from: '2026-10-15', until: '2026-10-21' }, times: 3 },
+    { text: 'Убрать туалет', repeat: { every: 'days', from: '2026-10-15', until: '2026-10-21' } },
+    { text: 'К врачу в десять', day: '2026-10-19', estimate: 60, goal: 'Здоровье' },
+    { text: 'Сдать отчёт по командировке в бухгалтерию', day: '2026-10-15', to: '2026-10-16' },
+    { text: 'Забрать посылку', day: '2026-10-14' },
+  ],
+}
+
+/**
+ * Планы от ИИ (Р-147) — в своей базе, до входа в демо. `link` — ссылка под формой записи,
+ * `import` — раздел, раскрытый ею, `summary` — сводка ответа, `today` — загруженное в плане.
+ * Сверх общего замера: ссылка под палец и ни на что не налезает, раздел стоит в окне.
+ */
+async function tellAiScreen(url, { name, route, tellAi }) {
+  place = name
+  await resize(WIDTHS[1])
+  await send('Page.navigate', { url: `${url}#/` })
+  await quiet()
+  await go('/inbox')
+  if (tellAi === 'link') {
+    await pass(name, 'open', [320])
+    await touchable(name, '.tell-ai')
+    return
+  }
+  await run(`document.querySelector('.tell-ai').click()`)
+  await quiet()
+  if (tellAi === 'import') {
+    for (const size of WIDTHS) {
+      place = `${name}, ${size.width} px`
+      await resize(size)
+      await go('/inbox')
+      await run(`document.querySelector('.tell-ai').click()`)
+      await quiet()
+      const top = await run(`Math.round([...document.querySelectorAll('.fold__btn')]
+        .find((el) => el.textContent.trim() === 'Импорт записей').getBoundingClientRect().top)`)
+      if (!(top >= 0 && top < size.height / 2)) problem(`«Импорт записей» не на виду: верх на ${top} px`)
+    }
+    await pass(name, 'open', [320])
+    return
+  }
+  await run(`(() => {
+    const el = document.querySelector('.import__text')
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, ${JSON.stringify(JSON.stringify(AI_ANSWER))})
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+  })()`)
+  await quiet()
+  await press('.import button', 'Разобрать')
+  const expectText = async (parts) => {
+    const text = await run(`document.querySelector('#root').innerText.replace(/\\u00A0/g, ' ')`)
+    for (const part of parts) if (!shown(text, part)) problem(`нет «${part}»`)
+  }
+  if (tellAi === 'summary') {
+    await expectText([
+      'Добавится: 2 дела в план, 4 повтора',
+      '«Покормить кошку» 3 раза в день: каждый день, 15.10–21.10',
+      'замысла «Здоровье» в работе нет — будет без замысла',
+      'день 2026-10-14 уже прошёл',
+    ])
+    await pass(name, 'open', [320])
+    await press('.import__plan button', 'Отмена')
+    return
+  }
+  await press('.import__plan button', 'Загрузить')
+  await go(route)
+  await expectText(['Покормить кошку · 3 из 3', 'Сдать отчёт по командировке в бухгалтерию'])
+  await pass(name, 'open')
 }
 
 /** Вход в демо — из настроек, как в прогоне. */
@@ -2271,6 +2349,7 @@ async function scenario(url) {
   for (const each of chosen) {
     if (each.remindOnly) await remindOnlyScreen(url, each)
     else if (each.bell) await bellScreen(url, each.name)
+    else if (each.tellAi) await tellAiScreen(url, each)
   }
   await resize(WIDTHS[1])
 
@@ -2279,8 +2358,8 @@ async function scenario(url) {
   const goal = chosen.some(({ route, goalState, listState, place }) => route === null && !goalState && !listState && !place) ? await findGoal() : null
 
   for (const view of VIEWS) {
-    for (const { name, route, bell, fold, work, done, draft, held, heldMain, edited, card, past, stuck, planGoal, steps, goalState, listState, place: placed, batch, shelves, donePeriod, ahead, shifts, yearly, measure } of chosen) {
-      if (bell || work || done || draft || held || heldMain || edited || card || past || stuck || planGoal || steps || goalState || listState || placed || batch || shelves || donePeriod || ahead || shifts || yearly ||measure !== undefined || (fold && view === 'all')) continue
+    for (const { name, route, bell, tellAi, fold, work, done, draft, held, heldMain, edited, card, past, stuck, planGoal, steps, goalState, listState, place: placed, batch, shelves, donePeriod, ahead, shifts, yearly, measure } of chosen) {
+      if (bell || tellAi || work || done || draft || held || heldMain || edited || card || past || stuck || planGoal || steps || goalState || listState || placed || batch || shelves || donePeriod || ahead || shifts || yearly ||measure !== undefined || (fold && view === 'all')) continue
       place = `${name}, ${view}`
       await resize(WIDTHS[1])
       await go(route ?? goal)
