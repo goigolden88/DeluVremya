@@ -7,9 +7,9 @@ import { differs } from '../../shared/ui/leave.ts'
 import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
 import { Card, type Cards } from '../../ui/card.ts'
 import { goalLink, goalTitle, type GoalPick } from './goal.ts'
-import { listLink, markDone, reopen, withGoal } from './inbox.ts'
-import { deleteConfirm, durationText, firstLine, MOVE_TITLE, shortText, SPAN_ERROR, spanText, TO_LIST, TO_UNSORTED } from './labels.ts'
-import { listName, type Trip } from './list.ts'
+import { listLink, markDone, reopen, withGoal, withList } from './inbox.ts'
+import { deleteConfirm, durationText, firstLine, listLine, MOVE_TITLE, shortText, SPAN_ERROR, spanText, UNPLAN } from './labels.ts'
+import { listName, type ListPick, type Trip } from './list.ts'
 import { NoteText, useNoteText } from './NoteText.tsx'
 import { changesList, ESTIMATE_CHOICES, readEstimate, spanEnd, withEstimate, withPlan, withSpan } from './plan.ts'
 import { patternIdOf } from './repeat.ts'
@@ -87,15 +87,64 @@ export function GoalField({
   )
 }
 
-/** Замысел пункта в строке — ссылкой на его экран (Р-138). Обрезан стилями, целиком — в подсказке. */
-export function GoalLine({ goal }: { goal: Note }) {
-  const title = goalTitle(goal)
+/**
+ * Поле «Список» (Р-143) — рядом с «Замыслом» и от него отдельно: одно другого не
+ * снимает. Списков нет или это не дело — поля нет.
+ */
+export function ListField({
+  name,
+  pick: { list, choices },
+  onPick,
+}: {
+  name: string
+  pick: ListPick
+  onPick: (listId: string | null) => void
+}) {
+  if (choices.length === 0) return null
   return (
-    <span className="plan-item__goal">
-      <Link className="note__meta" to={goalLink(goal.id)} title={title} aria-label={`Замысел: ${title}`}>
-        <span>{title}</span>
-      </Link>
-    </span>
+    <label className="field">
+      <span>Список</span>
+      <select name={name} value={list?.id ?? ''} onChange={(event) => onPick(event.target.value || null)}>
+        <option value="">— без списка —</option>
+        {choices.map((each) => (
+          <option key={each.id} value={each.id}>
+            {listName(each)}
+          </option>
+        ))}
+      </select>
+    </label>
+  )
+}
+
+/**
+ * Где ещё стоит дело — ссылками под его текстом (Р-138, Р-143): «Мастерская · в списке
+ * „Покупки“». Название замысла обрезано стилями, целиком — в подсказке. Экран замысла
+ * не называет замысел, экран списка — список: там это `null`.
+ */
+export function Places({ goal, list }: { goal: Note | null; list: Note | null }) {
+  const title = goal === null ? '' : goalTitle(goal)
+  return (
+    <>
+      {goal !== null && (
+        <span className={list === null ? 'plan-item__goal' : 'plan-item__goal plan-item__goal--more'}>
+          <Link className="note__meta" to={goalLink(goal.id)} title={title} aria-label={`Замысел: ${title}`}>
+            <span>{title}</span>
+          </Link>
+          {list !== null && (
+            <span className="muted note__meta" aria-hidden="true">
+              ·
+            </span>
+          )}
+        </span>
+      )}
+      {list !== null && (
+        <span className="plan-item__list">
+          <Link className="note__meta" to={listLink(list.id)}>
+            {listLine(listName(list))}
+          </Link>
+        </span>
+      )}
+    </>
   )
 }
 
@@ -111,20 +160,18 @@ function TripLine({ trip: { list, left } }: { trip: Trip }) {
 }
 
 /**
- * Перенос пункта (Р-80): на завтра, любой день или обратно в неразобранное, а пункт
- * списка — в список (Р-141). Одни и те же кнопки — под ↷ в строке и в карточке пункта.
+ * Перенос пункта (Р-80): на завтра, любой день или из плана — в неразобранное, к своему
+ * замыслу или списку (Р-143). Одни и те же кнопки — под ↷ в строке и в карточке пункта.
  */
 function MoveButtons({
   note,
   today,
-  listed,
   ask,
   onError,
   onMoved,
 }: {
   note: Note
   today: DateStr
-  listed: boolean
   /** Перенос уносит карточку пункта: набранное в ней — сначала вопрос (Р-132). */
   ask: (go: () => void) => void
   onError: (message: string) => void
@@ -144,7 +191,7 @@ function MoveButtons({
       <PlanButtons note={note} today={today} onMove={(day) => ask(() => void move(day))} />
       <div className="row row--wrap">
         <button type="button" className="btn" onClick={() => ask(() => void move(null))}>
-          {listed ? TO_LIST : TO_UNSORTED}
+          {UNPLAN}
         </button>
       </div>
     </div>
@@ -180,8 +227,8 @@ type RowProps = {
   pattern?: Note | null
   /** Замысел пункта — в строке ссылкой, в карточке выбором (Р-138). */
   pick: GoalPick
-  /** Стоит ли дело в живом списке: из плана оно вернётся туда, а не в неразобранное (Р-141). */
-  listed: boolean
+  /** Список дела — так же: ссылкой и выбором (Р-143). */
+  lists: ListPick
   /** Дело «весь список»: какой это список и сколько в нём осталось (Р-142). */
   trip?: Trip | null
   /** «Сделано» поставлено или снято и записано — галочкой или в карточке; `note` — какой стала (Р-119). */
@@ -211,7 +258,7 @@ export function PlanRow({
   place,
   pattern = null,
   pick,
-  listed,
+  lists,
   trip = null,
   onMarked,
   below,
@@ -277,13 +324,13 @@ export function PlanRow({
           </button>
         )}
       </div>
-      {pick.goal === null && trip === null ? (
+      {pick.goal === null && lists.list === null && trip === null ? (
         line && <span className="muted note__meta">{line}</span>
       ) : (
         <div className={check && !line ? 'plan-item__under plan-item__under--text' : 'plan-item__under'}>
           {line && <span className="muted note__meta">{line}</span>}
           {trip !== null && <TripLine trip={trip} />}
-          {pick.goal !== null && <GoalLine goal={pick.goal} />}
+          <Places goal={pick.goal} list={lists.list} />
         </div>
       )}
       {below}
@@ -292,7 +339,6 @@ export function PlanRow({
         <MoveButtons
           note={note}
           today={today}
-          listed={listed}
           ask={ask}
           onError={onError}
           onMoved={() => setMoving(false)}
@@ -307,7 +353,7 @@ export function PlanRow({
             place={place}
             pattern={pattern}
             pick={pick}
-            listed={listed}
+            lists={lists}
             cards={cards}
             onClose={onClose}
             onError={onError}
@@ -320,7 +366,7 @@ export function PlanRow({
 }
 
 /**
- * Карточка пункта: текст, замысел, оценка, другой день, возврат в неразобранное,
+ * Карточка пункта: текст, замысел и список, оценка, другой день, «Убрать из плана»,
  * «Повторять» — или, у пункта повтора, откуда он (Р-107), — «Сделано»,
  * где в строке нет галочки, и «Удалить». Пишется своё поле поверх свежей
  * записи (Р-135). Общая для «Сегодня», экрана замысла и экрана списка.
@@ -332,7 +378,7 @@ export function PlanCard({
   place,
   pattern,
   pick,
-  listed,
+  lists,
   cards,
   onClose,
   onError,
@@ -346,14 +392,14 @@ export function PlanCard({
   place?: Place | undefined
   pattern: Note | null
   pick: GoalPick
-  listed: boolean
+  lists: ListPick
   cards: Cards
   onClose: () => void
   onError: (message: string) => void
   onMarked?: ((note: Note) => void) | undefined
   /**
-   * Смена замысла уводит дело со списка — пишет её сам экран (Р-139): `true` — взял
-   * на себя. Нет — пишет карточка: план замысел не меняет.
+   * Смена замысла или списка уводит дело с экрана — пишет её сам экран (Р-139, Р-143):
+   * `true` — взял на себя. Нет — пишет карточка: место в плане от них не зависит.
    */
   onRelink?: (change: (note: Note) => Note) => boolean
   /** Свои кнопки экрана — рядом с «Удалить». */
@@ -392,8 +438,7 @@ export function PlanCard({
     }
   }
 
-  function relink(id: string | null) {
-    const change = (each: Note) => withGoal(each, id)
+  function relink(change: (each: Note) => Note) {
     if (!onRelink?.(change)) void text.touch(change)
   }
 
@@ -414,8 +459,9 @@ export function PlanCard({
     <div className="form plan-card">
       <NoteText form={text} name="plan-note-text" rows={2} />
 
-      {/* В плане замысел списка не меняет, и вопроса о набранном нет. Пункт повтора — только он сам (Р-138). */}
-      <GoalField name="plan-goal" pick={pick} onPick={relink} />
+      {/* Место в плане от них не зависит, и вопроса о набранном нет. Пункт повтора — только он сам (Р-138). */}
+      <GoalField name="plan-goal" pick={pick} onPick={(id) => relink((each) => withGoal(each, id))} />
+      <ListField name="plan-list" pick={lists} onPick={(id) => relink((each) => withList(each, id))} />
 
       {/* Оценка необязательна: без неё пункт просто не входит в сумму (Р-35). */}
       <div className="chips" role="group" aria-label="Оценка">
@@ -501,7 +547,7 @@ export function PlanCard({
       {isOpen && (
         <>
           <span className="plan__label">{MOVE_TITLE}</span>
-          <MoveButtons note={note} today={today} listed={listed} ask={cards.ask} onError={onError} />
+          <MoveButtons note={note} today={today} ask={cards.ask} onError={onError} />
         </>
       )}
 

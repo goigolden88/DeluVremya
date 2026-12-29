@@ -111,9 +111,18 @@ export function progressText(progress: GoalProgress): string {
   return progress.thoughts > 0 ? `${tasks} · мыслей ${progress.thoughts}` : tasks
 }
 
-/** Отклик после записи. */
-export function savedLine(kind: NoteKind): string {
-  return `Записано: ${KIND_NAMES[kind].toLowerCase()}`
+/** Отклик после записи; `goal` — замысел, к которому она легла (Р-143). */
+export function savedLine(kind: NoteKind, goal: Note | null = null): string {
+  return `Записано: ${KIND_NAMES[kind].toLowerCase()}${goal === null ? '' : ` ${goalLine(goal)}`}`
+}
+
+/** «Куда» при записи на «Заметках» (Р-143): поле и то, что стоит в нём само. */
+export const PLACE_LABEL = 'Куда'
+export const PLACE_LATER = 'разобрать потом'
+
+/** Отклик на запись в список: «Записано 3 в список „Покупки“». */
+export function savedToList(count: number, name: string): string {
+  return `Записано ${count} в список «${name}»`
 }
 
 /** Отклик на запись с «Сегодня»: списка на экране нет, и сказано, где она (Р-140). */
@@ -179,12 +188,15 @@ export const LIST_HINT = 'Через запятую или с новой стр�
 /** Не делить набранное — и обратно. */
 export const WHOLE_LABEL = 'Одним пунктом'
 export const SPLIT_LABEL = 'По отдельности'
-/** Возврат из плана у пункта списка: в неразобранное он не попадёт. */
-export const TO_LIST = 'Вернуть в список'
 
 /** Подпись дела: «в списке „Покупки“». */
 export function listLine(name: string): string {
   return `в списке «${name}»`
+}
+
+/** Отклик, когда дело ушло с экрана, сменив список в карточке (Р-143). Null — теперь без списка. */
+export function relistedLine(name: string | null): string {
+  return name === null ? 'Убрано из списка' : `Теперь ${listLine(name)}`
 }
 
 /** Под названием списка. Пустой и весь сделанный названы словами, а не нулём. */
@@ -254,13 +266,14 @@ export const AHEAD_TITLE = 'Впереди'
 export const DONE_OFF_PLAN_TITLE = 'Сделано вне плана'
 /** Чипы под полем плана — откуда взять дело (Р-140): «Из замыслов · 4». */
 export const FROM_GOALS_TITLE = 'Из замыслов'
+export const FROM_LISTS_TITLE = 'Из списков'
 export const FROM_UNSORTED_TITLE = 'Из неразобранного'
 /** Блок под планом: по одному делу замысла (Р-140). */
 export const GOAL_STEPS_TITLE = 'Дальше по замыслам'
 /** Блок с полем внизу «Сегодня» (Р-140). */
 export const QUICK_TITLE = 'Записать'
-/** Кнопка возврата пункта из плана. */
-export const TO_UNSORTED = 'В неразобранное'
+/** Кнопка возврата пункта из плана: дело замысла или списка возвращается к ним, а не в неразобранное (Р-143). */
+export const UNPLAN = 'Убрать из плана'
 /** Заголовок кнопок переноса в карточке пункта (Р-80). */
 export const MOVE_TITLE = 'Перенести'
 

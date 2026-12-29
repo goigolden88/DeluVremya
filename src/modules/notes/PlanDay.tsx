@@ -10,8 +10,8 @@ import { useCards, useTyped } from '../../ui/card.ts'
 import { goalPick } from './goal.ts'
 import { liveOf, placed, useHeldNote } from './heldNote.ts'
 import { GoalSteps } from './GoalSteps.tsx'
-import { takeToday, tasksFromGoals, tasksFromUnsorted } from './goalSteps.ts'
-import { goalsOf, listOf } from './inbox.ts'
+import { takeToday, tasksFromGoals, tasksFromLists, tasksFromUnsorted } from './goalSteps.ts'
+import { goalsOf } from './inbox.ts'
 import {
   DONE_OFF_PLAN_TITLE,
   MAIN_TITLE,
@@ -22,8 +22,7 @@ import {
   planDayText,
   realismText,
   shortText,
-  TO_LIST,
-  TO_UNSORTED,
+  UNPLAN,
 } from './labels.ts'
 import {
   dayPlan,
@@ -37,7 +36,7 @@ import {
   withoutMain,
   withPlan,
 } from './plan.ts'
-import { tripOf } from './list.ts'
+import { listPick, tripOf } from './list.ts'
 import { Lists } from './Lists.tsx'
 import { PlanAhead } from './PlanAhead.tsx'
 import { PlanRow } from './PlanItem.tsx'
@@ -115,6 +114,7 @@ export function PlanDay({
   const tail = overdue(laid, today)
   const offPlan = doneOffPlan(laid, today)
   const fromGoals = tasksFromGoals(all, today)
+  const fromLists = tasksFromLists(all)
   const unsorted = tasksFromUnsorted(all)
   const verdict = realism(plan.all, left)
   const goals = goalsOf(all)
@@ -196,12 +196,9 @@ export function PlanDay({
     onError: setError,
     pattern: patternOf(note, all),
     pick: goalPick(liveOf(note, held), goals, all),
-    listed: listOf(note, all) !== null,
+    lists: listPick(liveOf(note, held), all),
     trip: tripOf(note, all),
   })
-
-  /** Куда вернётся дело из хвоста: пункт списка — в список, а не в неразобранное (Р-141). */
-  const backTo = (note: Note) => (listOf(note, all) === null ? TO_UNSORTED : TO_LIST)
 
   return (
     <>
@@ -248,10 +245,10 @@ export function PlanDay({
                     <button
                       type="button"
                       className="btn"
-                      aria-label={`${backTo(note)}: ${shortText(note.text)}`}
+                      aria-label={`${UNPLAN}: ${shortText(note.text)}`}
                       onClick={() => touching([note.id], () => void writeOne(note.id, (fresh) => withPlan(fresh, null)))}
                     >
-                      {backTo(note)}
+                      {UNPLAN}
                     </button>
                   </div>
                 }
@@ -302,9 +299,11 @@ export function PlanDay({
           </button>
         </form>
 
-        {/* Дело в план одним тапом — из замыслов и из неразобранного (Р-140). */}
+        {/* Дело в план одним тапом — из замыслов, из списков и из неразобранного (Р-140, Р-143). */}
         <PlanSources
+          notes={all}
           fromGoals={fromGoals}
+          fromLists={fromLists}
           unsorted={unsorted}
           today={today}
           onPick={(note) => writeOne(note.id, (fresh) => takeToday(fresh, today) ?? fresh)}
@@ -339,7 +338,7 @@ export function PlanDay({
 
         {plan.all.length === 0 && (
           <p className="muted">
-            {fromGoals.length + unsorted.length > 0
+            {fromGoals.length + fromLists.length + unsorted.length > 0
               ? 'В плане пусто — дело полем выше или из списков под ним.'
               : 'В плане пусто — дело полем выше.'}
           </p>

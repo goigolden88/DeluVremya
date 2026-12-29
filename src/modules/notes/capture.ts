@@ -8,7 +8,7 @@
 
 import { isDateStr, type DateStr } from '../../shared/core/dates.ts'
 import type { Note, NoteKind } from '../../app/model.ts'
-import { captureNote } from './inbox.ts'
+import { captureNote, withGoal } from './inbox.ts'
 import { SPAN_ERROR } from './labels.ts'
 import { withPlanSpan } from './plan.ts'
 import { readRule, toPattern, type RuleDraft } from './repeat.ts'
@@ -33,15 +33,20 @@ export type CaptureWhen =
  * Черновик записи. Null — текста нет, записывать нечего. Ошибка — день,
  * период или правило кривые: не пишется ничего. У мысли и замысла выбор
  * не действует — в план и в повтор ставится дело.
+ *
+ * `goalId` — замысел из «Куда» (Р-143): у дела и мысли, вместе с днём и повтором.
+ * В список пишет `addToList` в `list.ts`: там запись бывает не одна.
  */
 export function captureDraft(
   text: string,
   today: DateStr,
   kind: NoteKind,
   when: CaptureWhen,
+  goalId: string | null = null,
 ): { note: Note } | { error: string } | null {
-  const draft = captureNote(text, today, kind)
-  if (draft === null) return null
+  const captured = captureNote(text, today, kind)
+  if (captured === null) return null
+  const draft = kind === 'goal' ? captured : withGoal(captured, goalId)
   if (kind !== 'task' || when.at === 'unsorted') return { note: draft }
   if (when.at === 'day') {
     if (!isDateStr(when.day)) return { error: NO_DAY_ERROR }

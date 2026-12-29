@@ -947,7 +947,22 @@ span.plan-item__text {
   flex: none;
 }
 
+/* За замыслом — список (Р-143): оба по надписи, чтобы «·» стояла между ними. Не
+   влезли рядом — список на своей строке, и длинное название переносится целиком. */
+.plan-item__goal--more {
+  flex: 0 1 auto;
+  gap: 12px;
+}
+
+.plan-item__list {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: flex;
+  overflow-wrap: anywhere;
+}
+
 /* Под палец, а нажимается только само название, не вся строка. */
+.plan-item__list a,
 .plan-item__goal a {
   min-width: 44px;
   min-height: 44px;
