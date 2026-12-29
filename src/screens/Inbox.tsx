@@ -484,10 +484,8 @@ export function Inbox() {
         open={openId === note.id}
         cards={cards}
         leaves={(change) => !stays(change(note))}
-        onChosen={(after) => {
-          // Ушла на свою полку или из-под отбора — сказано, куда делась.
-          if (!stays(after)) replyAt({ act: 'moved', before: note, after })
-        }}
+        // Ушла на свою полку или из-под отбора — сказано, куда делась.
+        onLeft={(after) => replyAt({ act: 'moved', before: note, after })}
         onToggle={() => toggle(note)}
         onClose={() => setOpenId(null)}
         onDone={() => void leave('done', note, (fresh) => markDone(fresh, today))}

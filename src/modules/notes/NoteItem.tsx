@@ -43,8 +43,11 @@ type Props = {
    * месте встаёт «Откреплено» и «Отменить» (Р-139). Нет — пишет карточка.
    */
   onLeave?: (change: (note: Note) => Note) => void
-  /** Вид, замысел или список записала карточка; `after` — какой запись стала. */
-  onChosen?: (after: Note) => void
+  /**
+   * Карточка записала вид, замысел или список, и правка увела запись — по `leaves`, а не
+   * по записи: день, поставленный тем временем в другом окне, её с места не сдвигает (Р-135).
+   */
+  onLeft?: (after: Note) => void
   /** Свои кнопки экрана — рядом с «Сделано» и «Удалить». */
   actions?: ReactNode
 }
@@ -72,7 +75,7 @@ export function NoteItem({
   onDone,
   onPlan,
   onError,
-  onChosen,
+  onLeft,
 }: Omit<Props, 'onLeave' | 'actions'>) {
   const { goal } = goalPick(note, goals, notes)
   const { list } = listPick(note, notes)
@@ -122,7 +125,7 @@ export function NoteItem({
             onDone={onDone}
             onPlan={onPlan}
             onError={onError}
-            {...(onChosen && { onChosen })}
+            {...(onLeft && { onLeft })}
           />
         </Card>
       )}
@@ -148,7 +151,7 @@ export function NoteCard({
   onPlan,
   onError,
   onLeave,
-  onChosen,
+  onLeft,
   actions,
 }: Omit<Props, 'open' | 'onToggle'>) {
   const text = useNoteText(note, { onError, onGone: onClose })
@@ -170,8 +173,9 @@ export function NoteCard({
 
   /** Вид, замысел и список пишутся касанием; запись уходит с экрана или теряет форму правила — сначала вопрос. */
   function choose(change: (note: Note) => Note) {
-    const go = () => void text.touch(change).then((after) => after && onChosen?.(after))
-    if (leaves(change)) cards.ask(onLeave ? () => onLeave(change) : go)
+    const leaving = leaves(change)
+    const go = () => void text.touch(change).then((after) => after && leaving && onLeft?.(after))
+    if (leaving) cards.ask(onLeave ? () => onLeave(change) : go)
     else if (change(note).kind !== 'task') repeat.ask(go)
     else go()
   }

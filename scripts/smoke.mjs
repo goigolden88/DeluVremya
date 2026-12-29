@@ -1496,16 +1496,22 @@ async function stageSixScenario() {
   const doneStill = await run(
     `[...document.querySelectorAll('div.feed__row')].some((el) => /сделано/.test(el.innerText))`,
   )
-  await act(`set(document.querySelector('input[name=search]'), 'фильтр для воды')`)
-  await sleep(500)
-  await act(`document.querySelector('a.feed__row')?.click()`)
-  await sleep(1200)
-  const openedHash = await run('location.hash')
-  const openedCard = await run(`document.querySelector('.note__main[aria-expanded="true"]')?.textContent ?? ''`)
+  /** Тап по найденному в Ленте: куда пришли и что раскрыто. */
+  const fromFeed = async (query) => {
+    await act(`set(document.querySelector('input[name=search]'), ${JSON.stringify(query)})`)
+    await sleep(500)
+    await act(`document.querySelector('a.feed__row')?.click()`)
+    await sleep(1200)
+    return { hash: String(await run('location.hash')), card: await run(`document.querySelector('textarea[name=note-text]')?.value ?? ''`) }
+  }
+  const unsorted = await fromFeed('статья про сон')
+  await go('/feed')
+  const ofGoal = await fromFeed('фильтр для воды')
   check(
-    'сделанное — строкой без перехода; неразобранное — карточкой на «Заметках», ?open из адреса ушёл — Р-59',
-    doneStill === true && openedHash === '#/inbox' && openedCard.includes('Купить фильтр для воды'),
-    `сделанное без перехода: ${doneStill}; ${openedHash}; раскрыто «${openedCard}»`,
+    'сделанное — строкой без перехода; неразобранное — карточкой на «Заметках», дело замысла — на его экране; ?open из адреса ушёл — Р-59, Р-144',
+    doneStill === true && unsorted.hash === '#/inbox' && unsorted.card.startsWith('Статья про сон') &&
+      /^#\/goal\/[^?]+$/.test(ofGoal.hash) && ofGoal.card === 'Купить фильтр для воды',
+    `сделанное без перехода: ${doneStill}; ${JSON.stringify([unsorted, ofGoal])}`,
   )
 
   // ─ Markdown файлом: шапка, раздел на вид, февраль, без даты, наблюдение.
@@ -1736,13 +1742,13 @@ async function planScenario() {
   // ─ «Заметки»: поставленное названо числом; «В план» и «Отменить».
   await go('/inbox')
   const waiting = await screen()
-  await act(`startsWith('.note__main', 'Купить фильтр для воды')?.click()`)
+  await act(`startsWith('.note__main', 'Статья про сон')?.click()`)
   await sleep(400)
   await act(`byText('.note__card button', 'На сегодня')?.click()`)
-  await sleep(700)
+  await sleep(900)
   const put = await screen()
   await act(`byText('button', 'Отменить')?.click()`)
-  await sleep(700)
+  await sleep(900)
   const back = await screen()
   check(
     '«Заметки»: поставленное названо числом; «В план» из карточки и «Отменить»',
@@ -1750,25 +1756,25 @@ async function planScenario() {
       has(put, 'Поставлено на сегодня') &&
       has(put, 'Ещё 2 записи в плане') &&
       has(back, 'Ещё 1 запись в плане') &&
-      has(back, 'Купить фильтр для воды'),
+      has(back, 'Статья про сон'),
     `${line(waiting, 'Ещё')}; ${line(put, 'Поставлено')}; ${line(back, 'Ещё')}`,
   )
 
   // ─ Сделанное в «Заметках» видно на «Сегодня»; галочка там же его снимает.
-  await act(`startsWith('.note__main', 'Купить фильтр для воды')?.click()`)
+  await act(`startsWith('.note__main', 'Статья про сон')?.click()`)
   await sleep(400)
   await act(`byText('.note__card button', 'Сделано')?.click()`)
   await sleep(700)
   await go('/')
   await unfold('Сделано вне плана')
   const offPlan = await fold('Сделано вне плана')
-  await press('Не сделано: Купить фильтр для воды')
+  await press('Не сделано: Статья про сон')
   await sleep(700)
   await go('/inbox')
   const reopened = await screen()
   check(
     'сделанное вне плана — на «Сегодня»; галочка там возвращает его в неразобранное',
-    has(offPlan, 'Купить фильтр для воды') && has(offPlan, 'не было в плане') && has(reopened, 'Купить фильтр для воды'),
+    has(offPlan, 'Статья про сон') && has(offPlan, 'не было в плане') && has(reopened, 'Статья про сон'),
     offPlan.replace(/\s+/g, ' ').slice(0, 100),
   )
 
@@ -2096,19 +2102,24 @@ async function listScenario() {
     `${done.join(' / ')} → ${await open()}`,
   )
 
-  // ─ В неразобранном пунктов нет, среди замыслов нет списка; чип — с числом; то же название — тот же список.
+  // ─ В неразобранном пунктов нет, список — на своей полке; чип — с числом; то же название — тот же список.
   await go('/inbox')
-  // Блоки записей, без формы: в её «Куда» список назван (Р-143).
-  const inbox = await run(`[...document.querySelectorAll('section.block')].map((el) => el.innerText).join('\\n')`)
+  const shelfOf = (title) => run(`[...document.querySelectorAll('.shelf')].find((el) => el.querySelector('.fold__btn')?.textContent.trim() === ${JSON.stringify(title)})?.innerText.replace(/\\s+/g, ' ') ?? ''`)
+  const [goalsShelf, listsShelf] = [await shelfOf('Замыслы'), await shelfOf('Списки')]
+  const inbox = await run(`[...document.querySelectorAll('section.block')].find((el) => el.querySelector(':scope > h2')?.textContent.trim() === 'Неразобранное')?.innerText ?? ''`)
+  await run(`document.querySelector('[aria-label="Новый список"]')?.click()`)
+  await sleep(300)
+  const canAdd = await run(`document.activeElement?.name === 'list-name'`)
   await go('/')
   const chip = await chips()
   await press('.list-chips .chip', 'Новый список')
   await type(NAME, ' покупки')
   await submit(NAME)
   check(
-    'на «Заметках» ни пунктов, ни списка; чип «Покупки · 5»; «покупки» открывает прежний — Р-141',
-    has(inbox, 'Неразобранное') && !has(inbox, 'батарейки') && !has(inbox, 'Покупки') && chip === 'Покупки · 5|Новый список' && (await hash()) === at,
-    `чипы «${chip}»; ${await hash()}`,
+    'на «Заметках» список — на своей полке: три пункта и «ещё 2», в неразобранном их нет; чип «Покупки · 5»; «покупки» открывает прежний — Р-141, Р-144',
+    has(inbox, 'Неразобранное') && !has(inbox, 'батарейки') && !has(goalsShelf, 'Покупки') && /Покупки Осталось 5: .+, .+, .+ и ещё 2/.test(listsShelf) &&
+      canAdd && chip === 'Покупки · 5|Новый список' && (await hash()) === at,
+    `«${listsShelf}»; форма нового ${canAdd}; чипы «${chip}»; ${await hash()}`,
   )
 
   // ─ Тридцать строк — одним действием, запятая в строке остаётся.
@@ -8391,10 +8402,8 @@ async function cardWindowsScenario() {
   })
   const goalFollowed = await value(GOAL)
   await type(GOAL, 'Карточки: замысел, набрано')
-  await thereOn('/inbox', async () => {
-    await tap('Карточки: замысел, оттуда')
-    await press('.note__card button', 'Удалить')
-  })
+  // «Править» там уже раскрыто: экран тот же.
+  await thereOn('/goal/cards-замысел', () => press('.goal-form button', 'Удалить'))
   await saveText()
   const goalText = await told()
   const goalKept = await value(GOAL)
