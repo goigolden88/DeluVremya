@@ -5,7 +5,16 @@ import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
 import { db } from '../../app/core.ts'
 import type { Note } from '../../app/model.ts'
 import { useSettled } from '../../ui/useSettled.ts'
-import { DELETE_LIST, DROP_ITEMS, KEEP_ITEMS, LIST_TAKEN, listDeleteText, listKeptText } from './labels.ts'
+import {
+  DELETE_LIST,
+  DROP_ITEMS,
+  KEEP_ITEMS,
+  KEEP_PLACED,
+  LIST_TAKEN,
+  listDeleteText,
+  listKeptText,
+  listStayText,
+} from './labels.ts'
 import { listName, renameList, type ListRemoval } from './list.ts'
 import { useNoteText, type NoteStore } from './NoteText.tsx'
 
@@ -50,6 +59,8 @@ export function ListEdit({
   /** На место кнопки встаёт вопрос: второе касание двойного на него не отвечает. */
   const { settling, act } = useSettled()
   const kept = listKeptText(removal.kept, removal.open)
+  /** Есть пункты замысла в работе: в неразобранное лягут не все — сказано, куда сколько. */
+  const stay = listStayText(removal.stay)
 
   function remove() {
     if (removal.open > 0) void act(async () => setAsking(true))
@@ -104,8 +115,9 @@ export function ListEdit({
         <div className="list-ask" role="group" aria-label={DELETE_LIST}>
           <p>{listDeleteText(listName(list), removal.open)}</p>
           {kept && <p className="muted">{kept}</p>}
+          {stay && <p className="muted">{stay}</p>}
           <button type="button" className="btn btn--primary" onClick={() => answer([])}>
-            {KEEP_ITEMS}
+            {stay ? KEEP_PLACED : KEEP_ITEMS}
           </button>
           <button type="button" className="btn btn--danger" onClick={() => answer(removal.drop)}>
             {DROP_ITEMS}

@@ -31,6 +31,7 @@ import {
   listName,
   listRemoval,
   planTrip,
+  removedText,
   removeList,
   tripToday,
   undoAdded,
@@ -121,14 +122,29 @@ function ListScreen({ id }: { id: string }) {
 
   /** Удаляют отсюда: пока экран не сменился, «Список не найден» не мелькает. Удалён — уходим на «Сегодня». */
   const [removing, setRemoving] = useState<'asked' | 'done' | null>(null)
+  /** Итог удаления: пункты остались у замысла — сказано здесь же, и на «Сегодня» никто не уводит. */
+  const [goneText, setGoneText] = useState('')
   const navigate = useNavigate()
   useEffect(() => {
-    if (removing === 'done') void navigate('/')
-  }, [removing, navigate])
+    if (removing === 'done' && goneText === '') void navigate('/')
+  }, [removing, goneText, navigate])
 
   if (read.error) return <p className="error">Записи не прочитались: {read.error}</p>
   if (read.notes === null) return null
-  if (removing !== null && found === null) return null
+  if (removing !== null && found === null) {
+    if (goneText === '') return null
+    return (
+      <>
+        <header className="screen-head">
+          <h1 className="goal__title">Список «{seen ? listName(seen) : ''}» удалён</h1>
+          <p className="muted">{goneText}</p>
+        </header>
+        <p>
+          <Link to="/">К экрану «{names.today}»</Link>
+        </p>
+      </>
+    )
+  }
 
   const all = read.notes
   const list = found ?? (typed || captured || editTyped ? seen : null)
@@ -236,7 +252,15 @@ function ListScreen({ id }: { id: string }) {
       setOpenId(null)
       setEditing(false)
       setRemoving('asked')
-      void writeAll((fresh) => removeList(id, fresh, drop)).then((gone) => setRemoving(gone === null ? null : 'done'))
+      let result = ''
+      void writeAll((fresh) => {
+        const gone = removeList(id, fresh, drop)
+        result = removedText(id, fresh, gone)
+        return gone
+      }).then((gone) => {
+        if (gone !== null) setGoneText(result)
+        setRemoving(gone === null ? null : 'done')
+      })
     })
   }
 

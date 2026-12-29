@@ -8,6 +8,7 @@ import {
   doneText,
   dueWeek,
   familySummaryUrl,
+  isRecentWeek,
   markReviewed,
   observedIds,
   parseThresholds,
@@ -41,6 +42,14 @@ describe('неделя к обзору — Р-41', () => {
     expect(viewedWeek('2026-09-21', MONDAY)).toBe('2026-09-07')
     expect(viewedWeek('неделя', MONDAY)).toBe('2026-09-07')
     expect(viewedWeek(null, SUNDAY)).toBe('2026-09-07')
+  })
+
+  it('«дальше» и «осталось» — у идущей и прошлой недели, у старых нет — Р-145', () => {
+    const recent = (week: string, today: string) => isRecentWeek(week, today)
+    expect([recent('2026-09-14', MONDAY), recent('2026-09-07', MONDAY), recent('2026-08-31', MONDAY)]).toEqual([true, true, false])
+    expect([recent('2026-08-31', SUNDAY), recent('2026-08-24', SUNDAY)]).toEqual([true, false])
+    // Стык года: прошлая неделя началась в декабре.
+    expect([recent('2026-12-28', '2027-01-04'), recent('2026-12-21', '2027-01-04')]).toEqual([true, false])
   })
 })
 

@@ -2244,7 +2244,9 @@ async function listAllScenario() {
   await sleep(300)
   await press('.list-ask button', 'Удалить и пункты')
   await sleep(900)
-  const left = await hash()
+  // Дело замысла осталось у него — итог сказан здесь же, на «Сегодня» не уводит (Р-144).
+  const left = [await hash(), await flat('.screen-head')]
+  await go('/')
   const plain = await row()
   const states = [await status('0'),await status('1'), await status('2'), await status('3'), await status('4')]
   await go('/settings')
@@ -2256,11 +2258,110 @@ async function listAllScenario() {
   const returned = [await flat('h1'), await rows(false), await rows(true)]
   check(
     '«Удалить и пункты»: нужное вне списка и сделанное целы, дело в плане — обычное; «Вернуть» — список с пунктами — Р-142',
-    has(question, 'В нём 3 открытых пункта') && has(question, 'Из них 2') && has(question, 'Пункты — в неразобранное') &&
-      left === '#/' && plain !== '' && !has(plain, 'осталось') && has(deletedRow, 'Список: Рынок') &&
+    has(question, 'В нём 3 открытых пункта') && has(question, 'Из них 2') && has(question, '«Оставить пункты»: у замысла — 1, в плане — 1, в «Неразобранном» — 1.') &&
+      left[0] === `#${at}` && has(left[1], 'Список «Рынок» удалён') && has(left[1], 'у замысла — 1, в плане — 1, удалено — 1') && plain !== '' && !has(plain, 'осталось') && has(deletedRow, 'Список: Рынок') &&
       states.join(' / ') === 'dropped удалено  / open удалено list:all-0 / open list:all-0,note:all-goal / open list:all-0 / done was:all-0' &&
       returned.join(' / ') === 'Рынок / Всё: кисть|Всё: краска|Всё: соль / ',
-    `«${question}»; ${left}; «${plain}»; ${states.join(' / ')}; «${deletedRow}»; ${returned.join(' / ')}`,
+    `«${question}»; ${left.join(' ')}; «${plain}»; ${states.join(' / ')}; «${deletedRow}»; ${returned.join(' / ')}`,
+  )
+}
+
+/**
+ * Сделанное названиями (Р-145): «Замыслы», «Списки» и «Без замысла» в обзоре недели и итогах
+ * месяца; «На неделю» и «Отменить»; старая неделя — без «Дальше»; удаление списка без пунктов
+ * замысла — как раньше, сразу «Сегодня». Записи свои; прочие замыслы ему не мешают.
+ */
+async function donePeriodScenario() {
+  const { hash, press, label, stored } = leaving
+  const updatedAt = new Date().toISOString()
+  const note = (id, text, more = {}) => ({
+    id: `done-${id}`, updatedAt, text, kind: 'task', capturedOn: localDay(-60), plannedFor: null, status: 'open', ...more,
+  })
+  const done = { status: 'done', doneOn: localDay() }
+  await leaving.put({
+    notes: [
+      note('goal', 'Итог: мастерская', { kind: 'goal' }), note('still', 'Итог: стоит', { kind: 'goal' }),
+      note('list', 'Итог: покупки', { kind: 'goal', list: true, status: 'dropped' }),
+      note('1', 'Итог: шкаф', { ...done, refs: ['note:done-goal'] }), note('2', 'Итог: краска', { ...done, refs: ['note:done-goal', 'list:done-list'] }),
+      note('3', 'Итог: кисть', { ...done, refs: ['was:done-list'] }), note('4', 'Итог: валик', { refs: ['list:done-list'] }),
+      note('next', 'Итог: балкон', { refs: ['note:done-goal'] }), note('loose', 'Итог: посылка', done),
+    ],
+  })
+  const block = async (title) => (await run(`[...document.querySelectorAll('h2')].find((el) => el.textContent.trim() === ${JSON.stringify(title)})
+    ?.closest('section')?.innerText ?? ''`)).replace(/\s+/g, ' ')
+  const unfoldBy = async (start) => {
+    await act(`startsWith('.fold__btn[aria-expanded="false"]', ${JSON.stringify(start)})?.click()`)
+    await sleep(400)
+  }
+  const blocks = async () => {
+    await unfoldBy('Ещё')
+    await unfoldBy('Сделано дел:')
+    return [await block('Замыслы'), await block('Списки'), await block('Без замысла')]
+  }
+
+  await go(`/review?week=${localDay()}`)
+  const week = await blocks()
+  await go(`/month?m=${localDay().slice(0, 7)}`)
+  const month = await blocks()
+  check(
+    'сделанное названиями: у замысла, в списках и без замысла — в неделе и в месяце; «дальше», «осталось» и стоящие — только в неделе — Р-145',
+    [week, month].every(([goals, , loose]) => has(goals, 'Сделано 2: Итог: ') && has(goals, 'Итог: краска') && has(loose, 'Итог: посылка') && !has(loose, 'Итог: шкаф') && !has(loose, 'Итог: кисть')) &&
+      has(week[0], 'Дальше: Итог: балкон') && /Итог: стоит За неделю ничего не сделано · последнее движение/.test(week[0]) && has(week[1], 'Итог: покупки сделано 2, осталось 1') &&
+      !has(month[0], 'Дальше') && !has(month[0], 'Итог: стоит') && has(month[1], 'Итог: покупки сделано 2') && !has(month[1], 'осталось'),
+    `${week.join(' / ').slice(0, 400)}; месяц: ${month.join(' / ').slice(0, 300)}`,
+  )
+
+  // ─ «На неделю», хоть двойным касанием, — период до воскресенья, в воскресенье — следующая неделя; «Отменить» возвращает.
+  const sunday = new Date().getDay() === 0
+  const [from, to] = sunday ? [1, 7] : [0, 7 - new Date().getDay()]
+  await go(`/review?week=${localDay()}`)
+  await label('На неделю: Итог: балкон')
+  await label('Отменить: Итог: балкон')
+  await sleep(700)
+  const put = await stored('notes', 'done-next')
+  const reply = await block('Замыслы')
+  await go('/')
+  const planned = await run(`(${planRow('Итог: балкон')})?.innerText ?? ''`)
+  await go(`/review?week=${localDay()}`)
+  const again = await block('Замыслы')
+  await go('/help')
+  await leaving.put({ notes: [note('next', 'Итог: балкон', { refs: ['note:done-goal'] })] })
+  await go(`/review?week=${localDay(-7)}`)
+  await label('На неделю: Итог: балкон')
+  await sleep(700)
+  await label('Отменить: Итог: балкон')
+  await sleep(700)
+  const undone = await stored('notes', 'done-next')
+  const back = await block('Замыслы')
+  check(
+    '«На неделю»: дело в плане до воскресенья, с подписью периода и на «Сегодня»; «Отменить» возвращает — Р-145',
+    put.plannedFor === localDay(from) && put.plannedTo === localDay(to) && /В плане \d\d\.\d\d–\d\d\.\d\d Отменить/.test(reply) &&
+      (sunday ? planned === '' : /\d\d\.\d\d–\d\d\.\d\d/.test(planned)) && has(again, 'в плане на ') &&
+      undone.plannedFor === null && !('plannedTo' in undone) && has(back, 'Дальше: Итог: балкон'),
+    `${put.plannedFor}–${put.plannedTo}; «${planned.replace(/\s+/g, ' ')}»; потом ${undone.plannedFor}`,
+  )
+
+  await go(`/review?week=${localDay(-21)}`)
+  const old = await blocks()
+  check(
+    'обзор старой недели — без «Дальше» и «На неделю», замысел без движения назван — Р-145',
+    has(old[0], 'Итог: стоит') && !has(old[0], 'Дальше') && !has(old[0], 'На неделю') && old[1] === '',
+    old.join(' / ').slice(0, 200),
+  )
+
+  // ─ У открытого пункта замысла нет — вопрос и уход прежние.
+  await go('/list/done-list')
+  await press('button', 'Править')
+  await press('button', 'Удалить список')
+  await sleep(300)
+  const question = await run(`document.querySelector('.list-ask')?.innerText ?? ''`)
+  await press('.list-ask button', 'Пункты — в неразобранное')
+  await sleep(900)
+  const at = await hash()
+  check(
+    'удаление списка без пунктов замысла: прежние слова и сразу «Сегодня» — Р-142',
+    has(question, 'Пункты — в неразобранное') && !has(question, 'Оставить пункты') && at === '#/' && (await stored('notes', 'done-list')).deleted === true,
+    `«${question.replace(/\s+/g, ' ')}»; ${at}`,
   )
 }
 
@@ -4777,12 +4878,12 @@ async function goalScenario() {
   const monthLink = await goalsLink()
   check(
     'блок «Замыслы» в обзоре недели и итогах месяца: записано дел и мыслей, тап — экран замысла — Р-104',
-    /Выучить испанский — .*записано дел \d+ · мыслей 1/.test(weekGoals) &&
-      /Выучить испанский — .*записано дел \d+ · мыслей 1/.test(monthGoals) &&
+    /Выучить испанский записано дел \d+ · мыслей 1/.test(weekGoals.replace(/\s+/g, ' ')) &&
+      /Выучить испанский записано дел \d+ · мыслей 1/.test(monthGoals.replace(/\s+/g, ' ')) &&
       has(weekGoals, 'по дню записи') &&
       weekLink === true &&
       monthLink === true,
-    `${line(weekGoals, 'Выучить')}; ${line(monthGoals, 'Выучить')}`,
+    `${line(weekGoals, 'записано дел')}; ${line(monthGoals, 'записано дел')}`,
   )
 
   await go('/goal/нет-такого')
@@ -8700,7 +8801,7 @@ const PARTS = {
     routineSinceScenario,
   ],
   // Замер в «Настройках» и на «Учёте» и списки кладут всё своё сами; здесь — потому что часть короче прочих.
-  work: [seedReview, productivityScenario, remindOnlyScenario, listScenario, listAllScenario, placeScenario],
+  work: [seedReview, productivityScenario, remindOnlyScenario, listScenario, listAllScenario, placeScenario, donePeriodScenario],
   // Уход с набранным (Р-132): свои записи и чистая история вкладки — отдельно от прочих.
   leave: [seedNotes, leaveScenario],
   // Остальные экраны — второй частью: вместе с первой не уложились бы в предел времени.

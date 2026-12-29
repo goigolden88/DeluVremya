@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Note } from '../../app/model.ts'
 import { isUnsorted } from './inbox.ts'
+import { inWeekText } from './labels.ts'
 import {
   ahead,
   changesList,
@@ -17,6 +18,8 @@ import {
   readEstimate,
   realism,
   spanEnd,
+  takeWeek,
+  weekSpan,
   withEstimate,
   withoutMain,
   withPlan,
@@ -350,6 +353,42 @@ describe('дело на период — Р-101', () => {
     const items = [span({ estMin: 600 }), note('02', { plannedFor: FROM, estMin: 30 })]
     expect(planLoad(items)).toEqual({ minutes: 30, estimated: 1, total: 1, spans: 1 })
     expect(realism([span({ estMin: 600 })], 600)).toBeNull()
+  })
+})
+
+describe('«На неделю» — Р-145', () => {
+  it('с сегодня по воскресенье; в воскресенье — следующая неделя; стык года', () => {
+    // 28.12.2026 — понедельник, 03.01.2027 — воскресенье.
+    expect(weekSpan('2026-12-28')).toEqual({ from: '2026-12-28', to: '2027-01-03' })
+    expect(weekSpan('2027-01-02')).toEqual({ from: '2027-01-02', to: '2027-01-03' })
+    expect(weekSpan('2027-01-03')).toEqual({ from: '2027-01-04', to: '2027-01-10' })
+    expect(weekSpan('2026-12-27')).toEqual({ from: '2026-12-28', to: '2027-01-03' })
+  })
+
+  it('дело — на период, отметка главного и место снимаются; просроченное переставляется', () => {
+    const task = note('01', { plannedFor: null })
+    const taken = takeWeek(task, task, '2026-12-28')
+    expect(taken).toMatchObject({ plannedFor: '2026-12-28', plannedTo: '2027-01-03' })
+    expect(inWeekText(taken!)).toBe('В плане 28.12–03.01')
+    for (const day of ['2026-12-28', '2026-12-31', '2027-01-03']) expect(ids(dayPlan([taken!], day).open)).toEqual(['01'])
+
+    const late = note('02', { plannedFor: '2026-12-20', main: true, order: 2 })
+    const moved = takeWeek(late, late, '2027-01-03')
+    expect(moved).toMatchObject({ plannedFor: '2027-01-04', plannedTo: '2027-01-10' })
+    expect(moved).not.toHaveProperty('main')
+    expect(moved).not.toHaveProperty('order')
+  })
+
+  it('тем временем сделали, удалили, переставили или переделали — не трогается', () => {
+    const task = note('01', { plannedFor: null })
+    const others: Partial<Note>[] = [
+      { status: 'done', doneOn: TODAY },
+      { deleted: true },
+      { plannedFor: TODAY },
+      { kind: 'thought' },
+      { repeat: { from: TODAY, every: 'days', step: 1 } },
+    ]
+    for (const each of others) expect(takeWeek(task, { ...task, ...each }, TODAY)).toBeNull()
   })
 })
 

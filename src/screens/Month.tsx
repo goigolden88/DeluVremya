@@ -19,7 +19,7 @@ const dayHref = (day: string) => `#/time?day=${day}`
  * в `screens/` (Р-10). Записи о проведении нет: месяц читают, а решения
  * принимает обзор недели. Первым — «Что изменилось» словами (Р-122). Время против прошлого месяца блоками «По дням»
  * (Р-92), «Доли» и «Таблица» (Р-95), нормы по неделям месяца, план против факта (Р-55),
- * движение замыслов (Р-104).
+ * сделанное по замыслам, спискам и без них (Р-104, Р-145).
  */
 export function Month() {
   const today = useToday()
@@ -100,7 +100,7 @@ export function Month() {
         <PlanPeriod period={period} today={today} />
       </section>
 
-      <GoalsPeriod period={period} span="месяц" />
+      <GoalsPeriod period={period} span="месяц" today={today} />
 
       <p className="muted">
         <Link to={`/year?y=${month.slice(0, 4)}`}>Итоги года →</Link>
