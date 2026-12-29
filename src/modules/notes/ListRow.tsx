@@ -4,8 +4,9 @@ import { Card, type Cards } from '../../ui/card.ts'
 import { goalPick } from './goal.ts'
 import { listIdOf } from './inbox.ts'
 import { inPlanText, shortText } from './labels.ts'
+import { listPick } from './list.ts'
 import { NoteCard } from './NoteItem.tsx'
-import { GoalLine, PlanCard } from './PlanItem.tsx'
+import { Places, PlanCard } from './PlanItem.tsx'
 import { patternOf } from './repeat.ts'
 
 type Props = {
@@ -14,8 +15,6 @@ type Props = {
   /** Она же на своём месте: по ней — вид карточки (Р-135). */
   laid: Note
   listId: string
-  /** Список жив: из плана дело вернётся в него. */
-  alive: boolean
   notes: readonly Note[]
   /** Замыслы в работе — выбор в карточке. */
   goals: readonly Note[]
@@ -28,7 +27,7 @@ type Props = {
   /** Сделано или снова открыто. `y` — где нажали: второе касание двойного экран отличает по нему. */
   onCheck: (y: number) => void
   onPlan: (change: (fresh: Note) => Note | null) => void
-  /** Правка, которая уводит дело из списка, — сменили вид: пишет и отвечает экран. */
+  /** Правка, которая уводит дело из списка, — сменили вид или сам список: пишет и отвечает экран. */
   onLeave: (change: (fresh: Note) => Note) => void
 }
 
@@ -41,7 +40,6 @@ export function ListRow({
   note,
   laid,
   listId,
-  alive,
   notes,
   goals,
   today,
@@ -58,6 +56,7 @@ export function ListRow({
   const pick = goalPick(note, goals, notes)
   const day = !done && note.plannedFor !== null ? inPlanText(note) : null
   const check = (y: number) => (open ? cards.ask(() => onCheck(y)) : onCheck(y))
+  const leaves = (change: (each: Note) => Note) => listIdOf(change(laid)) !== listId
 
   return (
     <li className={done ? 'plan-item plan-item--done' : 'plan-item'}>
@@ -80,7 +79,7 @@ export function ListRow({
       {(day !== null || pick.goal !== null) && (
         <div className="plan-item__under plan-item__under--text">
           {day !== null && <span className="muted note__meta">{day}</span>}
-          {pick.goal !== null && <GoalLine goal={pick.goal} />}
+          <Places goal={pick.goal} list={null} />
         </div>
       )}
       {open && (
@@ -92,10 +91,15 @@ export function ListRow({
               withDone={false}
               pattern={patternOf(note, notes)}
               pick={pick}
-              listed={alive}
+              lists={listPick(note, notes)}
               cards={cards}
               onClose={onClose}
               onError={onError}
+              onRelink={(change) => {
+                if (!leaves(change)) return false
+                cards.ask(() => onLeave(change))
+                return true
+              }}
             />
           ) : (
             <NoteCard
@@ -104,7 +108,7 @@ export function ListRow({
               goals={goals}
               today={today}
               cards={cards}
-              leaves={(change) => listIdOf(change(laid)) !== listId}
+              leaves={leaves}
               onLeave={onLeave}
               onClose={onClose}
               onDone={() => onCheck(Number.NaN)}

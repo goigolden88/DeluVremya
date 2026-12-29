@@ -18,13 +18,14 @@ import {
   goalOf,
   isList,
   isListed,
+  listOf,
   normalize,
   tripIdOf,
   withCleared,
   withList,
   withTrip,
 } from './inbox.ts'
-import { firstLine, listLeftText } from './labels.ts'
+import { firstLine, listLeftText, listSkippedText } from './labels.ts'
 import { dayPlan, planNote } from './plan.ts'
 import { answerStands } from './review.ts'
 
@@ -54,6 +55,20 @@ export function listsOf(notes: readonly Note[]): ListCount[] {
 /** Список с таким названием; регистр, «ё» и пробелы не в счёт. Null — нет. */
 export function listNamed(name: string, notes: readonly Note[]): Note | null {
   return listsOf(notes).find(({ list }) => normalize(listName(list)) === normalize(name))?.list ?? null
+}
+
+/** Список дела и то, из чего он выбирается, — поле «Список» в карточке (Р-143). */
+export type ListPick = {
+  /** Что стоит в выборе. Null — без списка: не отнесено, список удалён или пункт из него убран. */
+  list: Note | null
+  /** Пусто — списков нет или это не дело: поля нет. */
+  choices: readonly Note[]
+}
+
+/** В списке стоят только дела — и сделанные тоже (Р-141, Р-143). */
+export function listPick(note: Note, notes: readonly Note[]): ListPick {
+  if (note.kind !== 'task') return { list: null, choices: [] }
+  return { list: listOf(note, notes), choices: listsOf(notes).map(({ list }) => list) }
 }
 
 /** Название одной строкой: пробелы и переносы внутри — один пробел. */
@@ -257,7 +272,19 @@ export function captureForList(texts: readonly string[], today: DateStr, listId:
   })
 }
 
-/** Можно ли отменить добавленное: все пункты те же, какими легли. Отметили или поправили — уже нельзя. */
+/** Что легло в список и что не встало. */
+export type Added = { notes: Note[]; skipped: string }
+
+/**
+ * Набранное — в список, по записям, какие лежат сейчас: `notes` — что записать.
+ * Правило одно на экран списка и «Куда» на «Заметках» (Р-143).
+ */
+export function addToList(text: string, whole: boolean, listId: string, fresh: readonly Note[], today: DateStr): Added {
+  const draft = listDraft(text, whole, listId, fresh)
+  return { notes: captureForList(draft.add, today, listId), skipped: listSkippedText(draft) }
+}
+
+/** Можно ли отменить добавленное:все пункты те же, какими легли. Отметили или поправили — уже нельзя. */
 export function addedStands(added: readonly Note[], notes: readonly Note[]): boolean {
   return added.length > 0 && added.every((note) => answerStands(note, notes.find((each) => each.id === note.id)))
 }

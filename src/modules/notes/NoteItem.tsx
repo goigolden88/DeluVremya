@@ -5,12 +5,13 @@ import { db } from '../../app/core.ts'
 import type { Note } from '../../app/model.ts'
 import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
 import { Card, useCards, type Cards } from '../../ui/card.ts'
-import { goalProgress, linksOf, NOTE_KINDS, tasksOfGoal, withGoal, withKind } from './inbox.ts'
+import { goalProgress, linksOf, NOTE_KINDS, tasksOfGoal, withGoal, withKind, withList } from './inbox.ts'
 import { ageText, deleteConfirm, DONE_LABELS, firstLine, goalLine, KIND_NAMES, progressText, SPAN_ERROR } from './labels.ts'
 import { goalLink, goalPick } from './goal.ts'
+import { listPick } from './list.ts'
 import { NoteText, useNoteText } from './NoteText.tsx'
 import { withPlanSpan } from './plan.ts'
-import { GoalField, PlanButtons } from './PlanItem.tsx'
+import { GoalField, ListField, Places, PlanButtons } from './PlanItem.tsx'
 import { RepeatSetup } from './Repeat.tsx'
 
 function describe(error: unknown): string {
@@ -42,6 +43,8 @@ type Props = {
    * месте встаёт «Откреплено» и «Отменить» (Р-139). Нет — пишет карточка.
    */
   onLeave?: (change: (note: Note) => Note) => void
+  /** Вид, замысел или список записала карточка; `after` — какой запись стала. */
+  onChosen?: (after: Note) => void
   /** Свои кнопки экрана — рядом с «Сделано» и «Удалить». */
   actions?: ReactNode
 }
@@ -52,13 +55,29 @@ export function noteAnchor(id: string): string {
 }
 
 /**
- * Строка записи: текст, вид и возраст серым. Тап раскрывает карточку
- * на месте (Р-30), а не уводит на другой экран.
+ * Строка записи: текст, вид и возраст серым, у дела — его замысел и список ссылками
+ * (Р-143). Тап раскрывает карточку на месте (Р-30), а не уводит на другой экран.
  */
-export function NoteItem({ note, notes, goals, today, open, cards, leaves, onToggle, onClose, onDone, onPlan, onError }: Props) {
+export function NoteItem({
+  note,
+  notes,
+  goals,
+  today,
+  open,
+  cards,
+  leaves,
+  onToggle,
+  onClose,
+  onDone,
+  onPlan,
+  onError,
+  onChosen,
+}: Omit<Props, 'onLeave' | 'actions'>) {
   const { goal } = goalPick(note, goals, notes)
+  const { list } = listPick(note, notes)
+  const linked = note.kind === 'task' && (goal !== null || list !== null)
   const meta = [KIND_NAMES[note.kind].toLowerCase(), ageText(note, today)]
-  if (goal) meta.push(goalLine(goal))
+  if (goal && !linked) meta.push(goalLine(goal))
   if (note.kind === 'goal') meta.push(progressText(goalProgress(note.id, notes)))
 
   return (
@@ -67,6 +86,11 @@ export function NoteItem({ note, notes, goals, today, open, cards, leaves, onTog
         <span className="note__text">{note.text}</span>
       </button>
       <span className="muted note__meta">{meta.join(' · ')}</span>
+      {linked && (
+        <div className="plan-item__under">
+          <Places goal={goal} list={list} />
+        </div>
+      )}
       {open && (
         <Card cards={cards}>
           <NoteCard
@@ -80,6 +104,7 @@ export function NoteItem({ note, notes, goals, today, open, cards, leaves, onTog
             onDone={onDone}
             onPlan={onPlan}
             onError={onError}
+            {...(onChosen && { onChosen })}
           />
         </Card>
       )}
@@ -88,10 +113,10 @@ export function NoteItem({ note, notes, goals, today, open, cards, leaves, onTog
 }
 
 /**
- * Карточка записи (Р-30): ссылки, вид, текст, замысел у дела и мысли, дела у замысла,
- * «В план» у дела, «Сделано» и «Удалить». Вид и замысел пишутся тапом сразу,
- * текст — кнопкой; то и другое — поверх записи, какая лежит сейчас (Р-135).
- * Общая для «Заметок» и экрана замысла.
+ * Карточка записи (Р-30): ссылки, вид, текст, замысел у дела и мысли, список у дела
+ * (Р-143), дела у замысла, «В план» у дела, «Сделано» и «Удалить». Вид, замысел и список
+ * пишутся тапом сразу, текст — кнопкой; то и другое — поверх записи, какая лежит сейчас
+ * (Р-135). Общая для «Заметок», экрана замысла и экрана списка.
  */
 export function NoteCard({
   note,
@@ -105,6 +130,7 @@ export function NoteCard({
   onPlan,
   onError,
   onLeave,
+  onChosen,
   actions,
 }: Omit<Props, 'open' | 'onToggle'>) {
   const text = useNoteText(note, { onError, onGone: onClose })
@@ -125,9 +151,9 @@ export function NoteCard({
     cards.ask(() => onPlan(note, (fresh) => withPlanSpan(fresh, day, to)))
   }
 
-  /** Вид и замысел пишутся касанием; запись уходит из списка или теряет форму правила — сначала вопрос. */
+  /** Вид, замысел и список пишутся касанием; запись уходит с экрана или теряет форму правила — сначала вопрос. */
   function choose(change: (note: Note) => Note) {
-    const go = () => void text.touch(change)
+    const go = () => void text.touch(change).then((after) => after && onChosen?.(after))
     if (leaves(change)) cards.ask(onLeave ? () => onLeave(change) : go)
     else if (change(note).kind !== 'task') repeat.ask(go)
     else go()
@@ -178,6 +204,7 @@ export function NoteCard({
         pick={goalPick(note, goals, notes)}
         onPick={(id) => choose((each) => withGoal(each, id))}
       />
+      <ListField name="note-list" pick={listPick(note, notes)} onPick={(id) => choose((each) => withList(each, id))} />
 
       {note.kind === 'goal' && (
         <>

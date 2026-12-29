@@ -1,6 +1,7 @@
 /**
  * Дела замыслов на «Сегодня» (Р-140): «Дальше по замыслам» — одно дело не больше
- * чем трёх замыслов, — и откуда взять дело в план: из замыслов и из неразобранного.
+ * чем трёх замыслов, — и откуда взять дело в план: из замыслов, из списков (Р-143)
+ * и из неразобранного.
  *
  * Что у замысла «дальше», решает его экран (`goalBoard`): второго правила нет.
  *
@@ -11,6 +12,7 @@ import type { DateStr } from '../../shared/core/dates.ts'
 import type { Note } from '../../app/model.ts'
 import { findGoal, goalBoard, goalTitle } from './goal.ts'
 import { goalIdOf, goalsOf, inboxOf, isWaiting } from './inbox.ts'
+import { listBoard, listsOf } from './list.ts'
 import { dayPlan, withPlan } from './plan.ts'
 import { lastMove } from './review.ts'
 
@@ -91,7 +93,20 @@ export function tasksFromGoals(notes: readonly Note[], today: DateStr): GoalTask
   })
 }
 
-/** Дела неразобранного без замысла в работе: остальные — в `tasksFromGoals`, и дважды дело не стоит. */
+export type ListTasks = { list: Note; tasks: Note[] }
+
+/**
+ * Открытые пункты не в плане по спискам (Р-143): списки — по алфавиту, внутри — как
+ * на экране списка. Дело замысла стоит и здесь, и в `tasksFromGoals`.
+ */
+export function tasksFromLists(notes: readonly Note[]): ListTasks[] {
+  return listsOf(notes).flatMap(({ list }) => {
+    const tasks = listBoard(list.id, notes).open.filter((task) => task.plannedFor === null)
+    return tasks.length === 0 ? [] : [{ list, tasks }]
+  })
+}
+
+/** Дела неразобранного без замысла в работе: остальные — в `tasksFromGoals` и `tasksFromLists`. */
 export function tasksFromUnsorted(notes: readonly Note[]): Note[] {
   const active = new Set<string | null>(goalsOf(notes).map((goal) => goal.id))
   return inboxOf(notes).filter((note) => note.kind === 'task' && !active.has(goalIdOf(note)))

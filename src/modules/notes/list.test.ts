@@ -4,7 +4,7 @@ import type { Note } from '../../app/model.ts'
 import { noteFeed, noteMarkdown } from './feed.ts'
 import { attachable, findGoal, goalPick, movedBack } from './goal.ts'
 import { goalsPeriod } from './goalPeriod.ts'
-import { goalSteps, takeToday, tasksFromGoals, tasksFromUnsorted } from './goalSteps.ts'
+import { goalSteps, takeToday, tasksFromGoals, tasksFromLists, tasksFromUnsorted } from './goalSteps.ts'
 import { importNotes } from './import.ts'
 import {
   goalIdOf,
@@ -21,7 +21,15 @@ import {
   withKind,
   withList,
 } from './inbox.ts'
-import { LIST_PREVIEW, listDeleteText, listKeptText, listLeftText, listPreviewText, listSkippedText } from './labels.ts'
+import {
+  LIST_PREVIEW,
+  listDeleteText,
+  listKeptText,
+  listLeftText,
+  listPreviewText,
+  listSkippedText,
+  relistedLine,
+} from './labels.ts'
 import {
   addedStands,
   captureForList,
@@ -31,6 +39,7 @@ import {
   listBoard,
   listDraft,
   listNamed,
+  listPick,
   listRemoval,
   listsOf,
   newList,
@@ -180,6 +189,81 @@ describe('список и его пункты', () => {
     expect(movedBack(both, withKind(both, 'goal')).refs?.slice().sort()).toEqual(['list:L', 'note:G'])
     // Вид сменила прежняя сборка: ссылка осталась, но у мысли она молчит.
     expect(listIdOf({ ...both, kind: 'thought' })).toBeNull()
+  })
+})
+
+describe('список дела из карточки — Р-143', () => {
+  const home = { ...shop, id: 'H', text: 'дом' }
+  const all = [shop, home, goal]
+
+  it('замысел и список — в любом порядке, друг друга не снимают; другой список заменяет прежний', () => {
+    const plain = note('a')
+    const both = ['list:L', 'note:G']
+    expect(withList(withGoal(plain, 'G'), 'L').refs?.slice().sort()).toEqual(both)
+    expect(withGoal(withList(plain, 'L'), 'G').refs?.slice().sort()).toEqual(both)
+    const moved = withList(withGoal(withList(plain, 'L'), 'G'), 'H')
+    expect([goalIdOf(moved), listIdOf(moved)]).toEqual(['G', 'H'])
+    expect(withGoal(withList(moved, null), null).refs).toBeUndefined()
+  })
+
+  it('выбор: списки по алфавиту — у дела, и у сделанного; у мысли, замысла и без списков поля нет', () => {
+    const pick = (each: Note, notes: readonly Note[] = all) => {
+      const { list, choices } = listPick(each, notes)
+      return `${list?.id ?? '—'}: ${ids(choices)}`
+    }
+    expect(pick(item('a'))).toBe('L: H L')
+    expect(pick(note('a', { status: 'done' }))).toBe('—: H L')
+    expect(pick(note('a', { kind: 'thought', refs: ['list:L'] }))).toBe('—: ')
+    expect(pick(goal)).toBe('—: ')
+    expect(pick(item('a'), [goal])).toBe('—: ')
+    expect(pick(item('a'), [{ ...shop, deleted: true }, home])).toBe('—: H')
+    // Убранное из списка сделанное — без списка; выбрали его снова — опять в «Сделано» (Р-142).
+    const cleared = note('a', { status: 'done', doneOn: TODAY, refs: ['was:L'] })
+    expect(pick(cleared)).toBe('—: H L')
+    expect(ids(listBoard('L', [shop, withList(cleared, 'L')]).done)).toBe('a')
+  })
+
+  it('«без списка» — в неразобранном, если нет дня', () => {
+    const free = withList(item('a'), null)
+    expect(ids(inboxOf([...all, free]))).toBe('a')
+    expect(inboxOf([...all, withPlan(free, TODAY)])).toEqual([])
+    expect([relistedLine(null), relistedLine('Дом')]).toEqual(['Убрано из списка', 'Теперь в списке «Дом»'])
+  })
+})
+
+describe('откуда взять дело в план: три чипа — Р-143', () => {
+  const both = withGoal(item('b', { capturedOn: '2026-12-20' }), 'G')
+  const notes = [
+    shop,
+    { ...shop, id: 'H', text: 'Дом' },
+    { ...shop, id: 'E', text: 'Аптека' },
+    goal,
+    item('a'),
+    both,
+    item('h', { refs: ['list:H'] }),
+    item('p', { plannedFor: '2026-12-30' }),
+    item('d', { status: 'done', doneOn: TODAY }),
+    item('s', { status: 'someday' }),
+    item('r', { repeat: { from: TODAY, every: 'days', step: 1 } }),
+    note('g', { refs: ['note:G'] }),
+    note('u'),
+  ]
+  const chips = (all: readonly Note[]) => [
+    tasksFromGoals(all, TODAY).map(({ goal: own, tasks }) => `${own.id}: ${ids(tasks)}`).join('; '),
+    tasksFromLists(all).map(({ list, tasks }) => `${list.id}: ${ids(tasks)}`).join('; '),
+    ids(tasksFromUnsorted(all)),
+  ]
+
+  it('из списков — открытые не в плане, списки по алфавиту, порядок как на экране; дело с замыслом — в обоих', () => {
+    expect(chips(notes)).toEqual(['G: b g', 'H: h; L: b a', 'u'])
+    expect(tasksFromLists([shop, goal])).toEqual([])
+  })
+
+  it('поставлено в план — ушло отовсюду; убрано из плана — вернулось и туда и туда', () => {
+    const swap = (next: Note | null) => notes.map((each) => (each.id === next?.id ? next : each))
+    const put = takeToday(both, TODAY)
+    expect(chips(swap(put))).toEqual(['G: g', 'H: h; L: a', 'u'])
+    expect(chips(swap(put && withPlan(put, null)))).toEqual(chips(notes))
   })
 })
 

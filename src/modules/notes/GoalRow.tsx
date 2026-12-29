@@ -4,10 +4,11 @@ import { isDateStr, type DateStr } from '../../shared/core/dates.ts'
 import type { Note } from '../../app/model.ts'
 import { Card, type Cards } from '../../ui/card.ts'
 import { goalPick, slotOf } from './goal.ts'
-import { goalIdOf, listOf } from './inbox.ts'
+import { goalIdOf } from './inbox.ts'
 import { dayText, inPlanText, planDayText, shortText } from './labels.ts'
+import { listPick } from './list.ts'
 import { NoteCard } from './NoteItem.tsx'
-import { PlanCard } from './PlanItem.tsx'
+import { Places, PlanCard } from './PlanItem.tsx'
 import { isOverdue, withPlan } from './plan.ts'
 import { patternLine, patternLink, patternOf } from './repeat.ts'
 
@@ -85,6 +86,7 @@ export function GoalRow({
   const checkable = !next && (done || slot === 'tasks')
   const planned = note.plannedFor !== null
   const name = shortText(note.text)
+  const lists = listPick(note, notes)
   // Кнопки строки уносят только свою карточку: набранное в чужой — не повод спрашивать.
   const ask = (go: () => void) => (open ? cards.ask(go) : go())
   const plan = (day: DateStr) => ask(() => onPlan((fresh) => withPlan(fresh, day)))
@@ -149,7 +151,13 @@ export function GoalRow({
       </div>
 
       {done && <span className="muted note__meta goal-row__meta">{note.doneOn ? dayText(note.doneOn, today) : 'без даты'}</span>}
-      {next && planned && !below && <span className="muted">В плане на {planDayText(note, today)}</span>}
+      {/* Список дела — ссылкой; замысел здесь назван экраном (Р-143). */}
+      {lists.list !== null && (
+        <div className={checkable ? 'plan-item__under plan-item__under--text' : 'plan-item__under'}>
+          <Places goal={null} list={lists.list} />
+        </div>
+      )}
+      {next && planned && !below &&<span className="muted">В плане на {planDayText(note, today)}</span>}
       {next && (!planned || isOverdue(note, today)) && (
         <>
           <div className="row row--wrap">
@@ -191,7 +199,7 @@ export function GoalRow({
               withDone={!checkable}
               pattern={patternOf(note, notes)}
               pick={goalPick(note, goals, notes)}
-              listed={listOf(note, notes) !== null}
+              lists={lists}
               cards={cards}
               onClose={onClose}
               onError={onError}

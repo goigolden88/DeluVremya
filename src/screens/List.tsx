@@ -2,9 +2,9 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { db } from '../app/core.ts'
 import type { Note } from '../app/model.ts'
-import { movedBack, SLOT_ORDER } from '../modules/notes/goal.ts'
+import { movedBack, SLOT_ORDER, slotOf } from '../modules/notes/goal.ts'
 import { liveOf, placed, useHeldNote } from '../modules/notes/heldNote.ts'
-import { goalsOf, listIdOf, markDone, reopen } from '../modules/notes/inbox.ts'
+import { goalsOf, listIdOf, listOf, markDone, reopen } from '../modules/notes/inbox.ts'
 import {
   CLEAR_DONE,
   clearedText,
@@ -15,15 +15,12 @@ import {
   LIST_IN_PLAN,
   LIST_NAME,
   listLeftText,
-  listPreviewText,
-  listSkippedText,
   PLAN_LIST,
-  SPLIT_LABEL,
-  WHOLE_LABEL,
+  relistedLine,
 } from '../modules/notes/labels.ts'
 import {
   addedStands,
-  captureForList,
+  addToList,
   clearDone,
   clearedStands,
   findList,
@@ -34,13 +31,13 @@ import {
   listRemoval,
   planTrip,
   removeList,
-  splitItems,
   tripToday,
   undoAdded,
   undoCleared,
-  type ListDraft,
+  type Added,
 } from '../modules/notes/list.ts'
 import { ListEdit } from '../modules/notes/ListEdit.tsx'
+import { ListPreview } from '../modules/notes/ListPreview.tsx'
 import { ListRow } from '../modules/notes/ListRow.tsx'
 import { patternLine, patternLink } from '../modules/notes/repeat.ts'
 import { REPEATS_TITLE } from '../modules/notes/Repeat.tsx'
@@ -77,9 +74,6 @@ export function List() {
   return <ListScreen key={id} id={id} />
 }
 
-/** Что добавили последним: пункты — их снимает «Отменить» — и что не встало. */
-type Added = { notes: Note[]; skipped: string }
-
 /**
  * Экран списка `#/list/<id>` (Р-141): поле, которое делит набранное на пункты,
  * сами пункты с галочками и сделанное. Вход — «Списки» на «Сегодня» и Лента.
@@ -94,8 +88,9 @@ function ListScreen({ id }: { id: string }) {
   const [whole, setWhole] = useState(false)
   const captured = differs('', text)
   useUnsaved(captured)
+  /** Что добавили последним: пункты — их снимает «Отменить» — и что не встало. */
   const [added, setAdded] = useState<Added | null>(null)
-  /** Дело сменило вид и ушло из списка: на его месте — отклик с «Отменить». */
+  /** Дело сменило вид или список и ушло отсюда: на его месте — отклик с «Отменить». */
   const [moved, setMoved] = useState<{ before: Note; after: Note } | null>(null)
   const [error, setError] = useState('')
   const [openId, setOpenId] = useState<string | null>(null)
@@ -148,10 +143,6 @@ function ListScreen({ id }: { id: string }) {
 
   // ─── Поле ────────────────────────────────────────────────────────────────
 
-  const draft = listDraft(text, whole, id, all)
-  const skipped = listSkippedText(draft)
-  const divisible = splitItems(text).length > 1
-
   function type(next: string) {
     setText(next)
     // «Одним пунктом» — про это набранное, а не про следующее.
@@ -163,12 +154,13 @@ function ListScreen({ id }: { id: string }) {
     act(async () => {
       setError('')
       try {
-        let result: ListDraft = draft
+        let skipped = ''
         const notes = await db.updateMany('notes', (fresh) => {
-          result = listDraft(text, whole, id, fresh)
-          return captureForList(result.add, today, id)
+          const result = addToList(text, whole, id, fresh, today)
+          skipped = result.skipped
+          return result.notes
         })
-        setAdded({ notes, skipped: listSkippedText(result) })
+        setAdded({ notes, skipped })
         setWhole(false)
         // Дописанное, пока писалось, остаётся.
         setText((now) => (now === text ? '' : now))
@@ -280,7 +272,6 @@ function ListScreen({ id }: { id: string }) {
       note={liveOf(note, held)}
       laid={note}
       listId={id}
-      alive={found !== null}
       notes={all}
       goals={goals}
       today={today}
@@ -295,11 +286,12 @@ function ListScreen({ id }: { id: string }) {
     />
   )
 
-  /** Ушедшее из списка — на своём месте названо, куда делось: сменило вид или стало повтором. */
+  /** Ушедшее из списка — на своём месте названо, куда делось: сменило вид или список, стало повтором. */
   // Стало повтором в другом окне — раскрытая карточка ещё на месте, и второй строки не надо.
   const turned = board.open.some((note) => note.id === openId)
     ? undefined
     : all.find((note) => note.id === openId && note.repeat !== undefined && listIdOf(note) === id)
+  const movedTo = moved && listOf(moved.after, all)
   const gone: { note: Note; line: ReactNode } | null = turned
     ? {
         note: turned,
@@ -315,9 +307,13 @@ function ListScreen({ id }: { id: string }) {
           note: moved.before,
           line: (
             <>
-              <span>
-                Теперь {KIND_NAMES[moved.after.kind].toLowerCase()} — на экране «{names.inbox}»
-              </span>
+              {moved.after.kind === 'task' ? (
+                <span>{relistedLine(movedTo && listName(movedTo))}</span>
+              ) : (
+                <span>
+                  Теперь {KIND_NAMES[moved.after.kind].toLowerCase()} — на экране «{names.inbox}»
+                </span>
+              )}
               <button
                 type="button"
                 className="link-btn"
@@ -334,7 +330,21 @@ function ListScreen({ id }: { id: string }) {
           ),
         }
       : null
-  const rows = gone === null ? board.open : [...board.open, gone.note].sort(SLOT_ORDER.tasks)
+  /** Строки списка — и отклик на месте ушедшей: сделанное уходит из «Сделано». */
+  const laidOut = (slot: 'tasks' | 'done') => {
+    const notes = slot === 'done' ? board.done : board.open
+    return gone !== null && slotOf(gone.note) === slot ? [...notes, gone.note].sort(SLOT_ORDER[slot]) : notes
+  }
+  const rows = laidOut('tasks')
+  const doneRows = laidOut('done')
+  const line = (note: Note) =>
+    note === gone?.note ? (
+      <li key="gone" className="plan-item">
+        <p className="added goal-reply">{gone.line}</p>
+      </li>
+    ) : (
+      row(note)
+    )
 
   return (
     <>
@@ -376,15 +386,7 @@ function ListScreen({ id }: { id: string }) {
           </div>
           <p className="muted list-add__hint">{LIST_HINT}</p>
           {captured && (
-            <div className="list-add__preview">
-              {draft.add.length > 0 && <span>{listPreviewText(draft.add, whole)}</span>}
-              {skipped && <span>{skipped}</span>}
-              {divisible && (
-                <button type="button" className="link-btn" onClick={() => setWhole(!whole)}>
-                  {whole ? SPLIT_LABEL : WHOLE_LABEL}
-                </button>
-              )}
-            </div>
+            <ListPreview text={text} draft={listDraft(text, whole, id, all)} whole={whole} onWhole={setWhole} />
           )}
         </form>
         {added && !captured && (undoable || added.skipped) && (
@@ -400,22 +402,10 @@ function ListScreen({ id }: { id: string }) {
         )}
         {error && <p className="error">Не записалось: {error}</p>}
 
-        {rows.length > 0 && (
-          <ul className="plain">
-            {rows.map((note) =>
-              note === gone?.note ? (
-                <li key="gone" className="plan-item">
-                  <p className="added goal-reply">{gone.line}</p>
-                </li>
-              ) : (
-                row(note)
-              ),
-            )}
-          </ul>
-        )}
+        {rows.length > 0 && <ul className="plain">{rows.map(line)}</ul>}
       </section>
 
-      {board.done.length > 0 && (
+      {doneRows.length > 0 && (
         <Fold
           id={`list:done:${id}`}
           title={DONE_LABELS.task ?? ''}
@@ -423,7 +413,7 @@ function ListScreen({ id }: { id: string }) {
           // Раскрытую карточку блок сам не прячет: в ней могли набрать.
           folded={board.done.length > LIST_DONE_SHOWN && !board.done.some((note) => note.id === openId)}
         >
-          <ul className="plain">{board.done.map(row)}</ul>
+          <ul className="plain">{doneRows.map(line)}</ul>
         </Fold>
       )}
 
