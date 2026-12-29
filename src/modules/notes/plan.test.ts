@@ -123,7 +123,7 @@ describe('перенос и возврат (Р-34)', () => {
   it('в неразобранное — снова лежит там', () => {
     const back = withPlan(note('01'), null)
     expect(back.plannedFor).toBeNull()
-    expect(isUnsorted(back)).toBe(true)
+    expect(isUnsorted(back, new Set())).toBe(true)
   })
 
   it('день записи не меняется: мысль из марта остаётся мартовской', () => {

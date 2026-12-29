@@ -66,31 +66,94 @@ export function compareNotes(a: Note, b: Note): number {
 
 const NONE: ReadonlySet<string> = new Set()
 
-/**
- * Лежит в неразобранном: не в плане, открыто, не замысел и не образец повтора —
- * у них свои блоки (Р-31, Р-107).
- * `observed` — id наблюдений недели: итог недели, разбирать в нём нечего (Р-106).
- * Чьи это наблюдения, модуль не знает — список даёт тот, кто читает обзоры.
- */
-export function isUnsorted(note: Note, observed: ReadonlySet<string> = NONE): boolean {
+/** Открыто и ждёт дня: не в плане, не замысел и не образец повтора — у них свои блоки (Р-31, Р-107). */
+export function isWaiting(note: Note): boolean {
   return (
     !note.deleted &&
     note.plannedFor === null &&
     note.status === 'open' &&
     note.kind !== 'goal' &&
-    note.repeat === undefined &&
-    !observed.has(note.id)
+    note.repeat === undefined
   )
 }
 
-/** Неразобранное в порядке экрана. */
+/**
+ * Лежит в неразобранном: ждёт дня и не стоит в живом списке (Р-141).
+ * `lists` — `listIds` всех записей: жив ли список, по одному делу не видно.
+ * `observed` — id наблюдений недели: итог недели, разбирать в нём нечего (Р-106).
+ * Чьи это наблюдения, модуль не знает — список даёт тот, кто читает обзоры.
+ */
+export function isUnsorted(note: Note, lists: ReadonlySet<string>, observed: ReadonlySet<string> = NONE): boolean {
+  const list = listIdOf(note)
+  return isWaiting(note) && !(list !== null && lists.has(list)) && !observed.has(note.id)
+}
+
+/** Неразобранное в порядке экрана. `notes` — все записи: по ним видно, жив ли список. */
 export function inboxOf(notes: readonly Note[], observed: ReadonlySet<string> = NONE): Note[] {
-  return notes.filter((note) => isUnsorted(note, observed)).sort(compareNotes)
+  const lists = listIds(notes)
+  return notes.filter((note) => isUnsorted(note, lists, observed)).sort(compareNotes)
+}
+
+/** Живой замысел в любом состоянии. Список — не замысел, хотя вид у него тот же (Р-141). */
+export function isGoal(note: Note): boolean {
+  return !note.deleted && note.kind === 'goal' && !isList(note)
 }
 
 /** Замыслы в работе: не достигнуты, не отброшены, не удалены. */
 export function goalsOf(notes: readonly Note[]): Note[] {
-  return notes.filter((note) => !note.deleted && note.kind === 'goal' && note.status === 'open').sort(compareNotes)
+  return notes.filter((note) => isGoal(note) && note.status === 'open').sort(compareNotes)
+}
+
+// ─── Списки (Р-141) ────────────────────────────────────────────────────────
+
+/** Ссылка дела на свой список в `refs`. */
+const LIST_REF = 'list:'
+
+/** Список, а не замысел — и удалённый тоже. На статус не смотрит. */
+export function isList(note: Note): boolean {
+  return note.kind === 'goal' && note.list === true
+}
+
+/** id живых списков. */
+export function listIds(notes: readonly Note[]): Set<string> {
+  return new Set(notes.filter((note) => !note.deleted && isList(note)).map((note) => note.id))
+}
+
+/** id списка, в котором стоит дело. Null — ни в каком; у мысли и замысла списка не бывает. */
+export function listIdOf(note: Note): string | null {
+  if (note.kind !== 'task') return null
+  const ref = note.refs?.find((each) => each.startsWith(LIST_REF))
+  return ref === undefined ? null : ref.slice(LIST_REF.length)
+}
+
+/** Поставить в список или убрать (`null`). Список у дела один, другие связи не трогаются. */
+export function withList(note: Note, listId: string | null): Note {
+  return withRef(note, LIST_REF, listId)
+}
+
+/** Живой список дела. Null — не в списке, или списка больше нет: дело тогда снова в неразобранном. */
+export function listOf(note: Note, notes: readonly Note[]): Note | null {
+  const id = listIdOf(note)
+  if (id === null) return null
+  return notes.find((each) => each.id === id && !each.deleted && isList(each)) ?? null
+}
+
+/**
+ * Показано ли дело на экране этого списка: открытое, и в плане тоже, или сделанное.
+ * Образец повтора — правило: в списке стоят его пункты. Отложенное — в «Когда-нибудь».
+ */
+export function isListed(note: Note, listId: string): boolean {
+  return (
+    !note.deleted &&
+    note.repeat === undefined &&
+    (note.status === 'open' || note.status === 'done') &&
+    listIdOf(note) === listId
+  )
+}
+
+/** Адрес экрана списка. */
+export function listLink(id: string): string {
+  return `/list/${encodeURIComponent(id)}`
 }
 
 /** Записи одного месяца. `month` — `ГГГГ-ММ`; null — без даты. */
@@ -167,11 +230,12 @@ export function withText(note: Note, text: string): Note | null {
 
 /**
  * Смена вида. Дело и мысль замысел сохраняют; став замыслом, запись теряет
- * ссылку: замысел к замыслу не относится (Р-31, уточнено Р-102).
+ * ссылку: замысел к замыслу не относится (Р-31, уточнено Р-102). Из списка запись
+ * уходит при любой смене: в нём стоят только дела (Р-141).
  */
 export function withKind(note: Note, kind: NoteKind): Note {
   if (note.kind === kind) return note
-  const next = { ...note, kind }
+  const next = withList({ ...note, kind }, null)
   return kind === 'goal' ? withGoal(next, null) : next
 }
 
@@ -212,8 +276,13 @@ export function goalIdOf(note: Note): string | null {
  * только такие; другие связи в `refs` не трогаются.
  */
 export function withGoal(note: Note, goalId: string | null): Note {
-  const others = (note.refs ?? []).filter((each) => !each.startsWith(NOTE_REF))
-  const refs = goalId === null ? others : [...others, noteRef(goalId)]
+  return withRef(note, NOTE_REF, goalId)
+}
+
+/** Одна ссылка своего вида в `refs`: прежняя заменяется, другие связи не трогаются. */
+function withRef(note: Note, prefix: string, id: string | null): Note {
+  const others = (note.refs ?? []).filter((each) => !each.startsWith(prefix))
+  const refs = id === null ? others : [...others, `${prefix}${id}`]
   const { refs: _refs, ...rest } = note
   return refs.length > 0 ? { ...rest, refs } : rest
 }
@@ -225,7 +294,7 @@ export function withGoal(note: Note, goalId: string | null): Note {
 export function goalOf(note: Note, notes: readonly Note[]): Note | null {
   const id = goalIdOf(note)
   if (id === null) return null
-  return notes.find((each) => each.id === id && !each.deleted && each.kind === 'goal') ?? null
+  return notes.find((each) => each.id === id && isGoal(each)) ?? null
 }
 
 /**

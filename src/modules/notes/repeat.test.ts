@@ -157,7 +157,7 @@ describe('пункты дня', () => {
     const made = dueOccurrences([daily], TODAY)
     const plan = dayPlan([daily, ...made], TODAY)
     expect(plan.all.map((each) => each.id)).toEqual([occurrenceId('01P', TODAY)])
-    expect(isUnsorted(daily)).toBe(false)
+    expect(isUnsorted(daily, new Set())).toBe(false)
     expect(inboxOf([daily])).toEqual([])
     expect(patternsOf([daily, note('a')])).toEqual([daily])
   })
@@ -710,7 +710,7 @@ describe('словами', () => {
   it('в ленте образец — «повтор» и открывается на «Заметках»', () => {
     const daily = pattern({ from: TODAY, every: 'days', step: 1 })
     expect(stateParts(daily)).toEqual(['дело', 'повтор'])
-    expect(notesLink(daily)).toBe('/inbox?open=01P')
-    expect(notesLink(occurrence(daily, TODAY))).toBeNull()
+    expect(notesLink(daily, new Set())).toBe('/inbox?open=01P')
+    expect(notesLink(occurrence(daily, TODAY), new Set())).toBeNull()
   })
 })

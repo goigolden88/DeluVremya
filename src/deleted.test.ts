@@ -38,6 +38,13 @@ describe('подписи «Недавно удалённого» — Я-54 «Fam
     expect(titles({ notes: [{ ...note, repeat: { from: '2026-12-01', every: 'days', step: 1 } }] })).toEqual(['Повтор: Полить цветы'])
   })
 
+  it('список — «Список», а не «Замысел» — Р-141', () => {
+    const list: Note = {
+      id: 'l', text: 'Покупки', kind: 'goal', list: true, capturedOn: '2026-12-22', plannedFor: null, status: 'dropped', ...gone,
+    }
+    expect(titles({ notes: [list] })).toEqual(['Список: Покупки'])
+  })
+
   it('категория с тем же названием жива — удалённой в списке нет', () => {
     const old = { ...reading, id: 'old', ...gone }
     expect(titles({ categories: [old] })).toEqual(['Категория: Чтение'])

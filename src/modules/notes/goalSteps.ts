@@ -10,7 +10,7 @@
 import type { DateStr } from '../../shared/core/dates.ts'
 import type { Note } from '../../app/model.ts'
 import { findGoal, goalBoard, goalTitle } from './goal.ts'
-import { goalIdOf, goalsOf, inboxOf, isUnsorted } from './inbox.ts'
+import { goalIdOf, goalsOf, inboxOf, isWaiting } from './inbox.ts'
 import { dayPlan, withPlan } from './plan.ts'
 import { lastMove } from './review.ts'
 
@@ -52,9 +52,10 @@ export function goalSteps(notes: readonly Note[], today: DateStr): GoalStep[] {
 /**
  * «В план» и «+»: дело — на сегодня. Null — тем временем в другом окне его поставили
  * на свой день, сделали или переделали в мысль: чужое решение не переставляется.
+ * Пункт списка — такое же дело: у замысла он бывает «дальше» (Р-141).
  */
 export function takeToday(fresh: Note, today: DateStr): Note | null {
-  return fresh.kind === 'task' && isUnsorted(fresh) ? withPlan(fresh, today) : null
+  return fresh.kind === 'task' && isWaiting(fresh) ? withPlan(fresh, today) : null
 }
 
 /** Место в блоке после первого «В план»: чей замысел и что с него поставлено отсюда. */

@@ -4,7 +4,8 @@
  * Строка стоит в дне записи, `capturedOn`, — там же, где заметка лежит
  * в раскладке и на «Заметках». Без даты — пустая дата: лента поставит её
  * внизу, в «Без даты» (Р-08). Лента только читает: тап открывает карточку
- * лишь у того, что показывают «Заметки», — неразобранного и замыслов.
+ * лишь у того, что показывают «Заметки», — неразобранного и замыслов; у списка
+ * и его дела — экран списка (Р-141).
  *
  * Чистые функции, без React и без базы.
  */
@@ -12,8 +13,8 @@
 import { formatDate, inPeriod, isDateStr, type Period } from '../../shared/core/dates.ts'
 import { dateWords, escapeMarkdown as md, type FeedItem } from '../../shared/core/feed.ts'
 import type { Note } from '../../app/model.ts'
-import { goalOf, groupByMonth, isUnsorted } from './inbox.ts'
-import { firstLine, goalLine, KIND_NAMES, monthHeading } from './labels.ts'
+import { goalOf, groupByMonth, isGoal, isList, isListed, isUnsorted, listIds, listLink, listOf } from './inbox.ts'
+import { firstLine, goalLine, KIND_NAMES, LIST_NAME, listLine, monthHeading } from './labels.ts'
 import { spanEnd } from './plan.ts'
 import { isPattern } from './repeat.ts'
 
@@ -28,6 +29,8 @@ const fullDay: DayFormat = (day) => (isDateStr(day) ? formatDate(day) : day)
  * Дни — `14.09`, если `day` не задан; так же — в выборе «Прикрепить».
  */
 export function stateParts(note: Note, day: DayFormat = shortDay): string[] {
+  // Статус списка — для сборок, которые о списках не знают: словом он не называется (Р-141).
+  if (isList(note)) return [LIST_NAME]
   const parts = [KIND_NAMES[note.kind].toLowerCase()]
   if (note.status === 'done') {
     const word = note.kind === 'goal' ? 'достигнут' : 'сделано'
@@ -51,27 +54,36 @@ export function stateParts(note: Note, day: DayFormat = shortDay): string[] {
 /**
  * Открывается ли карточка на «Заметках»: там лежат неразобранное, замыслы
  * в работе (Р-59) и повторы (Р-107).
- * `observed` — id наблюдений недели: в неразобранном их нет (Р-106).
+ * `lists` — id живых списков, `observed` — наблюдений недели: в неразобранном их нет (Р-106, Р-141).
  */
-function opensOnNotes(note: Note, observed?: ReadonlySet<string>): boolean {
-  return isUnsorted(note, observed) || (note.kind === 'goal' && note.status === 'open') || isPattern(note)
+function opensOnNotes(note: Note, lists: ReadonlySet<string>, observed?: ReadonlySet<string>): boolean {
+  return isUnsorted(note, lists, observed) || (isGoal(note) && note.status === 'open') || isPattern(note)
 }
 
 /** Переход к карточке записи на «Заметках» — из ленты и из «Мысли из прошлого». Null — её там нет. */
-export function notesLink(note: Note, observed?: ReadonlySet<string>): string | null {
-  return opensOnNotes(note, observed) ? `/inbox?open=${encodeURIComponent(note.id)}` : null
+export function notesLink(note: Note, lists: ReadonlySet<string>, observed?: ReadonlySet<string>): string | null {
+  return opensOnNotes(note, lists, observed) ? `/inbox?open=${encodeURIComponent(note.id)}` : null
+}
+
+/** Переход на экран списка — у него самого и у дела, которое там показано (Р-141). */
+function toList(note: Note, list: Note | null): string | null {
+  if (isList(note)) return listLink(note.id)
+  return list !== null && isListed(note, list.id) ? listLink(list.id) : null
 }
 
 export function noteFeed(notes: readonly Note[], observed?: ReadonlySet<string>): FeedItem[] {
+  const lists = listIds(notes)
   return notes
     .filter((note) => !note.deleted)
     .map((note): FeedItem => {
       const goal = goalOf(note, notes)
-      const link = notesLink(note, observed)
-      // Весь текст, замысел и дни плана и выполнения ищутся, но в строке их нет.
+      const list = listOf(note, notes)
+      const link = toList(note, list) ?? notesLink(note, lists, observed)
+      // Весь текст, замысел, список и дни плана и выполнения ищутся, но в строке их нет.
       const extra = [
         note.text,
         goal?.text ?? '',
+        list?.text ?? '',
         note.plannedFor !== null ? dateWords(note.plannedFor) : '',
         note.doneOn ? dateWords(note.doneOn) : '',
       ]
@@ -82,7 +94,11 @@ export function noteFeed(notes: readonly Note[], observed?: ReadonlySet<string>)
         id: note.id,
         date: note.capturedOn ?? '',
         title: firstLine(note.text),
-        detail: [...stateParts(note, shortDay), ...(goal ? [goalLine(goal)] : [])].join(' · '),
+        detail: [
+          ...stateParts(note, shortDay),
+          ...(list ? [listLine(firstLine(list.text))] : []),
+          ...(goal ? [goalLine(goal)] : []),
+        ].join(' · '),
         extra,
         ...(link !== null ? { link } : {}),
       }
@@ -120,6 +136,8 @@ function line(note: Note, notes: readonly Note[]): string {
   const dated = note.capturedOn !== null && isDateStr(note.capturedOn)
   const day = dated && note.capturedOn !== null ? `${shortDay(note.capturedOn)} · ` : ''
   const parts = stateParts(note, fullDay)
+  const list = listOf(note, notes)
+  if (list) parts.push(listLine(md(firstLine(list.text))))
   const goal = goalOf(note, notes)
   if (goal) parts.push(`к замыслу «${md(firstLine(goal.text))}»`)
   // Кривая дата называется прямо: без этого непонятно, почему запись в «Без даты».

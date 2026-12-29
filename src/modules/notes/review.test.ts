@@ -63,8 +63,8 @@ describe('висяки — Р-46', () => {
     expect(later).toMatchObject({ status: 'someday', plannedFor: null })
     expect('main' in later).toBe(false)
     expect(withSomeday(note('02', { plannedFor: TODAY, plannedTo: '2099-01-01' }))).not.toHaveProperty('plannedTo')
-    expect(isUnsorted(later)).toBe(false)
-    expect(isUnsorted(fromSomeday(later))).toBe(true)
+    expect(isUnsorted(later, new Set())).toBe(false)
+    expect(isUnsorted(fromSomeday(later), new Set())).toBe(true)
   })
 
   it('отложенное — живое, в порядке экрана', () => {
@@ -356,11 +356,13 @@ describe('вопрос недели о застрявшем — Р-128', () => {
   it('перед ответом: лежит ли запись по-прежнему', () => {
     const task = { kind: 'task', note: note('T'), since: '2026-08-01' } as const
     const stuck = { kind: 'goal', note: goal('G', null), since: null } as const
-    expect(stillStuck(task, note('T', { text: 'поправлено' }))).toBe(true)
-    expect(stillStuck(task, note('T', { plannedFor: TODAY }))).toBe(false)
-    expect(stillStuck(task, note('T', { kind: 'thought' }))).toBe(false)
-    expect(stillStuck(stuck, goal('G', null))).toBe(true)
-    expect(stillStuck(stuck, goal('G', null, { status: 'done' }))).toBe(false)
+    const none = new Set<string>()
+    expect(stillStuck(task, note('T', { text: 'поправлено' }), none)).toBe(true)
+    expect(stillStuck(task, note('T', { plannedFor: TODAY }), none)).toBe(false)
+    expect(stillStuck(task, note('T', { kind: 'thought' }), none)).toBe(false)
+    expect(stillStuck(task, note('T', { refs: ['list:L'] }), new Set(['L']))).toBe(false)
+    expect(stillStuck(stuck, goal('G', null), none)).toBe(true)
+    expect(stillStuck(stuck, goal('G', null, { status: 'done' }), none)).toBe(false)
   })
 
   it('слова: сколько лежит, когда двигался, когда спросит снова', () => {

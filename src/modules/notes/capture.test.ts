@@ -13,7 +13,7 @@ describe('дело при записи — день, период, повтор 
     if (read === null || 'error' in read) throw new Error('нет черновика')
     expect(read.note).toMatchObject({ plannedFor: null, status: 'open', kind: 'task' })
     expect(read.note.repeat).toBeUndefined()
-    expect(isUnsorted(read.note)).toBe(true)
+    expect(isUnsorted(read.note, new Set())).toBe(true)
   })
 
   it('пустой текст — записывать нечего, что бы ни было выбрано', () => {
@@ -54,7 +54,7 @@ describe('дело при записи — день, период, повтор 
       repeat: { from: TODAY, every: 'week', weekdays: [7] },
     })
     expect(isPattern(read.note)).toBe(true)
-    expect(isUnsorted(read.note)).toBe(false)
+    expect(isUnsorted(read.note, new Set())).toBe(false)
     expect(patternsOf([read.note])).toHaveLength(1)
   })
 

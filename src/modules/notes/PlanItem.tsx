@@ -8,7 +8,7 @@ import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
 import { Card, type Cards } from '../../ui/card.ts'
 import { goalLink, goalTitle, type GoalPick } from './goal.ts'
 import { markDone, reopen, withGoal } from './inbox.ts'
-import { deleteConfirm, durationText, firstLine, MOVE_TITLE, shortText, SPAN_ERROR, spanText, TO_UNSORTED } from './labels.ts'
+import { deleteConfirm, durationText, firstLine, MOVE_TITLE, shortText, SPAN_ERROR, spanText, TO_LIST, TO_UNSORTED } from './labels.ts'
 import { NoteText, useNoteText } from './NoteText.tsx'
 import { changesList, ESTIMATE_CHOICES, readEstimate, spanEnd, withEstimate, withPlan, withSpan } from './plan.ts'
 import { patternIdOf } from './repeat.ts'
@@ -87,7 +87,7 @@ export function GoalField({
 }
 
 /** Замысел пункта в строке — ссылкой на его экран (Р-138). Обрезан стилями, целиком — в подсказке. */
-function GoalLine({ goal }: { goal: Note }) {
+export function GoalLine({ goal }: { goal: Note }) {
   const title = goalTitle(goal)
   return (
     <span className="plan-item__goal">
@@ -99,18 +99,20 @@ function GoalLine({ goal }: { goal: Note }) {
 }
 
 /**
- * Перенос пункта (Р-80): на завтра, любой день или обратно в неразобранное.
- * Одни и те же кнопки — под ↷ в строке и в карточке пункта.
+ * Перенос пункта (Р-80): на завтра, любой день или обратно в неразобранное, а пункт
+ * списка — в список (Р-141). Одни и те же кнопки — под ↷ в строке и в карточке пункта.
  */
 function MoveButtons({
   note,
   today,
+  listed,
   ask,
   onError,
   onMoved,
 }: {
   note: Note
   today: DateStr
+  listed: boolean
   /** Перенос уносит карточку пункта: набранное в ней — сначала вопрос (Р-132). */
   ask: (go: () => void) => void
   onError: (message: string) => void
@@ -130,7 +132,7 @@ function MoveButtons({
       <PlanButtons note={note} today={today} onMove={(day) => ask(() => void move(day))} />
       <div className="row row--wrap">
         <button type="button" className="btn" onClick={() => ask(() => void move(null))}>
-          {TO_UNSORTED}
+          {listed ? TO_LIST : TO_UNSORTED}
         </button>
       </div>
     </div>
@@ -166,6 +168,8 @@ type RowProps = {
   pattern?: Note | null
   /** Замысел пункта — в строке ссылкой, в карточке выбором (Р-138). */
   pick: GoalPick
+  /** Стоит ли дело в живом списке: из плана оно вернётся туда, а не в неразобранное (Р-141). */
+  listed: boolean
   /** «Сделано» поставлено или снято и записано — галочкой или в карточке; `note` — какой стала (Р-119). */
   onMarked?: ((note: Note) => void) | undefined
   /** Что показать под пунктом — у последнего отмеченного (Р-119). */
@@ -193,6 +197,7 @@ export function PlanRow({
   place,
   pattern = null,
   pick,
+  listed,
   onMarked,
   below,
 }: RowProps) {
@@ -268,7 +273,14 @@ export function PlanRow({
       {below}
       {actions}
       {movable && moving && (
-        <MoveButtons note={note} today={today} ask={ask} onError={onError} onMoved={() => setMoving(false)} />
+        <MoveButtons
+          note={note}
+          today={today}
+          listed={listed}
+          ask={ask}
+          onError={onError}
+          onMoved={() => setMoving(false)}
+        />
       )}
       {open && (
         <Card cards={cards}>
@@ -279,6 +291,7 @@ export function PlanRow({
             place={place}
             pattern={pattern}
             pick={pick}
+            listed={listed}
             cards={cards}
             onClose={onClose}
             onError={onError}
@@ -294,7 +307,7 @@ export function PlanRow({
  * Карточка пункта: текст, замысел, оценка, другой день, возврат в неразобранное,
  * «Повторять» — или, у пункта повтора, откуда он (Р-107), — «Сделано»,
  * где в строке нет галочки, и «Удалить». Пишется своё поле поверх свежей
- * записи (Р-135). Общая для «Сегодня» и экрана замысла.
+ * записи (Р-135). Общая для «Сегодня», экрана замысла и экрана списка.
  */
 export function PlanCard({
   note,
@@ -303,6 +316,7 @@ export function PlanCard({
   place,
   pattern,
   pick,
+  listed,
   cards,
   onClose,
   onError,
@@ -316,6 +330,7 @@ export function PlanCard({
   place?: Place | undefined
   pattern: Note | null
   pick: GoalPick
+  listed: boolean
   cards: Cards
   onClose: () => void
   onError: (message: string) => void
@@ -470,7 +485,7 @@ export function PlanCard({
       {isOpen && (
         <>
           <span className="plan__label">{MOVE_TITLE}</span>
-          <MoveButtons note={note} today={today} ask={cards.ask} onError={onError} />
+          <MoveButtons note={note} today={today} listed={listed} ask={cards.ask} onError={onError} />
         </>
       )}
 
