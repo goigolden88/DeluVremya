@@ -168,6 +168,49 @@ export function goalLine(goal: Note): string {
   return `к замыслу «${firstLine(goal.text)}»`
 }
 
+// ─── Списки (Р-141) ────────────────────────────────────────────────────────
+
+/** Чем названа запись в Ленте и выгрузке — вместо вида и состояния. */
+export const LIST_NAME = 'список'
+/** Блок на «Сегодня» и чип в нём. */
+export const LISTS_TITLE = 'Списки'
+export const NEW_LIST = 'Новый список'
+export const LIST_HINT = 'Через запятую или с новой строки: каждое станет отдельным пунктом'
+/** Не делить набранное — и обратно. */
+export const WHOLE_LABEL = 'Одним пунктом'
+export const SPLIT_LABEL = 'По отдельности'
+/** Возврат из плана у пункта списка: в неразобранное он не попадёт. */
+export const TO_LIST = 'Вернуть в список'
+
+/** Подпись дела: «в списке „Покупки“». */
+export function listLine(name: string): string {
+  return `в списке «${name}»`
+}
+
+/** Под названием списка. Пустой и весь сделанный названы словами, а не нулём. */
+export function listLeftText(open: number, done: number): string {
+  if (open > 0) return `осталось ${open}`
+  return done > 0 ? 'всё сделано' : 'пунктов пока нет'
+}
+
+/** Сколько пунктов названо в «Добавится»; остальные — числом. */
+export const LIST_PREVIEW = 10
+
+/** Что получится из набранного: «Добавится 3: лампочка · батарейки · краска». */
+export function listPreviewText(texts: readonly string[], whole: boolean): string {
+  if (whole) return 'Добавится одним пунктом'
+  const rest = texts.length - LIST_PREVIEW
+  const names = texts.slice(0, LIST_PREVIEW).map(shortText).join(' · ')
+  return `Добавится ${texts.length}: ${names}${rest > 0 ? ` · и ещё ${rest}` : ''}`
+}
+
+/** Что не встанет: уже открыто в списке, набрано дважды. Пусто — всё встанет. */
+export function listSkippedText({ present, twice }: { present: readonly string[]; twice: readonly string[] }): string {
+  const named = (title: string, texts: readonly string[]) =>
+    texts.length > 0 ? [`${title}: ${texts.map(shortText).join(', ')}`] : []
+  return [...named('Уже есть', present), ...named('Набрано дважды', twice)].join('. ')
+}
+
 // ─── План дня (Р-33) ───────────────────────────────────────────────────────
 
 /** Заголовки блоков плана на «Сегодня». */

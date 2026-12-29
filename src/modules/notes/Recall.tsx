@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import type { DateStr } from '../../shared/core/dates.ts'
 import { Fold } from '../../shared/ui/Fold.tsx'
 import { notesLink } from './feed.ts'
+import { listIds } from './inbox.ts'
 import { PAST_TITLE, pastAgo, pastMeta, pastMore, RECALL_EMPTY, recallTitle } from './labels.ts'
 import { pastIndex, pastThoughts, recall } from './review.ts'
 import { useNotes } from './useNotes.ts'
@@ -31,7 +32,7 @@ export function PastThought({ today, observed }: { today: DateStr; observed: Rea
   const shown = list[index]
   if (shown === undefined) return null
 
-  const link = observed === null ? null : notesLink(shown.note, observed)
+  const link = observed === null ? null : notesLink(shown.note, listIds(read.notes), observed)
   const next = list[(index + 1) % list.length] ?? shown
   function showNext() {
     kept = { day: today, id: next.note.id }

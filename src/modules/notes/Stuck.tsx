@@ -5,7 +5,7 @@ import { askToLeave } from '../../shared/ui/leave.ts'
 import { db } from '../../app/core.ts'
 import type { Note } from '../../app/model.ts'
 import { goalLink } from './goal.ts'
-import { markDone } from './inbox.ts'
+import { listIds, markDone } from './inbox.ts'
 import {
   DONE_LABELS,
   doneLine,
@@ -114,7 +114,7 @@ export function StuckQuestion({ today, staleDays, goalDays }: { today: DateStr; 
       // Запись — из базы, а не с экрана: её могли поправить в другом окне.
       const before = await db.get('notes', stuck.note.id)
       await saveStuck(answered)
-      if (before && stillStuck(stuck, before)) {
+      if (before && stillStuck(stuck, before, listIds(notes ?? []))) {
         let after: Note | undefined
         try {
           after = await write(before)

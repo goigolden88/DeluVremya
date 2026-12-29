@@ -18,7 +18,7 @@ import {
 } from '../../shared/core/dates.ts'
 import { sortKeys } from '../../shared/core/layout.ts'
 import type { Note } from '../../app/model.ts'
-import { ageDays, compareNotes, dayOf, goalsOf, isUnsorted, tasksOfGoal, thoughtsOfGoal } from './inbox.ts'
+import { ageDays, compareNotes, dayOf, goalsOf, isList, isUnsorted, listIds, tasksOfGoal, thoughtsOfGoal } from './inbox.ts'
 import { withoutMain, withSpan } from './plan.ts'
 
 // ─── Пороги (Р-48) ─────────────────────────────────────────────────────────
@@ -39,11 +39,13 @@ export const STALE_BATCH = 5
 /**
  * Висяки: дела неразобранного, чей возраст по `capturedOn` не меньше порога.
  * Старые первыми — они ждут дольше. Без даты возраста нет, и висяком такое
- * дело не станет (Р-08). Мысли не висят — у них возврат; замыслы — тоже (Р-31).
+ * дело не станет (Р-08). Мысли не висят — у них возврат; замыслы — тоже (Р-31),
+ * и пункты живого списка (Р-141).
  */
 export function staleTasks(notes: readonly Note[], today: DateStr, days: number): Note[] {
+  const lists = listIds(notes)
   return notes
-    .filter((note) => isUnsorted(note) && note.kind === 'task' && (ageDays(note, today) ?? -1) >= days)
+    .filter((note) => isUnsorted(note, lists) && note.kind === 'task' && (ageDays(note, today) ?? -1) >= days)
     .sort((a, b) => (a.capturedOn ?? '').localeCompare(b.capturedOn ?? '') || a.id.localeCompare(b.id))
 }
 
@@ -57,9 +59,9 @@ export function fromSomeday(note: Note): Note {
   return { ...note, status: 'open' }
 }
 
-/** Отложенное на «когда-нибудь», в порядке экрана. */
+/** Отложенное на «когда-нибудь», в порядке экрана. Списка здесь нет, каким бы ни был его статус (Р-141). */
 export function somedayOf(notes: readonly Note[]): Note[] {
-  return notes.filter((note) => !note.deleted && note.status === 'someday').sort(compareNotes)
+  return notes.filter((note) => !note.deleted && note.status === 'someday' && !isList(note)).sort(compareNotes)
 }
 
 // ─── Замыслы без движения (Р-47) ───────────────────────────────────────────
@@ -235,9 +237,9 @@ export function withAsked(memory: StuckMemory, id: string, today: DateStr): Stuc
   return { week, id, answered: false, asked: [...lately, { id, day: today }] }
 }
 
-/** Лежит ли запись по-прежнему: дело — в неразобранном, замысел — в работе. */
-export function stillStuck({ kind }: Stuck, note: Note): boolean {
-  return kind === 'goal' ? goalsOf([note]).length > 0 : note.kind === 'task' && isUnsorted(note)
+/** Лежит ли запись по-прежнему: дело — в неразобранном, замысел — в работе. `lists` — `listIds`. */
+export function stillStuck({ kind }: Stuck, note: Note, lists: ReadonlySet<string>): boolean {
+  return kind === 'goal' ? goalsOf([note]).length > 0 : note.kind === 'task' && isUnsorted(note, lists)
 }
 
 /**

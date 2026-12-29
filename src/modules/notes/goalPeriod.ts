@@ -14,7 +14,7 @@
 
 import { inPeriod, isDateStr, type Period } from '../../shared/core/dates.ts'
 import type { Note } from '../../app/model.ts'
-import { tasksOfGoal, thoughtsOfGoal } from './inbox.ts'
+import { isGoal, tasksOfGoal,thoughtsOfGoal } from './inbox.ts'
 import { goalTitle } from './goal.ts'
 
 /** Движение одного замысла за промежуток. */
@@ -46,7 +46,7 @@ const within = (day: string | null | undefined, period: Period): boolean => type
 const weight = (move: GoalMove) => move.done + move.tasks + move.thoughts + (move.reached ? 1 : 0)
 
 export function goalsPeriod(notes: readonly Note[], period: Period): GoalsPeriod {
-  const goals = notes.filter((note) => !note.deleted && note.kind === 'goal')
+  const goals = notes.filter(isGoal)
   let undated = 0
   const moves: GoalMove[] = []
 

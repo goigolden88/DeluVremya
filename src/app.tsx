@@ -13,6 +13,7 @@ import { Feed } from './screens/Feed.tsx'
 import { Goal } from './screens/Goal.tsx'
 import { Help } from './screens/Help.tsx'
 import { Inbox } from './screens/Inbox.tsx'
+import { List } from './screens/List.tsx'
 import { Month } from './screens/Month.tsx'
 import { Review } from './screens/Review.tsx'
 import { Settings } from './screens/Settings.tsx'
@@ -58,6 +59,8 @@ export function App() {
             <Route path="inbox" element={<Inbox />} />
             {/* Экран замысла (Р-103): не вкладка — список замыслов блоком на «Заметках». */}
             <Route path="goal/:id" element={<Goal />} />
+            {/* Экран списка (Р-141): вход — «Списки» на «Сегодня». */}
+            <Route path="list/:id" element={<List />} />
             <Route path="settings" element={<Settings />} />
             {/* Цель ярлыка «Учесть время» (`?go=time`, Р-16): адрес не меняется. */}
             <Route path="time" element={<TimeScreen reminds={dayReminderOn} />} />

@@ -11,7 +11,7 @@ import { goalPick } from './goal.ts'
 import { liveOf, placed, useHeldNote } from './heldNote.ts'
 import { GoalSteps } from './GoalSteps.tsx'
 import { takeToday, tasksFromGoals, tasksFromUnsorted } from './goalSteps.ts'
-import { goalsOf } from './inbox.ts'
+import { goalsOf, listOf } from './inbox.ts'
 import {
   DONE_OFF_PLAN_TITLE,
   MAIN_TITLE,
@@ -22,6 +22,7 @@ import {
   planDayText,
   realismText,
   shortText,
+  TO_LIST,
   TO_UNSORTED,
 } from './labels.ts'
 import {
@@ -36,6 +37,7 @@ import {
   withoutMain,
   withPlan,
 } from './plan.ts'
+import { Lists } from './Lists.tsx'
 import { PlanAhead } from './PlanAhead.tsx'
 import { PlanRow } from './PlanItem.tsx'
 import { PlanSources } from './PlanSources.tsx'
@@ -52,7 +54,7 @@ function describe(error: unknown): string {
 
 /**
  * План дня на «Сегодня» (Р-33): хвост прошлых дней, главное, пункты,
- * реализм, откуда взять дело, «Дальше по замыслам» (Р-140), неделя впереди (Р-121),
+ * реализм, откуда взять дело, «Дальше по замыслам» (Р-140), списки (Р-141), неделя впереди (Р-121),
  * сделанное вне плана.
  *
  * `left` — сколько минут осталось от окна дня. Окно — дело учёта времени,
@@ -193,7 +195,11 @@ export function PlanDay({
     onError: setError,
     pattern: patternOf(note, all),
     pick: goalPick(liveOf(note, held), goals, all),
+    listed: listOf(note, all) !== null,
   })
+
+  /** Куда вернётся дело из хвоста: пункт списка — в список, а не в неразобранное (Р-141). */
+  const backTo = (note: Note) => (listOf(note, all) === null ? TO_UNSORTED : TO_LIST)
 
   return (
     <>
@@ -240,10 +246,10 @@ export function PlanDay({
                     <button
                       type="button"
                       className="btn"
-                      aria-label={`${TO_UNSORTED}: ${shortText(note.text)}`}
+                      aria-label={`${backTo(note)}: ${shortText(note.text)}`}
                       onClick={() => touching([note.id], () => void writeOne(note.id, (fresh) => withPlan(fresh, null)))}
                     >
-                      {TO_UNSORTED}
+                      {backTo(note)}
                     </button>
                   </div>
                 }
@@ -341,6 +347,9 @@ export function PlanDay({
 
       {/* Что дальше по замыслам — сразу под планом (Р-140). Новый день — выбор заново. */}
       <GoalSteps key={today} notes={all} today={today} touching={touching} />
+
+      {/* «Покупки», «Дом» — вход на их экраны (Р-141). */}
+      <Lists notes={all} today={today} />
 
       <PlanTemplates notes={all} plan={dayPlan(all, today)} today={today} onRemove={touching} />
 

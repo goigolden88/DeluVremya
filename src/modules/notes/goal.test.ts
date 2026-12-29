@@ -71,16 +71,17 @@ describe('экран замысла — Р-103', () => {
   })
 
   it('переход на «Заметки» — только у неразобранного', () => {
-    expect(notesLink(of('a'))).toBe('/inbox?open=a')
-    expect(notesLink(of('b', { kind: 'thought' }))).toBe('/inbox?open=b')
-    expect(notesLink(of('c', { plannedFor: '2026-10-15' }))).toBeNull()
-    expect(notesLink(of('d', { status: 'done', doneOn: '2026-10-14' }))).toBeNull()
+    const none = new Set<string>()
+    expect(notesLink(of('a'), none)).toBe('/inbox?open=a')
+    expect(notesLink(of('b', { kind: 'thought' }), none)).toBe('/inbox?open=b')
+    expect(notesLink(of('c', { plannedFor: '2026-10-15' }), none)).toBeNull()
+    expect(notesLink(of('d', { status: 'done', doneOn: '2026-10-14' }), none)).toBeNull()
   })
 
   it('добавленное — во входящих и сразу к замыслу', () => {
     const task = captureForGoal('  Купить учебник ', '2026-10-11', 'task', 'g')
     expect(task).toMatchObject({ text: 'Купить учебник', kind: 'task', capturedOn: '2026-10-11', plannedFor: null })
-    expect(task && isUnsorted(task)).toBe(true)
+    expect(task && isUnsorted(task, new Set())).toBe(true)
     expect(task && goalIdOf(task)).toBe('g')
     const thought = captureForGoal('Сериалы с субтитрами', '2026-10-11', 'thought', 'g')
     if (thought === null) throw new Error('мысль не записалась')

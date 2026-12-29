@@ -4,7 +4,7 @@ import { isDateStr, type DateStr } from '../../shared/core/dates.ts'
 import type { Note } from '../../app/model.ts'
 import { Card, type Cards } from '../../ui/card.ts'
 import { goalPick, slotOf } from './goal.ts'
-import { goalIdOf } from './inbox.ts'
+import { goalIdOf, listOf } from './inbox.ts'
 import { dayText, inPlanText, planDayText, shortText } from './labels.ts'
 import { NoteCard } from './NoteItem.tsx'
 import { PlanCard } from './PlanItem.tsx'
@@ -191,6 +191,7 @@ export function GoalRow({
               withDone={!checkable}
               pattern={patternOf(note, notes)}
               pick={goalPick(note, goals, notes)}
+              listed={listOf(note, notes) !== null}
               cards={cards}
               onClose={onClose}
               onError={onError}

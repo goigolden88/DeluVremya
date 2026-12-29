@@ -17,12 +17,15 @@ import {
   dayOf,
   goalIdOf,
   goalOf,
+  isGoal,
+  listIdOf,
   matchesQuery,
   reopen,
   tasksOfGoal,
   thoughtsOfGoal,
   withGoal,
   withKind,
+  withList,
 } from './inbox.ts'
 import { firstLine, KIND_NAMES, planDayText } from './labels.ts'
 import { isOverdue, withPlan } from './plan.ts'
@@ -35,7 +38,7 @@ export function goalLink(id: string): string {
 
 /** Замысел по id: живая запись вида «замысел», в работе или достигнутая. Null — не найден. */
 export function findGoal(id: string, notes: readonly Note[]): Note | null {
-  return notes.find((note) => note.id === id && !note.deleted && note.kind === 'goal') ?? null
+  return notes.find((note) => note.id === id && isGoal(note)) ?? null
 }
 
 /** Название — первая строка текста. */
@@ -207,7 +210,12 @@ export function undoReply({ act, before }: GoalReply, fresh: Note, goalId: strin
   }
   // «Сделано» бывает и у отложенного: возвращается туда, где стояло.
   if (act === 'done') return { ...reopen(fresh), status: before.status }
-  return withGoal(withKind(fresh, before.kind), goalId)
+  return movedBack(before, fresh, goalId)
+}
+
+/** Прежний вид — а с ним и то, что смена вида сняла: замысел и список (Р-141). */
+export function movedBack(before: Note, fresh: Note, goalId: string | null = goalIdOf(before)): Note {
+  return withList(withGoal(withKind(fresh, before.kind), goalId), listIdOf(before))
 }
 
 // ─── Подписи и захват ──────────────────────────────────────────────────────

@@ -418,6 +418,86 @@
   margin-top: 12px;
 }
 
+/* Списки (Р-141). Чипы — под палец; длинное название — одной строкой с многоточием,
+   число при нём видно всегда, целиком название — в подсказке и на экране списка. */
+.list-chips .chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  min-height: 44px;
+  text-decoration: none;
+}
+
+.list-chip__name {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+  line-clamp: 1;
+  overflow-wrap: anywhere;
+}
+
+.list-chip__count {
+  flex: none;
+  white-space: pre;
+}
+
+.list-new {
+  margin-top: 8px;
+}
+
+/* Поле списка: растёт со строками, кнопка — у первой. */
+.list-add {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.list-add__row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.list-add textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  /* Высота — по набранному, и перенесённому по словам; где браузер так не умеет — `rows`. */
+  field-sizing: content;
+  max-height: 10rem;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+  resize: vertical;
+}
+
+.list-add__hint {
+  margin: 0;
+  font-size: 14px;
+}
+
+.list-add__preview {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
+.list-add__preview .link-btn {
+  min-height: 44px;
+}
+
+.list-add + .goal-reply {
+  margin-top: 8px;
+}
+
 .month-group + .month-group {
   margin-top: 16px;
 }

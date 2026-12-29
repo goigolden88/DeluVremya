@@ -6,6 +6,7 @@
 import type { DeletedRows } from './shared/core/deleted.ts'
 import { formatDateLoose } from './shared/core/dates.ts'
 import type { StoreRecord } from './app/model.ts'
+import { isList } from './modules/notes/inbox.ts'
 import { normName } from './modules/time/categories.ts'
 import { categoryName } from './modules/time/day.ts'
 import { formatMinutes } from './modules/time/labels.ts'
@@ -23,7 +24,7 @@ export const deletedRows: DeletedRows<StoreRecord> = {
   presets: (each, data) => `Кнопка: ${category(data, each.categoryId)} +${each.minutes}`,
   templates: (each) => `Шаблон дня: ${each.name}`,
   notes: (note) => {
-    const kind = note.repeat ? 'Повтор' : NOTE_KINDS[note.kind]
+    const kind = isList(note) ? 'Список' : note.repeat ? 'Повтор' : NOTE_KINDS[note.kind]
     return `${kind}: ${note.text}${note.plannedFor ? `, ${formatDateLoose(note.plannedFor)}` : ''}`
   },
   time: (block, data) => `Время: ${category(data, block.categoryId)}, ${formatMinutes(block.minutes)}, ${formatDateLoose(block.date)}`,
