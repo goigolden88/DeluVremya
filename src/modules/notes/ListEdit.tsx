@@ -114,8 +114,8 @@ export function ListEdit({
       {asking ? (
         <div className="list-ask" role="group" aria-label={DELETE_LIST}>
           <p>{listDeleteText(listName(list), removal.open)}</p>
-          {stay && <p className="muted">{stay}</p>}
           {kept && <p className="muted">{kept}</p>}
+          {stay && <p className="muted">{stay}</p>}
           <button type="button" className="btn btn--primary" onClick={() => answer([])}>
             {stay ? KEEP_PLACED : KEEP_ITEMS}
           </button>
