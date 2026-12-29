@@ -25,7 +25,7 @@ import {
   withList,
   withTrip,
 } from './inbox.ts'
-import { firstLine, listLeftText, listSkippedText } from './labels.ts'
+import { firstLine, listGoneText, listLeftText, listSkippedText, type ListStay } from './labels.ts'
 import { dayPlan, planNote } from './plan.ts'
 import { answerStands } from './review.ts'
 
@@ -190,12 +190,34 @@ export type ListRemoval = {
   kept: number
   /** Что оно удалит: пункт, дописанный позже вопроса, сюда не входит. */
   drop: string[]
+  /** Где окажутся пункты, если их оставить (Р-144). */
+  stay: ListStay
 }
 
 export function listRemoval(listId: string, notes: readonly Note[]): ListRemoval {
   const open = openItems(listId, notes)
   const drop = open.filter((note) => isOnlyListed(note, notes))
-  return { open: open.length, kept: open.length - drop.length, drop: drop.map((note) => note.id) }
+  return {
+    open: open.length,
+    kept: open.length - drop.length,
+    drop: drop.map((note) => note.id),
+    stay: stayOf(open, notes),
+  }
+}
+
+/** Замысел в работе — первым: дело при нём, даже если стоит в плане. У достигнутого — в неразобранном. */
+function stayOf(items: readonly Note[], notes: readonly Note[]): ListStay {
+  const rest = items.filter((note) => goalOf(note, notes)?.status !== 'open')
+  const plan = rest.filter((note) => note.plannedFor !== null).length
+  return { goal: items.length - rest.length, plan, unsorted: rest.length - plan }
+}
+
+/** Итог удаления: `gone` — что записано `removeList`, `fresh` — записи до него. Пусто — говорить не о чем. */
+export function removedText(listId: string, fresh: readonly Note[], gone: readonly Note[]): string {
+  const dropped = new Set(gone.map((note) => note.id))
+  const open = openItems(listId, fresh)
+  const left = open.filter((note) => !dropped.has(note.id))
+  return listGoneText(stayOf(left, fresh), open.length - left.length)
 }
 
 /**

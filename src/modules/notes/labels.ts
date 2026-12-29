@@ -17,7 +17,7 @@ import {
 } from '../../shared/core/dates.ts'
 import type { Note, NoteKind } from '../../app/model.ts'
 import { quoted } from '../../ui/screenNames.ts'
-import type { GoalMove } from './goalPeriod.ts'
+import type { Done, DoneLine, GoalMove } from './goalPeriod.ts'
 import { ageDays, type GoalProgress } from './inbox.ts'
 import type { PlanFact, Repeat } from './period.ts'
 import { spanEnd, type PlanLoad, type Realism } from './plan.ts'
@@ -288,6 +288,8 @@ export const EDIT_LIST = 'Править'
 export const DELETE_LIST = 'Удалить список'
 /** Ответы на вопрос об открытых пунктах удаляемого списка. */
 export const KEEP_ITEMS = 'Пункты — в неразобранное'
+/** То же, когда часть пунктов останется у замысла в работе: в неразобранное лягут не все (Р-144). */
+export const KEEP_PLACED = 'Оставить пункты'
 export const DROP_ITEMS = 'Удалить и пункты'
 export const LIST_TAKEN = 'Такой список уже есть'
 
@@ -310,6 +312,27 @@ export function listKeptText(kept: number, open: number): string {
   const them = plural(kept, ['его', 'их', 'их'])
   const who = kept < open ? `Из них ${kept}` : open === 1 ? 'Он' : 'Все они'
   return `${who} — в плане или у замысла: «${DROP_ITEMS}» ${them} не тронет.`
+}
+
+/** Где окажутся открытые пункты без списка: у замысла в работе, в плане, в неразобранном. */
+export type ListStay = { goal: number; plan: number; unsorted: number }
+
+const stayText = ({ goal, plan, unsorted }: ListStay, dropped = 0): string =>
+  [
+    `у замысла — ${goal}`,
+    ...(plan > 0 ? [`в плане — ${plan}`] : []),
+    ...(unsorted > 0 ? [`в «Неразобранном» — ${unsorted}`] : []),
+    ...(dropped > 0 ? [`удалено — ${dropped}`] : []),
+  ].join(', ')
+
+/** Куда денутся пункты по «Оставить пункты» — до нажатия. Пусто — у замысла никто не останется. */
+export function listStayText(stay: ListStay): string {
+  return stay.goal > 0 ? `«${KEEP_PLACED}»: ${stayText(stay)}.` : ''
+}
+
+/** То же — итогом после удаления; `dropped` — сколько пунктов удалено со списком. */
+export function listGoneText(stay: ListStay, dropped: number): string {
+  return stay.goal > 0 ? `Открытые пункты: ${stayText(stay, dropped)}.` : ''
 }
 
 /** Сколько пунктов названо в «Добавится»; остальные — числом. */
@@ -657,13 +680,27 @@ export const GOALS_PERIOD_TITLE = 'Замыслы'
 export const GOALS_PERIOD_BASIS =
   'Сделано — по дню выполнения дела, записано — по дню записи; без даты, удалённые и отброшенные не считаются. Время по замыслам не считается.'
 
-/**
- * Движение замысла: «сделано дел 2 · записано дел 1 · мыслей 3 · достигнут».
- * Нулевые части не пишутся; дел не записано — «записано мыслей 3».
- */
+/** Сколько сделанных дел названо в строке замысла; остальные — числом. */
+export const DONE_NAMES = 5
+/** Сколько замыслов без движения видно сразу; остальные — «Ещё N без движения». */
+export const STILL_SHOWN = 3
+
+/** Название сделанного; пункты одного повтора — «Полить цветы ×7». */
+export function doneName({ text, times }: DoneLine): string {
+  return firstLine(text) + (times > 1 ? ` ×${times}` : '')
+}
+
+/** «Сделано 2: вынести старый шкаф; посмотреть, где розетка». Больше пяти — «… и ещё 3». */
+export function doneNamesText({ count, lines }: Done): string {
+  const shown = lines.slice(0, DONE_NAMES)
+  // Дел, а не строк: иначе с повтором число в начале не сошлось бы.
+  const rest = count - shown.reduce((sum, line) => sum + line.times, 0)
+  return `Сделано ${count}: ${shown.map(doneName).join('; ')}${rest > 0 ? ` и ещё ${rest}` : ''}`
+}
+
+/** Под сделанным, серым: «записано дел 1 · мыслей 3 · достигнут». Нулевые части не пишутся; дел не записано — «записано мыслей 3». */
 export function goalMoveText(move: GoalMove): string {
   const parts: string[] = []
-  if (move.done > 0) parts.push(`сделано дел ${move.done}`)
   if (move.tasks > 0) parts.push(`записано дел ${move.tasks}`)
   if (move.thoughts > 0) parts.push(move.tasks > 0 ? `мыслей ${move.thoughts}` : `записано мыслей ${move.thoughts}`)
   if (move.reached) parts.push('достигнут')
@@ -678,4 +715,48 @@ export function goalsStillText(span: string): string {
 /** Записи замыслов без даты — числом, а не молча. */
 export function goalsUndatedText(count: number): string {
   return `Без даты — ${recordsText(count)} замыслов: в счёт не идут`
+}
+
+/** Замысел без движения: «За неделю ничего не сделано · последнее движение — 7 декабря 2026». */
+export function goalStillText(since: DateStr | null, span: string): string {
+  return `За ${span} ничего не сделано · ${stuckMeta(since)}`
+}
+
+export function moreStillText(count: number): string {
+  return `Ещё ${count} без движения`
+}
+
+/** Кнопка у «Дальше» в обзоре недели (Р-145). */
+export const PLAN_WEEK = 'На неделю'
+
+/** Отклик на неё: «В плане 28.12–03.01». */
+export function inWeekText(note: Note): string {
+  return `В плане ${spanText(note) ?? ''}`
+}
+
+/** Под названием списка: «сделано 2, осталось 3». `left` — `null`: о прошлом осталось неизвестно. */
+export function listDoneText(done: number, left: number | null): string {
+  return `сделано ${done}${left === null ? '' : `, осталось ${left}`}`
+}
+
+/** `left` — сказано ли, сколько осталось. */
+export function listsPeriodBasis(left: boolean): string {
+  return `Сделано — по дню выполнения, и убранное из списка тоже${left ? '; осталось — на сегодня' : ''}. Дело с замыслом названо и у замысла.`
+}
+
+export const LOOSE_TITLE = 'Без замысла'
+
+export function looseText(count: number): string {
+  return `Сделано дел: ${count}`
+}
+
+/** День сделанного: «27.12, вс»; у повтора — «последний раз 27.12, вс». */
+export function doneDayText({ day, times }: DoneLine): string {
+  const text = `${formatDate(day).slice(0, 5)}, ${WEEKDAY_NAMES[weekdayOf(day) - 1] ?? ''}`
+  return times > 1 ? `последний раз ${text}` : text
+}
+
+/** Сделанные без дня выполнения — в «Списках» и «Без замысла». */
+export function undatedDoneText(count: number): string {
+  return `Без дня выполнения — ${tasksText(count)}: в счёт не идут`
 }

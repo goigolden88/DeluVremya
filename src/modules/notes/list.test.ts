@@ -28,6 +28,7 @@ import {
   listLeftText,
   listPreviewText,
   listSkippedText,
+  listStayText,
   relistedLine,
 } from './labels.ts'
 import {
@@ -44,6 +45,7 @@ import {
   listsOf,
   newList,
   planTrip,
+  removedText,
   removeList,
   renameList,
   splitItems,
@@ -315,7 +317,12 @@ describe('список — не замысел, каким бы ни был ег
     expect(ids([...goalPick(task, goalsOf(notes), notes).choices])).toBe('G')
     expect(goalSteps([list, task], TODAY)).toEqual([])
     expect(stuckGoals([list], TODAY, 28)).toEqual([])
-    expect(goalsPeriod([list, task], { from: '2026-12-01', to: '2026-12-31' })).toEqual({ goals: 0, moves: [], undated: 0 })
+    expect(goalsPeriod([list, task], { from: '2026-12-01', to: '2026-12-31' })).toEqual({
+      goals: 0,
+      moves: [],
+      still: [],
+      undated: 0,
+    })
     expect(somedayOf([list])).toEqual([])
     expect(inboxOf([list])).toEqual([])
     expect(ids(attachable('G', notes))).toBe('t')
@@ -461,11 +468,27 @@ describe('удаление списка — Р-142', () => {
     notes.map((each) => gone.find((one) => one.id === each.id) ?? each)
 
   it('в вопросе — сколько открытых и сколько останется при любом ответе', () => {
-    expect(listRemoval('L', all)).toEqual({ open: 4, kept: 2, drop: ['a', 'b'] })
+    expect(listRemoval('L', all)).toMatchObject({ open: 4, kept: 2, drop: ['a', 'b'] })
     expect(listDeleteText('Покупки', 4)).toBe('Удалить список «Покупки»? В нём 4 открытых пункта.')
     expect(listDeleteText('Покупки', 0)).toBe('Удалить список «Покупки»?')
     expect(listKeptText(2, 4)).toBe('Из них 2 — в плане или у замысла: «Удалить и пункты» их не тронет.')
     expect([listKeptText(0, 4), listKeptText(1, 1), listKeptText(3, 3)].map((text) => text.split(' — ')[0])).toEqual(['', 'Он', 'Все они'])
+  })
+
+  it('пункты замысла в работе в неразобранное не лягут — числом до и после; нет таких — слов нет', () => {
+    const { stay } = listRemoval('L', all)
+    expect(stay).toEqual({ goal: 1, plan: 1, unsorted: 2 })
+    expect(listStayText(stay)).toBe('«Оставить пункты»: у замысла — 1, в плане — 1, в «Неразобранном» — 2.')
+    expect(removedText('L', all, removeList('L', all))).toBe(
+      'Открытые пункты: у замысла — 1, в плане — 1, в «Неразобранном» — 2.',
+    )
+    expect(removedText('L', all, removeList('L', all, listRemoval('L', all).drop))).toBe(
+      'Открытые пункты: у замысла — 1, в плане — 1, удалено — 2.',
+    )
+    // Замысел достигнут — его пункт ляжет в неразобранное, как и обещано.
+    const reached = all.map((each) => (each.id === 'G' ? markDone(each, TODAY) : each))
+    expect(listRemoval('L', reached).stay).toEqual({ goal: 0, plan: 1, unsorted: 3 })
+    expect([listStayText(listRemoval('L', reached).stay), removedText('L', reached, removeList('L', reached))]).toEqual(['', ''])
   })
 
   it('«Пункты — в неразобранное»: уходит один список, открытые без дня — в неразобранном', () => {

@@ -142,6 +142,12 @@ const SCREENS = [
   { name: 'shelves-full', route: '/inbox', shelves: 'full' },
   { name: 'shelves-search', route: '/inbox', shelves: 'search' },
   { name: 'shelves-planned', route: '/inbox', shelves: 'planned' },
+  // Сделанное названиями и «На неделю» (Р-145), см. `donePeriodScreen`.
+  { name: 'done-week', route: '/review', donePeriod: 'week' },
+  { name: 'done-full', route: '/review', donePeriod: 'full' },
+  { name: 'done-put', route: '/review', donePeriod: 'put' },
+  { name: 'done-old', route: '/review?week=2026-09-07', donePeriod: 'old' },
+  { name: 'done-month', route: '/month?m=2026-10', donePeriod: 'month' },
   // «Впереди» (Р-121): свои дела на неделю — потому последним, см. `aheadScreen`.
   { name: 'today-ahead', route: '/', ahead: true },
   // «Что изменилось» (Р-122): свой учёт за два месяца и воскресные часы —
@@ -1470,7 +1476,7 @@ async function listScreen({ name, listState }) {
     chips: ['Списки', 'Дом', '· 1','Новый список', 'Создать'],
     full: ['осталось 4', 'в плане на 24.10–26.10', 'в плане на 18.10', 'Сделано', 'Губки', 'Убрать сделанное', 'Весь список — в план', 'Править'],
     cleared: ['осталось 4', 'Убрано 2', 'Отменить', 'Весь список — в план'],
-    delete: ['Название', 'В нём 4 открытых пункта', 'Из них 3', 'Пункты — в неразобранное', 'Удалить и пункты', 'Отмена'],
+    delete: ['Название', 'В нём 4 открытых пункта', '«Оставить пункты»: у замысла — 2, в плане — 1, в «Неразобранном» — 1', 'Из них 3', 'Оставить пункты', 'Удалить и пункты', 'Отмена'],
     planned: ['осталось 4 →', 'осталось 1 →', '15.10–17.10'],
     typed: ['Добавится 3: Кисть · валик · саморезы 3,5 мм', 'Уже есть: батарейки аа', 'Одним пунктом'],
     added: ['осталось 6', 'Добавлено 2', 'Уже есть: батарейки аа', 'Отменить'],
@@ -1698,6 +1704,109 @@ async function shelvesScreen({ name, route, shelves }) {
     if (size.mobile && size.width >= 360 && size.width < 768 && top > size.height * 2) problem(`до «Неразобранного» — ${top} px, больше двух экранов по ${size.height}`)
   }
   if (shelves === 'search') await search('')
+  await inBase(`tx.objectStore('notes').delete(each.id)`)
+  await go('/help')
+}
+
+/**
+ * Сделанное за неделю и месяц (Р-145): десять замыслов — у первого длинное название, — два списка
+ * и дела без замысла. `week` — прошлая неделя: четыре замысла с движением, повтор и больше пяти
+ * дел, прочие стоят; `full` — у девяти по три дела и «Дальше»; `put` — после «На неделю»; `old` —
+ * неделя месячной давности; `month` — итоги месяца. Сверх общего замера: нажимаемое — под палец,
+ * части строк не налезают, «На неделю» одной строкой, а «Замыслы» не длиннее двух экранов
+ * телефона. Записи за собой убирает.
+ */
+async function donePeriodScreen({ name, route, donePeriod: state }) {
+  place = name
+  await resize(WIDTHS[1])
+  const ID = '01SHOTSDONE'
+  const note = (id, text, more = {}) => ({
+    id: `${ID}${id}`, updatedAt: '2026-10-12T08:00:00.000Z', text, kind: 'task', capturedOn: '2026-08-10', plannedFor: null, status: 'open', ...more,
+  })
+  const done = (day) => ({ status: 'done', doneOn: day })
+  // Десятый замысел — свой у демо.
+  const goals = ['Мастерская на балконе и кладовка рядом с ней, чтобы не хранить инструмент в коридоре', 'Байкал', 'Гитара', 'Дача', 'Испанский', 'Книга', 'Машина', 'Полумарафон', 'Сайт']
+  const deeds = ['вынести старый шкаф', 'посмотреть, где розетка', 'позвонить мастеру', 'купить струны', 'разобрать почту', 'записаться на осмотр']
+  const at = (goal, list) => ({ refs: [`note:${ID}G${goal}`, ...(list === undefined ? [] : [`list:${ID}L${list}`])] })
+  const old = state === 'old' ? '2026-09-09' : '2026-10-07'
+  const moving = state === 'full' ? goals.length : 4
+  const notes = [
+    ...goals.map((text, i) => note(`G${i}`, text, { kind: 'goal', capturedOn: '2026-08-01' })),
+    note('L0', 'Покупки для ремонта мастерской на балконе и кладовки', { kind: 'goal', list: true, status: 'dropped' }),
+    note('L1', 'Дом', { kind: 'goal', list: true, status: 'dropped' }),
+    // У `full` вместе с «Краской», покупками и делами без замысла — больше тридцати.
+    ...Array.from({ length: moving * 3 }, (_, i) => note(`D${i}`, deeds[i % deeds.length], { ...at(Math.floor(i / 3)), ...done(old) })),
+    ...(state === 'full' ? [] : [
+      ...[5, 6, 7, 8, 9, 10, 11].map((day) => note(`R:${day}`, 'Полить цветы', { refs: [`note:${ID}G1`, `repeat:${ID}R`], ...done(`2026-10-${String(day).padStart(2, '0')}`) })),
+      ...deeds.map((text, i) => note(`E${i}`, `${text}, второй раз`, { ...at(2), ...done(old) })),
+    ]),
+    ...goals.map((_, i) => note(`N${i}`, i === 0 ? 'Договориться с управляющей компанией о перепланировке и получить письменное согласие' : 'разобрать балкон', at(i))),
+    note('T', 'Свет — тёплый', { kind: 'thought', ...at(0), capturedOn: old }),
+    note('P1', 'Краска белая, 1 л', { ...at(0, 0), ...done(old) }),
+    note('P2', 'Кисть', { refs: [`list:${ID}L0`], ...done(old) }),
+    note('P3', 'Валик', { refs: [`list:${ID}L0`] }),
+    note('P4', 'Лампочка', { refs: [`was:${ID}L1`], ...done(old) }),
+    note('X1', 'Влагостойкая грунтовка глубокого проникновения для бетонных и оштукатуренных стен', done(old)),
+    note('X2', 'Забрать посылку', done(old)),
+  ]
+  const inBase = (body) => run(`new Promise((done, fail) => {
+    const request = indexedDB.open('deluvremya-demo')
+    request.onerror = () => fail(request.error)
+    request.onsuccess = () => {
+      const tx = request.result.transaction('notes', 'readwrite')
+      for (const each of ${JSON.stringify(notes)}) ${body}
+      tx.oncomplete = () => { request.result.close(); done(true) }
+      tx.onerror = () => fail(tx.error)
+    }
+  })`)
+  await inBase(`tx.objectStore('notes').put(each)`)
+  await go('/help')
+  await go(route)
+  if (state === 'put') await press('.move-next .preset', 'На неделю')
+  const folds = (open) => run(`[...document.querySelectorAll('.fold__btn[aria-expanded="${!open}"]')]
+    .filter((el) => el.textContent.startsWith('Сделано дел:') || el.textContent.endsWith('без движения')).forEach((el) => el.click())`)
+  await folds(true)
+  await quiet()
+  const text = await run(`document.querySelector('#root').innerText.replace(/\\u00A0/g, ' ')`)
+  const next = ['Дальше: Договориться', 'На неделю', 'осталось 1']
+  const expected = {
+    week: ['Полить цветы ×7', 'и ещё', 'записано мыслей 1', 'За неделю ничего не сделано', 'Ещё 3 без движения', 'сделано 2, осталось 1', 'Сделано дел: ', ...next],
+    full: ['Сайт', 'Сделано 3: ', ...next],
+    put: ['В плане 15.10–18.10', 'Отменить'],
+    old: ['Сделано 4: ', 'За неделю ничего не сделано', 'сделано 2'],
+    month: ['Полить цветы ×7', 'сделано 2', 'Сделано дел: ', 'последний раз'],
+  }
+  for (const part of expected[state]) if (!shown(text, part)) problem(`нет «${part}»`)
+  const extra = { old: ['Дальше:', 'На неделю', 'осталось'], month: ['Дальше:', 'осталось', 'ничего не сделано'] }[state] ?? []
+  for (const part of extra) if (shown(text, part)) problem(`лишнее «${part}»`)
+  await pass(name, 'open')
+  // Экран длинный, и на снимке целиком блоков не разглядеть — они отдельной картинкой.
+  for (const size of WIDTHS.filter(({ width }) => [320, 360, 1280].includes(width))) {
+    await resize(size)
+    await quiet()
+    const clip = JSON.parse(await run(`(() => {
+      const blocks = [...document.querySelectorAll('.moves, .loose-done')].map((el) => el.closest('section.block:not(.fold--sub)').getBoundingClientRect())
+      const top = Math.min(...blocks.map((each) => each.top)) + scrollY - 8
+      return JSON.stringify({ x: 0, y: top, width: ${size.width}, height: Math.max(...blocks.map((each) => each.bottom)) + scrollY - top, scale: 1 })
+    })()`))
+    const { data } = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip })
+    writeFileSync(join(OUT, `${name}-block-${size.width}.png`), Buffer.from(data, 'base64'))
+    shots += 1
+  }
+  await touchable(name, '.move-row, .move-next button')
+  await folds(false)
+  for (const size of WIDTHS) {
+    place = `${name}, ${size.width} px`
+    await resize(size)
+    await quiet()
+    const over = (await overlaps('.move-row', '.move-row__main, .shelf__go')) || (await overlaps('.move-next', '.move-next__text, .preset, .goal-reply'))
+    if (over) problem(`налезает или вылезло — ${over}`)
+    const broken = await run(`[...document.querySelectorAll('.move-next .preset')].filter((el) => el.offsetHeight > 50).length`)
+    if (broken > 0) problem(`«На неделю» в две строки — ${broken}`)
+    const tall = await run(`document.querySelector('.moves')?.closest('section')?.offsetHeight ?? 0`)
+    // Телефон — от 360 px, как у полок.
+    if (size.mobile && size.width >= 360 && size.width < 768 && !(tall > 0 && tall <= size.height * 2)) problem(`«Замыслы» — ${tall} px, больше двух экранов по ${size.height}`)
+  }
   await inBase(`tx.objectStore('notes').delete(each.id)`)
   await go('/help')
 }
@@ -2089,8 +2198,8 @@ async function scenario(url) {
   const goal = chosen.some(({ route, goalState, listState, place }) => route === null && !goalState && !listState && !place) ? await findGoal() : null
 
   for (const view of VIEWS) {
-    for (const { name, route, bell, fold, work, done, draft, held, heldMain, edited, card, past, stuck, planGoal, steps, goalState, listState, place: placed, shelves, ahead, shifts, yearly, measure } of chosen) {
-      if (bell || work || done || draft || held || heldMain || edited || card || past || stuck || planGoal || steps || goalState || listState || placed || shelves || ahead || shifts || yearly ||measure !== undefined || (fold && view === 'all')) continue
+    for (const { name, route, bell, fold, work, done, draft, held, heldMain, edited, card, past, stuck, planGoal, steps, goalState, listState, place: placed, shelves, donePeriod, ahead, shifts, yearly, measure } of chosen) {
+      if (bell || work || done || draft || held || heldMain || edited || card || past || stuck || planGoal || steps || goalState || listState || placed || shelves || donePeriod || ahead || shifts || yearly ||measure !== undefined || (fold && view === 'all')) continue
       place = `${name}, ${view}`
       await resize(WIDTHS[1])
       await go(route ?? goal)
@@ -2125,6 +2234,7 @@ async function scenario(url) {
   for (const each of chosen) if (each.listState) await listScreen(each)
   for (const each of chosen) if (each.place) await placeScreen(each)
   for (const each of chosen) if (each.shelves) await shelvesScreen(each)
+  for (const each of chosen) if (each.donePeriod) await donePeriodScreen(each)
   for (const each of chosen) if (each.ahead) await aheadScreen(each)
   const shifted = chosen.filter(({ shifts }) => shifts)
   const measured = chosen.filter(({ measure }) => measure !== undefined)

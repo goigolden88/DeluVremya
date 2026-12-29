@@ -589,7 +589,7 @@ function ReviewSection() {
           }}
         >
           <label className="field">
-            <span>Висяк — дело лежит в неразобранном столько дней и дольше</span>
+            <span>Висяк — дело лежит без дня столько дней и дольше</span>
             <input
               name="review-stale"
               inputMode="numeric"

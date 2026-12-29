@@ -21,7 +21,16 @@ import { useScreenNames } from '../ui/useScreenNames.ts'
 import { differs } from '../shared/ui/leave.ts'
 import { useToday } from '../shared/ui/useToday.ts'
 import { useUnsaved } from '../shared/ui/useUnsaved.ts'
-import { doneText, familySummaryUrl, markReviewed, REVIEW_MINUTES, reviewCall, reviewOf, viewedWeek } from './review.ts'
+import {
+  doneText,
+  familySummaryUrl,
+  isRecentWeek,
+  markReviewed,
+  REVIEW_MINUTES,
+  reviewCall,
+  reviewOf,
+  viewedWeek,
+} from './review.ts'
 import { closedMonth, monthLabel } from './period.ts'
 import { useReviews, useThresholds } from './useReview.ts'
 
@@ -177,7 +186,7 @@ export function Review() {
         <WeekNorms week={week} today={today} />
       </section>
 
-      <GoalsPeriod period={weekPeriod(week)} span="неделю" />
+      <GoalsPeriod period={weekPeriod(week)} span="неделю" today={today} still live={isRecentWeek(week, today)} />
 
       <section className="block">
         <h2>Висяки и замыслы</h2>

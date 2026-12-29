@@ -8,7 +8,7 @@
  * Чистые функции, без React и без базы (02-Код, «Структура кода»).
  */
 
-import { isDateStr, type DateStr } from '../../shared/core/dates.ts'
+import { addDays, isDateStr, weekPeriod, type DateStr, type Period } from '../../shared/core/dates.ts'
 import type { Note } from '../../app/model.ts'
 import { captureNote } from './inbox.ts'
 
@@ -156,6 +156,26 @@ export function withPlan(note: Note, day: DateStr | null): Note {
 export function withPlanSpan(note: Note, day: DateStr, to: DateStr | null): Note | null {
   if (to !== null && to <= day) return null
   return withSpan(withPlan(note, day), to)
+}
+
+/**
+ * Дни «На неделю» (Р-145): с сегодня по воскресенье этой недели. В воскресенье — вся
+ * следующая: от неё остался один день, а период из одного дня — не период.
+ */
+export function weekSpan(today: DateStr): Period {
+  const { to } = weekPeriod(today)
+  return today < to ? { from: today, to } : weekPeriod(addDays(today, 1))
+}
+
+/**
+ * «На неделю»: дело — на период `weekSpan`. `seen` — каким его показали: тем временем
+ * в другом окне его сделали, удалили или переставили — `null`, чужое решение не меняется.
+ */
+export function takeWeek(seen: Note, fresh: Note, today: DateStr): Note | null {
+  const same = !fresh.deleted && fresh.status === 'open' && fresh.repeat === undefined
+  if (!same || fresh.kind !== 'task' || fresh.plannedFor !== seen.plannedFor) return null
+  const { from, to } = weekSpan(today)
+  return withPlanSpan(fresh, from, to)
 }
 
 /**

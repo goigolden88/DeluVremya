@@ -356,6 +356,83 @@
   text-align: left;
 }
 
+/* Сделанное за неделю и месяц (Р-145): названия целиком, с переносом — ради них блок и читают. */
+.moves {
+  gap: 0;
+  margin: 0;
+}
+
+.move {
+  border-bottom: 1px solid var(--line);
+}
+
+.move-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 4px 0;
+  color: inherit;
+  text-decoration: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.move-row__main {
+  flex: 1;
+  min-width: 0;
+}
+
+.move-row__name,
+.move-row__text,
+.move-next__day {
+  display: block;
+  overflow-wrap: break-word;
+}
+
+.move-row__name {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.move-row__text,
+.move-next__day,
+.moves__basis {
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.moves__basis {
+  margin: 8px 0 0;
+}
+
+/* «Дальше» и «На неделю»; отклик длиннее кнопки и на узком экране уходит под текст. */
+.move-next {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 8px;
+  padding-bottom: 4px;
+}
+
+.move-next__text {
+  flex: 1 1 10rem;
+  min-width: 0;
+  font-size: 15px;
+  line-height: 1.35;
+  overflow-wrap: break-word;
+}
+
+.move-next .preset {
+  flex: none;
+  padding: 0 14px;
+  font-size: 14px;
+}
+
+.loose-done {
+  overflow-wrap: break-word;
+}
+
 /* Экран замысла (Р-103): название и видение — текст человека, переносится как записан. */
 .goal__title,
 .goal__vision {
