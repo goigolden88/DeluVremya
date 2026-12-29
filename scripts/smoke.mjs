@@ -3029,6 +3029,113 @@ async function repeatBatchScenario() {
 }
 
 /**
+ * Планы от ИИ (Р-147): ссылка под формой записи на «Заметках» — набранное спрашивает
+ * до ухода, тап раскрывает «Импорт записей» и прокручивает к нему, на узком телефоне
+ * ничего не вылезает. Дело на сегодня, ежедневный повтор трижды в день и прошедший день:
+ * сводка называет каждое, «Сегодня» ставит пункты, второй раз тот же ответ — «уже есть».
+ */
+async function tellAiScenario() {
+  const { hash, press, type, asked, stay, leave, value } = leaving
+  const FIELD = 'textarea[name=text]'
+  const short = (day) => `${day.slice(8)}.${day.slice(5, 7)}`
+  const wide = () => run(`(() => {
+    const out = [...document.querySelectorAll('.tell-ai, .import *')].filter((el) => el.checkVisibility() && el.getBoundingClientRect().right > innerWidth + 0.5)
+    return document.documentElement.scrollWidth - document.documentElement.clientWidth + out.length
+  })()`)
+  const tap = async () => {
+    await act(`document.querySelector('.tell-ai')?.click()`)
+    await sleep(500)
+  }
+
+  await send('Emulation.setDeviceMetricsOverride', { width: NARROW_WIDTH, height: 640, deviceScaleFactor: 1, mobile: true })
+  await go('/settings')
+  await go('/inbox')
+  const link = await run(`(() => {
+    const el = document.querySelector('.tell-ai')
+    return el && el.getBoundingClientRect().height >= 44 ? el.innerText.trim() : ''
+  })()`)
+  const linkWide = await wide()
+  await type(FIELD, 'Прогон ИИ: набранное')
+  await tap()
+  const question = await asked()
+  await stay()
+  const kept = await value(FIELD)
+  await tap()
+  await asked()
+  await leave()
+  // Раздел раскрыт, и его заголовок — в окне; поле ответа — тоже.
+  const inView = (selector) => `(() => {
+    const el = ${selector}
+    if (!el) return false
+    const { top, bottom } = el.getBoundingClientRect()
+    return top >= 0 && bottom <= innerHeight
+  })()`
+  const HEAD = `[...document.querySelectorAll('.fold__btn[aria-expanded="true"]')].find((el) => el.textContent.trim() === 'Импорт записей')`
+  const shownHead = await waitFor(inView(HEAD), 5000)
+  await sleep(500)
+  const stays = await run(`${inView(HEAD)} && ${inView(`document.querySelector('.import__text')`)}`)
+  const place = await hash()
+  check(
+    '«Рассказать ИИ» под формой: набранное спрашивает, раздел раскрыт и на виду, на 320 px не вылезает — Р-147',
+    link === 'Рассказать ИИ — встанет в план' && linkWide === 0 && question && kept === 'Прогон ИИ: набранное' && shownHead && stays && place === '#/settings',
+    `«${link}», вылезло ${linkWide}; вопрос ${question}, осталось «${kept}»; на виду ${shownHead}, ${stays}; ${place}`,
+  )
+  await act(`const head = ${HEAD}; head?.click()`)
+  await sleep(400)
+  check('раскрытый ссылкой раздел сворачивается — Р-147', !(await run(`Boolean(document.querySelector('.import'))`)))
+  await unfold('Импорт записей')
+
+  const file = JSON.stringify({
+    format: 'deluvremya-import',
+    version: 1,
+    notes: [
+      { text: 'Прогон ИИ: к врачу в десять', day: localDay(), estimate: 40 },
+      { text: 'Прогон ИИ: кошка', repeat: { every: 'days', until: localDay(6) }, times: 3 },
+      { text: 'Прогон ИИ: вчерашнее', day: localDay(-1) },
+    ],
+  })
+  const examine = async () => {
+    await act(`
+      set(document.querySelector('.import__text'), ${JSON.stringify(file)});
+      byText('button', 'Разобрать')?.click();
+    `)
+    await sleep(700)
+    return screen()
+  }
+  const plan = await examine()
+  const planWide = await wide()
+  check(
+    'сводка: каждое дело с днём и повтор — строкой, прошедший день — с причиной, на 320 px не вылезает — Р-147',
+    has(plan, 'Добавится: 1 дело в план, 3 повтора') &&
+      has(plan, `«Прогон ИИ: к врачу в десять»: ${short(localDay())}`) &&
+      has(plan, `«Прогон ИИ: кошка» 3 раза в день: каждый день, ${short(localDay())}–${short(localDay(6))}`) &&
+      has(plan, `«Прогон ИИ: вчерашнее»: день ${localDay(-1)} уже прошёл`) &&
+      planWide === 0,
+    `${line(plan, 'Добавится')}; ${line(plan, 'кошка')}; ${line(plan, 'вчерашнее')}; вылезло ${planWide}`,
+  )
+  await act(`startsWith('button', 'Загрузить')?.click()`)
+  await sleep(1000)
+
+  await go('/')
+  const items = `[...document.querySelectorAll('button.plan-item__text')].map((el) => el.textContent.trim()).filter((each) => each.startsWith('Прогон ИИ: ')).sort().join('|')`
+  const four = ['к врачу в десять', 'кошка · 1 из 3', 'кошка · 2 из 3', 'кошка · 3 из 3'].map((each) => `Прогон ИИ: ${each}`).join('|')
+  await waitFor(`${items} === ${JSON.stringify(four)}`, 5000)
+  const planned = await run(items)
+  check('загруженное — на «Сегодня»: дело и три пункта повтора — Р-147', planned === four, planned)
+
+  await go('/settings')
+  await unfold('Импорт записей')
+  const again = await examine()
+  check(
+    'тот же ответ второй раз ничего не прибавляет — Р-147',
+    has(again, 'Добавлять нечего') && has(again, 'Уже есть — пропущено, не перезаписано: 4'),
+    line(again, 'Уже есть'),
+  )
+  await press('.import__plan button', 'Отмена')
+  await send('Emulation.clearDeviceMetricsOverride')
+}
+
+/**
  * «Впереди» — неделя по дням (Р-121): семь дней, повтор — в своём дне,
  * ежедневный — одной строкой сверху и не в счёте дней (Р-130), «+» ставит дело на день, минуя
  * неразобранное; пункты повторов в базу не пишутся, тап по повтору ведёт
@@ -5772,6 +5879,10 @@ async function demoScenario() {
 
   // Запись в демо — и пауза дольше тихого окна синхронизации.
   await go('/inbox')
+  check(
+    'в демо импорта нет — нет и «Рассказать ИИ» — Р-147',
+    await run(`document.querySelector('textarea[name=text]') !== null && document.querySelector('.tell-ai') === null`),
+  )
   await act(`
     set(document.querySelector('textarea[name=text]'), 'Запись в демо');
     byText('button', 'Записать')?.click();
@@ -8916,7 +9027,7 @@ const PARTS = {
   // Замер в «Настройках» и на «Учёте» и списки кладут всё своё сами; здесь — потому что часть короче прочих.
   work: [seedReview, productivityScenario, remindOnlyScenario, listScenario, listAllScenario, placeScenario, donePeriodScenario],
   // Уход с набранным (Р-132): свои записи и чистая история вкладки — отдельно от прочих.
-  leave: [seedNotes, leaveScenario],
+  leave: [seedNotes, leaveScenario, tellAiScenario],
   // Остальные экраны — второй частью: вместе с первой не уложились бы в предел времени.
   leaveMore: [seedNotes, leaveMoreScenario, midnightScenario],
   // Одна запись в двух окнах (Р-134, Р-135): вторая вкладка — только в этих двух частях.

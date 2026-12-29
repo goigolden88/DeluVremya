@@ -5,13 +5,13 @@ import { useSearchParams } from 'react-router-dom'
 const WAIT_FRAMES = 60
 
 /** Прокрутить к строке, когда она нарисована, — ещё двумя кадрами позже, уже с карточкой. */
-function scrollToRow(id: string, left = WAIT_FRAMES): void {
+function scrollToRow(id: string, block: 'center' | 'start', left = WAIT_FRAMES): void {
   requestAnimationFrame(() => {
     if (document.getElementById(id) === null) {
-      if (left > 0) scrollToRow(id, left - 1)
+      if (left > 0) scrollToRow(id, block, left - 1)
       return
     }
-    requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ block: 'center' }))
+    requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ block }))
   })
 }
 
@@ -20,9 +20,14 @@ function scrollToRow(id: string, left = WAIT_FRAMES): void {
  *
  * Параметр снимается сразу: «назад» и перезагрузка его не повторяют. `ready` — записи
  * прочитаны; до того раскрывать нечего. `open` отдаёт id строки на странице; null —
- * карточка не здесь, и экран уже увёл к ней.
+ * карточка не здесь, и экран уже увёл к ней. `block` — куда её поставить: раздел
+ * «Настроек» встаёт под верх окна, он бывает выше экрана (Р-147).
  */
-export function useOpened(ready: boolean, open: (id: string) => string | null): void {
+export function useOpened(
+  ready: boolean,
+  open: (id: string) => string | null,
+  block: 'center' | 'start' = 'center',
+): void {
   const [params, setParams] = useSearchParams()
   const opened = params.get('open')
   const [target, setTarget] = useState<string | null>(null)
@@ -49,6 +54,6 @@ export function useOpened(ready: boolean, open: (id: string) => string | null): 
     if (target === null || !ready) return
     setTarget(null)
     const row = go.current(target)
-    if (row !== null) scrollToRow(row)
-  }, [target, ready])
+    if (row !== null) scrollToRow(row, block)
+  }, [target, ready, block])
 }

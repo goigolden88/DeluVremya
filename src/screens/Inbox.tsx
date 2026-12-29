@@ -48,6 +48,7 @@ import {
   shortText,
   shownText,
   SOMEDAY_TITLE,
+  TELL_AI,
   UNSORTED_TITLE,
 } from '../modules/notes/labels.ts'
 import { addedStands, addToList, listDraft, listName, listsOf, undoAdded, type Added } from '../modules/notes/list.ts'
@@ -73,6 +74,7 @@ import { monthFoldedByDefault } from '../shared/ui/monthFold.ts'
 import { useScreenNames } from '../ui/useScreenNames.ts'
 import { useToday } from '../shared/ui/useToday.ts'
 import { observedIds } from './review.ts'
+import { IMPORT_LINK } from './Settings.tsx'
 import { useReviews } from './useReview.ts'
 
 /** Чипы отбора неразобранного: замыслы живут на своей полке (Р-31, Р-144). */
@@ -702,6 +704,13 @@ export function Inbox() {
           </button>
         </div>
       </form>
+
+      {/* Много сразу проще рассказать, чем набрать (Р-147). В демо импорта нет — нет и ссылки. */}
+      {!db.demo && (
+        <Link className="tell-ai" to={IMPORT_LINK}>
+          {TELL_AI}
+        </Link>
+      )}
 
       {saved && <p className="muted">{saved}</p>}
       {added && (added.notes.length > 0 || added.skipped) && (

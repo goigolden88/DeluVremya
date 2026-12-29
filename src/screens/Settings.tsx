@@ -27,6 +27,7 @@ import { useUnsaved } from '../shared/ui/useUnsaved.ts'
 import { RemindOnlyNote } from '../modules/time/Measure.tsx'
 import { RoutineSettings } from '../modules/time/Routine.tsx'
 import { DEFAULT_SCREEN_NAMES, MAX_SCREEN_NAME, quoted, SCREEN_KEYS, type ScreenKey } from '../ui/screenNames.ts'
+import { useOpened } from '../ui/useOpened.ts'
 import { saveScreenNames, useScreenNames } from '../ui/useScreenNames.ts'
 import { importPrompt, KIND_ORDER, KINDS, markdownExport, planImport } from '../registry.ts'
 import { isEmptyBase } from '../shared/screens/firstRun.ts'
@@ -257,6 +258,18 @@ function DataTransfer({ onChanged }: { onChanged: () => Promise<void> }) {
   const [kinds, setKinds] = useState<RecordKind[]>([...KIND_ORDER])
   const [span, setSpan] = useState('')
   const months = monthChoices(useRecordDates(), today())
+  /** Пришли с «Заметок» за импортом (Р-147): раздел раскрывается один раз, дальше его сворачивают как хотят. */
+  const [wanted, setWanted] = useState(false)
+  useOpened(
+    true,
+    (id) => {
+      if (id !== IMPORT_FOLD) return null
+      setWanted(true)
+      return IMPORT_ANCHOR
+    },
+    'start',
+  )
+  const arrived = useCallback(() => setWanted(false), [])
 
   // Дата последней выгрузки лежит в настройках: они не синхронизируются,
   // и это правильно — «когда я забирал копию» у каждого устройства своё.
@@ -341,6 +354,7 @@ function DataTransfer({ onChanged }: { onChanged: () => Promise<void> }) {
         summary && (summary.tone === 'error' ? <span className="error">{summary.text}</span> : summary.text)
       }
       folded
+      reveal={wanted}
     >
       <Fold id="settings:transfer:copy" title="Копия всех данных" sub>
         <div className="row row--wrap">
@@ -432,11 +446,11 @@ function DataTransfer({ onChanged }: { onChanged: () => Promise<void> }) {
       </Fold>
 
       {/* Чужие записи — свой вход: копия приложения сюда не принимается (Р-08). */}
-      <Fold id="settings:transfer:import" title="Импорт записей" sub folded>
+      <Fold id="settings:transfer:import" title="Импорт записей" sub folded reveal={wanted}>
         <ImportRecords
           planImport={planImport}
           importPrompt={importPrompt}
-          intro={<p className="muted">Записи из таблиц, заметок и других сервисов.</p>}
+          intro={<ImportIntro wanted={wanted} onShown={arrived} />}
           onChanged={onChanged}
         />
       </Fold>
@@ -460,6 +474,26 @@ function DataTransfer({ onChanged }: { onChanged: () => Promise<void> }) {
 }
 
 const LAST_EXPORT = 'lastExportAt'
+
+/** `#/settings?open=import` — «Импорт записей», раскрытый и на виду; ссылка — на «Заметках» (Р-147). */
+const IMPORT_FOLD = 'import'
+export const IMPORT_LINK = `/settings?open=${IMPORT_FOLD}`
+
+/** К чему прокрутить: вводная строка появляется вместе с раскрытым разделом. */
+const IMPORT_ANCHOR = 'settings-import'
+
+/** Вводная строка раздела; нарисована — значит, раскрыт, и держать его раскрытым больше незачем. */
+function ImportIntro({ wanted, onShown }: { wanted: boolean; onShown: () => void }) {
+  useEffect(() => {
+    if (wanted) onShown()
+  }, [wanted, onShown])
+  return (
+    <p id={IMPORT_ANCHOR} className="muted import-intro">
+      Планы своими словами, записи из таблиц, заметок и других сервисов. Расскажи ИИ, что и когда предстоит, — дела
+      встанут в план на свои дни.
+    </p>
+  )
+}
 
 // ─── Названия экранов (Р-26) ───────────────────────────────────────────────
 

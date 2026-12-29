@@ -26,7 +26,7 @@ import { mergeResults, type ImportContext, type ImportPlan, type ImportSpec } fr
 import { importing } from './app/core.ts'
 import type { RecordKind, StoreRecord } from './app/model.ts'
 import { noteFeed, noteMarkdown } from './modules/notes/feed.ts'
-import { importNotes, notesImportSpec } from './modules/notes/import.ts'
+import { importNotes, notesImportSpec, notesPromptSpec } from './modules/notes/import.ts'
 import { timeFeed, timeMarkdown } from './modules/time/feed.ts'
 import { importTime, timeImportSpec } from './modules/time/import.ts'
 import { SPECIAL_LABEL, specialFeed, specialMarkdown } from './modules/time/specials.ts'
@@ -44,7 +44,12 @@ export type Data = Snapshot<StoreRecord>['data']
 /** План импорта «Делу Время»: записи — его хранилищ. */
 export type Plan = ImportPlan<StoreRecord>
 
-type ImportEntry = { spec: ImportSpec; run: (raw: unknown, data: Data, ctx: ImportContext) => Plan }
+type ImportEntry = {
+  spec: ImportSpec
+  /** Описание раздела, в котором нужен сегодняшний день; нет — `spec` (Р-147). */
+  specOn?: (day: DateStr) => ImportSpec
+  run: (raw: unknown, data: Data, ctx: ImportContext) => Plan
+}
 
 type KindEntry = {
   /** Подпись вида: чип ленты, заголовок раздела выгрузки. */
@@ -66,7 +71,7 @@ export const KINDS: { readonly [K in RecordKind]: KindEntry } = {
     // Наблюдение недели карточку на «Заметках» не открывает: в неразобранном его нет (Р-106).
     feed: (data) => noteFeed(data.notes, observedIds(data.reviews)),
     markdown: (data, _day, period) => noteMarkdown(data.notes, period),
-    import: { spec: notesImportSpec, run: importNotes },
+    import: { spec: notesImportSpec, specOn: notesPromptSpec, run: importNotes },
   },
   time: {
     label: 'Учёт времени',
@@ -174,7 +179,7 @@ export function planImport(text: string, data: Data, ctx: ImportContext): Plan {
 /** Промпт для ИИ — из описаний всех разделов, в порядке таблицы. */
 export function importPrompt(day: DateStr): string {
   return importing.buildPrompt(
-    importEntries().map((entry) => entry.spec),
+    importEntries().map((entry) => entry.specOn?.(day) ?? entry.spec),
     day,
   )
 }
