@@ -126,6 +126,10 @@ const SCREENS = [
   { name: 'list-added', route: null, listState: 'added' },
   { name: 'list-card', route: null, listState: 'card' },
   { name: 'list-empty', route: null, listState: 'empty' },
+  // Над всем списком (Р-142): после «Убрать сделанное», вопрос об открытых пунктах, дело «весь список» в плане.
+  { name: 'list-cleared', route: null, listState: 'cleared' },
+  { name: 'list-delete', route: null, listState: 'delete' },
+  { name: 'list-planned', route: '/', listState: 'planned' },
   // «Впереди» (Р-121): свои дела на неделю — потому последним, см. `aheadScreen`.
   { name: 'today-ahead', route: '/', ahead: true },
   // «Что изменилось» (Р-122): свой учёт за два месяца и воскресные часы —
@@ -1379,7 +1383,9 @@ const overlaps = (box, parts) => run(`[...document.querySelectorAll(${JSON.strin
  * Списки (Р-141): названия списка, пункта и замысла длинные. `chips` — «Сегодня»
  * с полем нового; `full` — пункт в плане, пункт с замыслом, сделанные; `typed` —
  * набрана строка с повтором; `added` — отклик после записи; `card` — раскрытая
- * карточка; `empty` — пустой. Сверх общего замера: нажимаемое — под палец, части
+ * карточка; `empty` — пустой; `cleared` — после «Убрать сделанное»; `delete` — «Править»
+ * с вопросом об открытых пунктах; `planned` — дело «весь список» на «Сегодня», и оно же
+ * с замыслом (Р-142). Сверх общего замера: нажимаемое — под палец, части
  * строк и поля не налезают, число у обрезанного чипа видно. Записи за собой убирает.
  */
 async function listScreen({ name, listState }) {
@@ -1405,6 +1411,10 @@ async function listScreen({ name, listState }) {
       note('5', 'Губки', { status: 'done', doneOn: '2026-10-15' }),
       note('6', 'Мешки для мусора', { status: 'done', doneOn: '2026-10-14' }),
     ]),
+    ...(listState === 'planned' ? [
+      note('7', 'Покупки для ремонта мастерской на балконе и кладовки', { refs: [`trip:${LIST}`, goal], plannedFor: '2026-10-15' }),
+      note('8', 'Дом', { refs: [`trip:${LIST}HOME`], plannedFor: '2026-10-15', plannedTo: '2026-10-17' }),
+    ] : []),
   ]
   const inBase = (body) => run(`new Promise((done, fail) => {
     const request = indexedDB.open('deluvremya-demo')
@@ -1427,7 +1437,13 @@ async function listScreen({ name, listState }) {
   const FIELD = 'textarea[name=list-text]'
   await inBase(`tx.objectStore('notes').put(each)`)
   await go('/help')
-  await go(listState === 'chips' ? '/' : `/list/${LIST}`)
+  const onToday = listState === 'chips' || listState === 'planned'
+  await go(onToday ? '/' : `/list/${LIST}`)
+  if (listState === 'cleared') await press('button', 'Убрать сделанное')
+  if (listState === 'delete') {
+    await press('button', 'Править')
+    await press('button', 'Удалить список')
+  }
   if (listState === 'chips') await press('.list-chips .chip', 'Новый список')
   if (listState === 'typed') await type(FIELD, 'Кисть, валик, саморезы 3,5 мм, батарейки аа')
   if (listState === 'added') {
@@ -1438,7 +1454,10 @@ async function listScreen({ name, listState }) {
   const text = await run(`document.querySelector('#root').innerText.replace(/\\u00A0/g, ' ')`)
   const expected = {
     chips: ['Списки', 'Дом', '· 1','Новый список', 'Создать'],
-    full: ['осталось 4', 'в плане на 24.10–26.10', 'в плане на 18.10', 'Сделано', 'Губки'],
+    full: ['осталось 4', 'в плане на 24.10–26.10', 'в плане на 18.10', 'Сделано', 'Губки', 'Убрать сделанное', 'Весь список — в план', 'Править'],
+    cleared: ['осталось 4', 'Убрано 2', 'Отменить', 'Весь список — в план'],
+    delete: ['Название', 'В нём 4 открытых пункта', 'Из них 3', 'Пункты — в неразобранное', 'Удалить и пункты', 'Отмена'],
+    planned: ['осталось 4 →', 'осталось 1 →', '15.10–17.10'],
     typed: ['Добавится 3: Кисть · валик · саморезы 3,5 мм', 'Уже есть: батарейки аа', 'Одним пунктом'],
     added: ['осталось 6', 'Добавлено 2', 'Уже есть: батарейки аа', 'Отменить'],
     card: ['Замысел', 'На сегодня', 'Удалить'],
@@ -1449,17 +1468,23 @@ async function listScreen({ name, listState }) {
   // Чипы вида в карточке — каркаса ядра, их высота не здешняя.
   await touchable(name, listState === 'chips'
     ? '.list-chips .chip, .list-new input, .list-new button'
-    : '.list-add textarea, .list-add button, .goal-reply button, .plan-item__row button, .plan-item__goal a, .btn')
+    : listState === 'planned' ? '.plan-item__row button, .plan-item__goal a'
+    : '.list-edit input, .list-add textarea, .list-add button, .goal-reply button, .plan-item__row button, .plan-item__goal a, .btn')
   for (const size of WIDTHS) {
     place = `${name}, ${size.width} px`
     await resize(size)
     await quiet()
     const over = listState === 'chips'
       ? await overlaps('.list-chips', '.chip, .list-chip__name, .list-chip__count')
-      : (await overlaps('.list-add', 'textarea, button, p, span')) || (await overlaps('.plan-item', '.check-btn__box, .plan-item__text, .plan-item__under > *'))
+      : (await overlaps('.list-add', 'textarea, button, p, span')) || (await overlaps('.list-all', 'button, input, p')) ||
+        (await overlaps('.plan-item', '.check-btn__box, .plan-item__text, .plan-item__under > *'))
     if (over) problem(`налезает или вылезло — ${over}`)
     const hidden = await run(`(() => { const field = document.querySelector('${FIELD}'); return field !== null && field.scrollHeight > field.clientHeight + 1 })()`)
     if (hidden) problem('набранное или подсказка в поле видны не целиком')
+    if (listState === 'delete') {
+      const tops = await run(`JSON.stringify([...document.querySelectorAll('.list-ask button')].map((el) => Math.round(el.getBoundingClientRect().left)))`)
+      if (new Set(JSON.parse(tops)).size !== 1 || JSON.parse(tops).length !== 3) problem(`ответы вопроса не столбиком — ${tops}`)
+    }
     if (listState === 'chips' && size.width === 320) {
       const cut = await run(`(() => {
         const name = [...document.querySelectorAll('.list-chip__name')].find((el) => el.innerText.startsWith('Покупки для'))

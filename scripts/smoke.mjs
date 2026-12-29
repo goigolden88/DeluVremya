@@ -2136,6 +2136,122 @@ async function listScenario() {
   )
 }
 
+/**
+ * Весь список (Р-142): «Убрать сделанное» и «Отменить», «Весь список — в план» и переход
+ * из плана обратно, занятое и новое название, удаление с пунктами и возврат из «Недавно
+ * удалённого». Записи свои; идёт после `listScenario`: тот считает чипы с пустого места.
+ */
+async function listAllScenario() {
+  const { hash, press, type, submit, stored } = leaving
+  const at = '/list/all-0'
+  const updatedAt = new Date().toISOString()
+  const note = (id, text, more = {}) => ({
+    id: `all-${id}`, updatedAt, text, kind: 'task', capturedOn: localDay(), plannedFor: null, status: 'open', refs: ['list:all-0'], ...more,
+  })
+  const list = (id, text) => note(id, text, { kind: 'goal', list: true, status: 'dropped', refs: undefined })
+  const bought = { status: 'done', doneOn: localDay() }
+  await leaving.put({
+    notes: [
+      list('0', 'Магазин'),list('other', 'Дача'), note('goal', 'Всё: мастерская', { kind: 'goal', refs: undefined }),
+      note('1', 'Всё: соль'), note('2', 'Всё: краска', { refs: ['list:all-0', 'note:all-goal'] }),
+      note('3', 'Всё: кисть', { plannedFor: localDay(1) }), note('4', 'Всё: хлеб', bought), note('5', 'Всё: губки', bought),
+    ],
+  })
+  const flat = (selector) => run(`document.querySelector(${JSON.stringify(selector)})?.innerText.replace(/\\s+/g, ' ').trim() ?? ''`)
+  const rows = (done) => run(`[...document.querySelectorAll('.plan-item${done ? '--done' : ':not(.plan-item--done)'} .plan-item__text')].map((el) => el.textContent.trim()).sort().join('|')`)
+  const byName = (text) => `[...document.querySelectorAll('button')].find((el) => el.textContent.trim() === ${JSON.stringify(text)})`
+  const button = (text) => run(`Boolean(${byName(text)})`)
+  const status = async (id) => {
+    const { status, deleted, refs } = await stored('notes', `all-${id}`)
+    return `${status}${deleted ? ' удалено' : ''} ${(refs ?? []).join(',')}`
+  }
+
+  // ─ «Убрать сделанное» двойным касанием: блока нет, записи целы; «Отменить» возвращает.
+  await go(at)
+  const before = await rows(true)
+  const spot = JSON.parse(await run(`(() => {
+    const button = ${byName('Убрать сделанное')}
+    button.scrollIntoView({ block: 'center' })
+    const rect = button.getBoundingClientRect()
+    button.click()
+    return JSON.stringify({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 })
+  })()`))
+  await sleep(200)
+  await run(`document.elementFromPoint(${spot.x}, ${spot.y})?.closest('button')?.click()`)
+  await sleep(800)
+  const empty = [await rows(true), await rows(false), await flat('.list-all .added'), await button('Убрать сделанное'), await status('4')]
+  await press('.list-all .added button', 'Отменить')
+  await sleep(600)
+  const back = await rows(true)
+  await press('button', 'Убрать сделанное')
+  await sleep(600)
+  check(
+    '«Убрать сделанное», хоть двойным касанием: сделанного в списке нет, записи целы, «Отменить» возвращает — Р-142',
+    before === 'Всё: губки|Всё: хлеб' && empty.join(' / ') === ' / Всё: кисть|Всё: краска|Всё: соль / Убрано 2 Отменить / false / done was:all-0' &&
+      back === before && (await rows(true)) === '',
+    `${before} → ${empty.join(' / ')} → ${back}`,
+  )
+
+  // ─ «Весь список — в план»: одно дело на сегодня, под ним — сколько осталось, тап ведёт в список.
+  await press('button', 'Весь список — в план')
+  await sleep(600)
+  const stands = [has(await flat('.list-all'), 'в плане на сегодня'), await button('Весь список — в план'), await rows(false)]
+  await go('/')
+  const row = () => run(`(${planRow('Магазин')})?.innerText.replace(/\\s+/g, ' ').trim() ?? ''`)
+  const planned = await row()
+  await act(`const found = ${planRow('Магазин')}; found?.querySelector('.plan-item__goal a')?.click()`)
+  await sleep(500)
+  const opened = await hash()
+  check(
+    '«Весь список — в план»: одно дело с «осталось 3», тап открывает список; в самом списке его нет — Р-142',
+    stands.join(' / ') === 'true / false / Всё: кисть|Всё: краска|Всё: соль' && has(planned, 'осталось 3') && opened === `#${at}`,
+    `${stands.join(' / ')}; «${planned}»; ${opened}`,
+  )
+
+  // ─ «Править»: занятое название не пишется, новое — пишется; дело в плане — под прежним именем, со ссылкой.
+  await press('button', 'Править')
+  await type('input[name=list-title]', ' дача')
+  await submit('input[name=list-title]')
+  const taken = [has(await flat('.list-edit'), 'Такой список уже есть'), (await stored('notes', 'all-0')).text]
+  await type('input[name=list-title]', 'Рынок')
+  await submit('input[name=list-title]')
+  const renamed = await flat('h1')
+  await go('/')
+  const kept = await row()
+  check(
+    'название занято — «Такой список уже есть», не пишется; переименован — дело в плане прежнее, переход цел — Р-142',
+    taken.join() === 'true,Магазин' && renamed === 'Рынок' && has(kept, 'осталось 3'),
+    `${taken.join()}; «${renamed}»; «${kept}»`,
+  )
+
+  // ─ «Удалить список» с пунктами: вопрос с числом; у замысла, в плане и сделанное целы; вернули — всё на месте.
+  await go(at)
+  await press('button', 'Править')
+  await press('button', 'Удалить список')
+  const question = await flat('.list-ask')
+  await sleep(300)
+  await press('.list-ask button', 'Удалить и пункты')
+  await sleep(900)
+  const left = await hash()
+  const plain = await row()
+  const states = [await status('0'),await status('1'), await status('2'), await status('3'), await status('4')]
+  await go('/settings')
+  await unfold('Недавно удалённое')
+  const deletedRow = await flat('.deleted__row')
+  await press('.deleted__row button', 'Вернуть все 2')
+  await sleep(700)
+  await go(at)
+  const returned = [await flat('h1'), await rows(false), await rows(true)]
+  check(
+    '«Удалить и пункты»: нужное вне списка и сделанное целы, дело в плане — обычное; «Вернуть» — список с пунктами — Р-142',
+    has(question, 'В нём 3 открытых пункта') && has(question, 'Из них 2') && has(question, 'Пункты — в неразобранное') &&
+      left === '#/' && plain !== '' && !has(plain, 'осталось') && has(deletedRow, 'Список: Рынок') &&
+      states.join(' / ') === 'dropped удалено  / open удалено list:all-0 / open list:all-0,note:all-goal / open list:all-0 / done was:all-0' &&
+      returned.join(' / ') === 'Рынок / Всё: кисть|Всё: краска|Всё: соль / ',
+    `«${question}»; ${left}; «${plain}»; ${states.join(' / ')}; «${deletedRow}»; ${returned.join(' / ')}`,
+  )
+}
+
 /** Замысел в раскрытой карточке пункта плана — выбором по названию; '— без замысла —' снимает. */
 async function pickPlanGoal(title) {
   await act(`
@@ -6504,6 +6620,10 @@ async function leaveScenario() {
       field: 'textarea[name=list-text]', text: 'Уход: соль, Уход: хлеб',
     },
     {
+      name: 'название списка', at: '/list/leave-list', open: () => press('button', 'Править'),
+      field: 'input[name=list-title]', text: 'Уход: список переименован',
+    },
+    {
       name: 'карточка пункта списка', at: '/list/leave-list', open: () => tap('Уход: в списке'),
       field: 'textarea[name=note-text]', text: 'Уход: в списке дополнено', save: saveText('.note__card button'),
     },
@@ -8302,7 +8422,7 @@ const PARTS = {
     routineSinceScenario,
   ],
   // Замер в «Настройках» и на «Учёте» и списки кладут всё своё сами; здесь — потому что часть короче прочих.
-  work: [seedReview, productivityScenario, remindOnlyScenario, listScenario],
+  work: [seedReview, productivityScenario, remindOnlyScenario, listScenario, listAllScenario],
   // Уход с набранным (Р-132): свои записи и чистая история вкладки — отдельно от прочих.
   leave: [seedNotes, leaveScenario],
   // Остальные экраны — второй частью: вместе с первой не уложились бы в предел времени.

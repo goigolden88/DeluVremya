@@ -517,6 +517,11 @@
   overflow-wrap: anywhere;
 }
 
+/* На узком экране надпись ответа — в две строки. */
+.list-ask .btn {
+  padding-block: 8px;
+}
+
 .month-group + .month-group {
   margin-top: 16px;
 }
@@ -935,6 +940,11 @@ span.plan-item__text {
   flex: 1 1 8rem;
   min-width: 0;
   display: flex;
+}
+
+/* «Осталось 3 →» (Р-142) — по надписи: остальное место — названию замысла. */
+.plan-item__trip {
+  flex: none;
 }
 
 /* Под палец, а нажимается только само название, не вся строка. */

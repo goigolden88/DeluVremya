@@ -102,7 +102,7 @@ export function GoalLine({ goal }: { goal: Note }) {
 /** У дела «весь список» — сколько в нём осталось, ссылкой на его экран (Р-142). */
 function TripLine({ trip: { list, left } }: { trip: Trip }) {
   return (
-    <span className="plan-item__goal">
+    <span className="plan-item__goal plan-item__trip">
       <Link className="note__meta" to={listLink(list.id)} aria-label={`Список «${listName(list)}»: ${left}`}>
         <span>{left} →</span>
       </Link>
