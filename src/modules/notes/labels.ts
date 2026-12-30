@@ -288,7 +288,7 @@ export const EDIT_LIST = 'Править'
 export const DELETE_LIST = 'Удалить список'
 /** Ответы на вопрос об открытых пунктах удаляемого списка. */
 export const KEEP_ITEMS = 'Пункты — в неразобранное'
-/** То же, когда часть пунктов останется у замысла в работе: в неразобранное лягут не все (Р-144). */
+/** То же, когда часть пунктов останется у замысла в работе или в плане: в неразобранное лягут не все (Р-144, Р-148). */
 export const KEEP_PLACED = 'Оставить пункты'
 export const DROP_ITEMS = 'Удалить и пункты'
 export const LIST_TAKEN = 'Такой список уже есть'
@@ -317,22 +317,26 @@ export function listKeptText(kept: number, open: number): string {
 /** Где окажутся открытые пункты без списка: у замысла в работе, в плане, в неразобранном. */
 export type ListStay = { goal: number; plan: number; unsorted: number }
 
+/** Кто-то останется не в неразобранном: у замысла в работе или в плане. */
+const staysPlaced = ({ goal, plan }: ListStay): boolean => goal + plan > 0
+
+/** Сколько пунктов где; нулевые части не пишутся. */
 const stayText = ({ goal, plan, unsorted }: ListStay, dropped = 0): string =>
   [
-    `у замысла — ${goal}`,
+    ...(goal > 0 ? [`у замысла — ${goal}`] : []),
     ...(plan > 0 ? [`в плане — ${plan}`] : []),
     ...(unsorted > 0 ? [`в «Неразобранном» — ${unsorted}`] : []),
     ...(dropped > 0 ? [`удалено — ${dropped}`] : []),
   ].join(', ')
 
-/** Куда денутся пункты по «Оставить пункты» — до нажатия. Пусто — у замысла никто не останется. */
+/** Куда денутся пункты по «Оставить пункты» — до нажатия. Пусто — все и правда лягут в неразобранное. */
 export function listStayText(stay: ListStay): string {
-  return stay.goal > 0 ? `«${KEEP_PLACED}»: ${stayText(stay)}.` : ''
+  return staysPlaced(stay) ? `«${KEEP_PLACED}»: ${stayText(stay)}.` : ''
 }
 
 /** То же — итогом после удаления; `dropped` — сколько пунктов удалено со списком. */
 export function listGoneText(stay: ListStay, dropped: number): string {
-  return stay.goal > 0 ? `Открытые пункты: ${stayText(stay, dropped)}.` : ''
+  return staysPlaced(stay) ? `Открытые пункты: ${stayText(stay, dropped)}.` : ''
 }
 
 /** Сколько пунктов названо в «Добавится»; остальные — числом. */

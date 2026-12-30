@@ -445,19 +445,28 @@ export function undoPatterns(added: readonly Note[], fresh: readonly Note[], tod
     .flatMap((note) => stopPattern(note, fresh, today))
 }
 
-/** Правило одной строкой — для сравнения: порядок и лишние поля в записи не в счёт. */
-function ruleKey(rule: NoteRepeat): string {
+/** «Как часто» одной строкой — для сравнения: порядок и лишние поля в записи не в счёт. */
+function everyKey(rule: NoteRepeat): string {
   const days = [...new Set(rule.weekdays)].sort((a, b) => a - b).join()
   const by = { days: rule.step, week: days, month: rule.monthDay }[rule.every]
-  return [rule.from, rule.until ?? '', rule.every, by].join('|')
+  return [rule.every, by].join('|')
 }
 
-/** Живые повторы с этим же правилом: второй такой же с тем же текстом не ставится (Р-146). */
+/**
+ * Стоит ли повтор `own` во все дни `rule`: то же «как часто», начат не позже, кончается
+ * не раньше. «Каждые N дней» считаются от первого дня — он должен выпадать и у `own`.
+ */
+function covers(own: NoteRepeat, rule: NoteRepeat): boolean {
+  if (everyKey(own) !== everyKey(rule) || own.from > rule.from) return false
+  if (own.until !== undefined && (rule.until === undefined || own.until < rule.until)) return false
+  return rule.every !== 'days' || fallsOn(own, rule.from)
+}
+
+/** Живые повторы, которые уже стоят во все дни правила: второй с тем же текстом не ставится (Р-146, Р-148). */
 export function patternsBy(rule: NoteRepeat, notes: readonly Note[]): Note[] {
-  const key = ruleKey(rule)
   return notes.filter((note) => {
     const own = isPattern(note) ? ruleOf(note) : null
-    return own !== null && ruleKey(own) === key
+    return own !== null && covers(own, rule)
   })
 }
 

@@ -2268,8 +2268,9 @@ async function listAllScenario() {
 
 /**
  * Сделанное названиями (Р-145): «Замыслы», «Списки» и «Без замысла» в обзоре недели и итогах
- * месяца; «На неделю» и «Отменить»; старая неделя — без «Дальше»; удаление списка без пунктов
- * замысла — как раньше, сразу «Сегодня». Записи свои; прочие замыслы ему не мешают.
+ * месяца; «На неделю» и «Отменить»; старая неделя — без «Дальше»; удаление списка с пунктом
+ * в плане — «Оставить пункты» (Р-148), а где все лягут в неразобранное — как раньше, сразу
+ * «Сегодня». Записи свои; прочие замыслы ему не мешают.
  */
 async function donePeriodScenario() {
   const { hash, press, label, stored } = leaving
@@ -2349,7 +2350,29 @@ async function donePeriodScenario() {
     old.join(' / ').slice(0, 200),
   )
 
-  // ─ У открытого пункта замысла нет — вопрос и уход прежние.
+  // ─ Пункт в плане, замыслов нет — «Оставить пункты» и счёт до и после, список на своём месте (Р-148).
+  await leaving.put({
+    notes: [
+      note('list2', 'Итог: рынок', { kind: 'goal', list: true, status: 'dropped' }),
+      note('5', 'Итог: соль', { refs: ['list:done-list2'], plannedFor: localDay(1) }), note('6', 'Итог: хлеб', { refs: ['list:done-list2'] }),
+    ],
+  })
+  await go('/list/done-list2')
+  await press('button', 'Править')
+  await press('button', 'Удалить список')
+  await sleep(300)
+  const asks = (await run(`document.querySelector('.list-ask')?.innerText ?? ''`)).replace(/\s+/g, ' ')
+  await press('.list-ask button', 'Оставить пункты')
+  await sleep(900)
+  const gone = (await run(`document.querySelector('.screen-head')?.innerText ?? ''`)).replace(/\s+/g, ' ')
+  check(
+    'удаление списка с пунктом в плане: «Оставить пункты», сколько где — до и после — Р-148',
+    has(asks, '«Оставить пункты»: в плане — 1, в «Неразобранном» — 1.') && !has(asks, 'Пункты — в неразобранное') &&
+      has(gone, 'Открытые пункты: в плане — 1, в «Неразобранном» — 1.') && (await stored('notes', 'done-5')).plannedFor === localDay(1),
+    `«${asks}»; «${gone}»`,
+  )
+
+  // ─ Ни замысла, ни плана у открытого пункта — вопрос и уход прежние.
   await go('/list/done-list')
   await press('button', 'Править')
   await press('button', 'Удалить список')
@@ -2359,7 +2382,7 @@ async function donePeriodScenario() {
   await sleep(900)
   const at = await hash()
   check(
-    'удаление списка без пунктов замысла: прежние слова и сразу «Сегодня» — Р-142',
+    'удаление списка, где все пункты лягут в неразобранное: прежние слова и сразу «Сегодня» — Р-142',
     has(question, 'Пункты — в неразобранное') && !has(question, 'Оставить пункты') && at === '#/' && (await stored('notes', 'done-list')).deleted === true,
     `«${question.replace(/\s+/g, ' ')}»; ${at}`,
   )
@@ -3015,6 +3038,12 @@ async function repeatBatchScenario() {
   const kept = await value(FIELD)
   const same = (await batch()).length
   const reason = 'Уже есть: Прогон: покормить кошку — 3 раза в день, Прогон: убрать туалет'
+  // И с первым днём «завтра» — тоже: повтор уже стоит во все эти дни (Р-148).
+  await type('input[name=repeat-from]', localDay(1))
+  await submit(FIELD)
+  const later = [await value('input[name=repeat-from]'), has(await flat('form.form'), reason), (await batch()).length].join()
+  check('та же пачка с первым днём «завтра» не встаёт — Р-148', later === `${localDay(1)},true,4`, later)
+  await type('input[name=repeat-from]', localDay())
   await type(FIELD, 'Прогон: убрать туалет\nПрогон: вода')
   await submit(FIELD)
   const partly = await flat('.added')
