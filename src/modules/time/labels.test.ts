@@ -25,12 +25,16 @@ import {
   removedLine,
   runningLine,
   runningMonthLine,
+  runningQuestion,
   savedLine,
   SPECIAL_WEEK,
   specialMarksText,
   specialWeekText,
   startedLine,
+  stoppedLine,
   summaryLine,
+  thingInCategory,
+  thingName,
   unaccountedLine,
   weekCell,
   wholeBasisText,
@@ -114,6 +118,22 @@ describe('тексты таймера и ретро-ввода', () => {
   it('идущий таймер — что, сколько и что фоном', () => {
     expect(runningLine('Чтение', 65)).toBe('Идёт: Чтение · 1 ч 5 мин')
     expect(runningLine('Ютуб', 30, 'Покер')).toBe('Идёт: Ютуб · 30 мин, фоном Покер')
+  })
+
+  it('таймер у дела: название — первой строкой, на «Учёте» — с категорией — Р-149', () => {
+    expect(thingName(' Дописать отчёт\nhttps://example.com ')).toBe('Дописать отчёт')
+    expect(runningLine(thingInCategory('Дописать отчёт', 'Работа'), 25)).toBe('Идёт: Дописать отчёт — Работа · 25 мин')
+    expect(runningQuestion('Работа', 25)).toBe('Идёт «Работа» · 25 мин')
+  })
+
+  it('отклик «Готово» и «Паузы»: записано, меньше минуты, отмечать нечего — Р-149', () => {
+    expect(stoppedLine('Записано: Работа, 40 мин', 'marked')).toBe('Записано: Работа, 40 мин')
+    expect(stoppedLine('Записано: Работа, 40 мин', 'already')).toBe('Записано: Работа, 40 мин')
+    expect(stoppedLine('Записано: Работа, 40 мин', 'gone')).toBe(
+      'Записано: Работа, 40 мин. Дело не отмечено: его удалили или переделали',
+    )
+    expect(stoppedLine(null, 'marked')).toBe('Сделано. Меньше минуты — в учёт не записано')
+    expect(stoppedLine(null, null)).toBe('Меньше минуты — в учёт не записано')
   })
 
   it('запущен вчера — сказано, куда ляжет блок (Р-19)', () => {

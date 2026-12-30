@@ -8,7 +8,6 @@ import { Layout, type Tab } from './shared/ui/Layout.tsx'
 import { useScreenNames } from './ui/useScreenNames.ts'
 import { Today } from './screens/Today.tsx'
 import { Ask } from './screens/Ask.tsx'
-import { dayReminderOn } from './screens/dayReminder.ts'
 import { Feed } from './screens/Feed.tsx'
 import { Goal } from './screens/Goal.tsx'
 import { Help } from './screens/Help.tsx'
@@ -17,11 +16,11 @@ import { List } from './screens/List.tsx'
 import { Month } from './screens/Month.tsx'
 import { Review } from './screens/Review.tsx'
 import { Settings } from './screens/Settings.tsx'
+import { Time } from './screens/Time.tsx'
 import { Work } from './screens/Work.tsx'
 import { Year } from './screens/Year.tsx'
 import { Templates } from './modules/notes/Templates.tsx'
 import { Categories } from './modules/time/Categories.tsx'
-import { TimeScreen } from './modules/time/TimeScreen.tsx'
 import { watchMeasure } from './modules/time/measureStore.ts'
 import { watchCategoryMerges } from './modules/time/useCatalog.ts'
 import { WorkKinds } from './modules/productivity/WorkKinds.tsx'
@@ -63,7 +62,7 @@ export function App() {
             <Route path="list/:id" element={<List />} />
             <Route path="settings" element={<Settings />} />
             {/* Цель ярлыка «Учесть время» (`?go=time`, Р-16): адрес не меняется. */}
-            <Route path="time" element={<TimeScreen reminds={dayReminderOn} />} />
+            <Route path="time" element={<Time />} />
             <Route path="time/categories" element={<Categories />} />
             <Route path="templates" element={<Templates />} />
             {/* Обзор недели (Р-41): неделя — в `?week=`, без него — неделя к обзору. */}

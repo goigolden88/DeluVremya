@@ -65,11 +65,14 @@ import { FULL_WEEKS_SHOWN, MEASURE_AGAIN_WEEKS } from '../modules/time/measure.t
 import { REMIND_ONLY_LABEL, REMIND_USUAL_LABEL } from '../modules/time/remindOnly.ts'
 import { fullText, SHIFT_MIN_MINUTES, shiftShareText, SHIFTS_SHOWN } from '../modules/time/shifts.ts'
 import {
+  FINISH,
   formatMinutes,
   MARK_USUAL,
+  PAUSE,
   SHARE_MODES,
   SLEEP_ROW,
   SPECIAL_WEEK,
+  START,
   UNACCOUNTED_ROW,
   weekdayRatioText,
   weekdayShareText,
@@ -78,6 +81,7 @@ import {
 } from '../modules/time/labels.ts'
 import { WEEKDAY_MIN_DAYS, WEEKDAY_TOP } from '../modules/time/weekdays.ts'
 import { dayWindow } from '../modules/time/sleep.ts'
+import { ASK_AFTER_MINUTES } from '../modules/time/timer.ts'
 import { useSleep } from '../modules/time/useSleep.ts'
 import { NORM_HISTORY_WEEKS, NORM_MIN_WEEKS } from '../modules/time/period.ts'
 import { DAY_TOPIC, REMIND_TIME } from '../notify.ts'
@@ -331,6 +335,17 @@ export function Help() {
           ушло в какой день, отсюда не узнать.
         </p>
         <p>
+          Садитесь за дело — «{START}»: у главного под строкой, у остальных открытых дел сегодняшнего плана в карточке, и у
+          дела на несколько дней тоже. Таймер пойдёт в категорию прошлого раза, а в первый раз её выбираете вы. Пока он
+          идёт, вверху плана строка: «{FINISH}» отмечает дело и записывает время, «{PAUSE}» записывает время, а дело остаётся.
+          Рядом с «Записано» — «Отменить»: блок уберётся, таймер пойдёт с прежнего начала; кнопка стоит, пока вы на этом
+          экране, блок и дело не меняли и другой таймер не запущен. Меньше минуты в учёт не пишется. Таймер начат не
+          сегодня или идёт дольше {formatMinutes(ASK_AFTER_MINUTES)} — перед записью поле с минутами: вдруг забыли
+          выключить. Таймер один: начинаете другое дело — приложение спросит и сначала запишет прежнее время. Отметили дело
+          галочкой, а таймер идёт — «{FINISH}» допишет время. Каждая «{PAUSE}» — свой блок. Идёт таймер на том устройстве, где его
+          начали.
+        </p>
+        <p>
           Невыполненное прошлых дней ждёт вверху, в «С прошлых дней», сколько бы дней ни прошло: на
           сегодня или «{UNPLAN}». Молча ничего не пропадает. Передумал — ↷ в строке пункта:
           на завтра, на любой день или «{UNPLAN}» — дело вернётся к своему замыслу или в список, а без них — в
@@ -406,6 +421,10 @@ export function Help() {
         <p>
           Тап по кнопке категории ставит блок на показанный день; «Отменить» снимает последний. Для
           длинного — таймер, для забытого — «задним числом»: минуты подставятся по своей истории.
+        </p>
+        <p>
+          Таймер, запущенный у дела на экране {quoted(names.today)}, здесь назван делом и категорией. «Стоп» — та же
+          «{PAUSE}», только с правкой минут: время запишется, а дело останется. «Сбросить» останавливает таймер без записи.
         </p>
         <p>
           Тап по блоку в «Блоках дня» — правка. «Убрать» — в строке блока или в правке — снимает его сразу,

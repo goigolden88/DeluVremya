@@ -63,15 +63,24 @@ function describe(error: unknown): string {
  * `under` — что показать под последним отмеченным пунктом (Р-119): туда экран
  * ставит запись времени. План помнит только, какой это пункт; ушли с экрана —
  * забыл. `apart` — самого пункта на виду нет, строку надо подписать.
+ *
+ * `running` — строка идущего дела вверху плана, `start` — «Начать» у открытого
+ * пункта этого дня (Р-149): у главного под строкой, у прочих в карточке. Таймер —
+ * дело учёта времени, поэтому и то и другое ставит экран.
  */
 export function PlanDay({
   today,
   left,
   under,
+  running,
+  start,
 }: {
   today: DateStr
   left: number
   under?: (note: Note, place: { apart: boolean; onClose: () => void }) => ReactNode
+  /** `touching` — сделать, спросив, если в карточке одного из этих пунктов набрано (Р-132). */
+  running?: (touching: (ids: readonly string[], go: () => void) => void) => ReactNode
+  start?: (note: Note) => ReactNode
 }) {
   const read = useNotes()
   const [text, setText] = useState('')
@@ -177,6 +186,12 @@ export function PlanDay({
   const below = (note: Note, apart = false) =>
     note.id === markedId ? under?.(liveOf(note, held), { apart, onClose: () => setMarkedId(null) }) : undefined
 
+  /** «Начать» — у открытого; открытая карточка держит на месте и сделанное, и удалённое в другом окне. */
+  const starting = (note: Note) => {
+    const live = liveOf(note, held)
+    return live.status === 'open' && !live.deleted ? start?.(live) : undefined
+  }
+
   // Сняли отметку с того, чего в плане нет, — дело ушло в свёрнутый список
   // или в неразобранное, и строка о его блоке стоит отдельно, с названием.
   const inSight = new Set([...tail, ...plan.all, ...offPlan].map((note) => note.id))
@@ -261,7 +276,10 @@ export function PlanDay({
       <section className="block">
         <h2>{PLAN_TITLE}</h2>
 
-        {/* Реализм — первым, плашкой: видно до пунктов, а не после (Р-72). */}
+        {/* Идущее дело — вверху плана, даже если самого дела в нём уже нет (Р-149). */}
+        {running?.(touching)}
+
+        {/* Реализм — до пунктов, плашкой: видно до пунктов, а не после (Р-72). */}
         {verdict && (
           <p className={verdict.over > 0 ? 'plan__realism plan__realism--over' : 'plan__realism'}>
             {realismText(verdict)}
@@ -273,7 +291,7 @@ export function PlanDay({
             <span className="plan__label">{MAIN_TITLE}</span>
             {plan.main ? (
               <ul className="plain">
-                <PlanRow {...common(plan.main)} check main onMain={star(plan.main)} move />
+                <PlanRow {...common(plan.main)} check main onMain={star(plan.main)} move start={starting(plan.main)} />
               </ul>
             ) : (
               <p className="muted">Главное не выбрано — ☆ у пункта плана.</p>
@@ -318,6 +336,7 @@ export function PlanDay({
                 check
                 onMain={star(note)}
                 move
+                start={starting(note)}
                 place={{
                   first: index === 0,
                   last: index === plan.open.length - 1,

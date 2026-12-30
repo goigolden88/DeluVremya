@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { formatDateLong, type DateStr } from '../shared/core/dates.ts'
+import { formatDateLong } from '../shared/core/dates.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
 import { IosNote } from '../shared/ui/Install.tsx'
 import { Nearby } from '../shared/ui/Nearby.tsx'
@@ -10,26 +10,25 @@ import { useToday } from '../shared/ui/useToday.ts'
 import { Card } from '../ui/card.ts'
 import { useHeldDay } from '../ui/heldDay.ts'
 import { useScreenNames } from '../ui/useScreenNames.ts'
-import { noteRef } from '../modules/notes/inbox.ts'
+import { noteIdOf, noteRef } from '../modules/notes/inbox.ts'
 import { shortText } from '../modules/notes/labels.ts'
-import { spanEnd } from '../modules/notes/plan.ts'
 import { PlanDay } from '../modules/notes/PlanDay.tsx'
 import { QuickNote } from '../modules/notes/QuickNote.tsx'
 import { PastThought } from '../modules/notes/Recall.tsx'
-import { patternIdOf, repeatRef } from '../modules/notes/repeat.ts'
 import { StuckQuestion } from '../modules/notes/Stuck.tsx'
-import { workKindRefIn } from '../modules/productivity/work.ts'
 import { windowLeft } from '../modules/time/day.ts'
 import { DoneToTime } from '../modules/time/DoneToTime.tsx'
-import type { DoneThing } from '../modules/time/fromPlan.ts'
 import { MeasureCard, MeasureLine } from '../modules/time/Measure.tsx'
 import { dayWindow } from '../modules/time/sleep.ts'
 import { useSleep } from '../modules/time/useSleep.ts'
 import { SpecialToday } from '../modules/time/Special.tsx'
+import { StartThing, TimedLine } from '../modules/time/TimedThing.tsx'
 import { TimeDay } from '../modules/time/TimeDay.tsx'
+import { useTimedThing } from '../modules/time/useTimedThing.ts'
 import { dayReminderOn } from './dayReminder.ts'
 import { ReviewCall } from './Review.tsx'
 import { observedIds, reviewCall } from './review.ts'
+import { doneThing, useTimedThings } from './timedThings.ts'
 import { useReviews, useThresholds } from './useReview.ts'
 import { AskAiLink } from '../shared/screens/AskAi.tsx'
 import { useFirstRun } from '../shared/screens/useFirstRun.ts'
@@ -37,27 +36,11 @@ import { DemoOffer } from '../shared/ui/Demo.tsx'
 import { useWhatsNew } from '../shared/screens/useWhatsNew.ts'
 import { Welcome } from './Welcome.tsx'
 import { WhatsNew } from '../shared/screens/WhatsNew.tsx'
-import { OWN_STORES, type Note } from '../app/model.ts'
+import { OWN_STORES } from '../app/model.ts'
 import { CHANGES } from '../changes.ts'
 
 /** Остаток дня в реализме плана пересчитывается раз в минуту. */
 const MINUTE = 60 * 1000
-
-/**
- * Пункт плана — общим видом, который понимает учёт времени (Р-119): сам пункт,
- * его повтор, а у дела из «Продуктивности» — вид работы (Р-129), оценка
- * и день, когда отмечено. Повтор главнее вида. У дела на период дня нет.
- */
-function doneThing(note: Note, today: DateStr): DoneThing {
-  const patternId = patternIdOf(note)
-  return {
-    ref: noteRef(note.id),
-    memory: patternId === null ? workKindRefIn(note.refs) : repeatRef(patternId),
-    text: note.text,
-    minutes: note.estMin ?? null,
-    day: spanEnd(note) === null ? (note.doneOn ?? today) : null,
-  }
-}
 
 /**
  * Главный экран «Сегодня»: что я делаю сегодня (Р-33) — план дня с главным
@@ -69,7 +52,8 @@ function doneThing(note: Note, today: DateStr): DoneThing {
  *
  * Здесь встречаются два модуля: план — заметок, окно дня — учёта. Друг
  * о друге они не знают, остаток окна передаёт в план этот экран (Р-35),
- * он же ставит под отмеченный пункт запись времени (Р-119).
+ * он же ставит под отмеченный пункт запись времени (Р-119), а у открытых —
+ * «Начать» и над планом строку идущего дела (Р-149).
  */
 export function Today() {
   const first = useFirstRun(OWN_STORES)
@@ -86,6 +70,8 @@ export function Today() {
   const { reviews } = useReviews()
   const observed = reviews === null ? null : observedIds(reviews)
   const thresholds = useThresholds()
+  // Таймер на экране один (Р-149): его делят строка над планом, «Начать» и блок учёта.
+  const timed = useTimedThing(useTimedThings())
 
   return (
     <>
@@ -139,15 +125,28 @@ export function Today() {
       <PlanDay
         today={day}
         left={windowLeft(day, now, dayWindow(sleep.records, day))}
-        under={(note, { apart, onClose }) => (
-          <DoneToTime
-            key={note.id}
-            thing={doneThing(note, day)}
-            done={note.status === 'done'}
-            title={apart ? shortText(note.text) : undefined}
-            onClose={onClose}
+        // Время этого дела — у таймера: предложение под ним записало бы его дважды (Р-149).
+        under={(note, { apart, onClose }) =>
+          timed.owns(noteRef(note.id)) ? null : (
+            <DoneToTime
+              key={note.id}
+              thing={doneThing(note, day)}
+              done={note.status === 'done'}
+              title={apart ? shortText(note.text) : undefined}
+              onClose={onClose}
+            />
+          )
+        }
+        running={(touching) => (
+          <TimedLine
+            session={timed}
+            touching={(ref, go) => {
+              const id = ref === null ? null : noteIdOf(ref)
+              touching(id === null ? [] : [id], go)
+            }}
           />
         )}
+        start={(note) => <StartThing key={note.id} session={timed} thing={doneThing(note, day)} />}
       />
 
       {/* Раз в неделю — про одно застрявшее (Р-128). Зовёт обзор — молчит: в нём то же самое. */}
@@ -166,7 +165,7 @@ export function Today() {
         {/* Полночь ждёт набранного только здесь (Р-136): `Card` — вокруг одного учёта.
             Ключ — день, как на «Учёте»: «Отменить» и форма подъёма — про свой день. */}
         <Card cards={held.inside}>
-          <TimeDay key={held.day} day={held.day} today={day} compact />
+          <TimeDay key={held.day} day={held.day} today={day} compact timer={timed.timer} things={timed.things} />
         </Card>
         <p>
           <Link to="/time">Все блоки дня →</Link>

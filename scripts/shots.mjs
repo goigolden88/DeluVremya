@@ -149,6 +149,15 @@ const SCREENS = [
   { name: 'repeat-saved', route: '/inbox', batch: 'saved' },
   { name: 'repeat-many', route: '/inbox', batch: 'many' },
   { name: 'repeat-card', route: '/inbox', batch: 'card' },
+  // Таймер у дела (Р-149): «Начать» у главного и в карточке, идущее с длинным названием, вопрос поверх идущего,
+  // поле минут, отклик и «Учёт», см. `timedScreen`.
+  { name: 'timed-main', route: '/', timed: 'main' },
+  { name: 'timed-card', route: '/', timed: 'card' },
+  { name: 'timed-running', route: '/', timed: 'running' },
+  { name: 'timed-question', route: '/', timed: 'question' },
+  { name: 'timed-minutes', route: '/', timed: 'minutes' },
+  { name: 'timed-stopped', route: '/', timed: 'stopped' },
+  { name: 'timed-panel', route: '/time', timed: 'panel' },
   // Полки «Заметок» (Р-144): полные, поиск, после «В план» из строки, см. `shelvesScreen`.
   { name: 'shelves-full', route: '/inbox', shelves: 'full' },
   { name: 'shelves-search', route: '/inbox', shelves: 'search' },
@@ -1292,6 +1301,81 @@ async function planGoalScreen({ name, route }) {
 }
 
 /**
+ * Таймер у дела (Р-149): главное короткое, второе дело — с длинным названием, у него таймер и идёт.
+ * Сверх общего замера — всё нажимаемое под палец. Дела, блок и таймер за собой убирает.
+ */
+async function timedScreen({ name, route, timed }) {
+  place = name
+  await resize(WIDTHS[1])
+  const LONG = 'Дописать отчёт о международной конференции преподавателей-исследователей и согласовать его с организаторами'
+  const note = (id, text, more) => ({
+    id: `01SHOTSTM${id}`, updatedAt: '2026-10-15T09:00:00.000Z', text, kind: 'task', capturedOn: '2026-10-15', plannedFor: '2026-10-15',
+    status: 'open', ...more,
+  })
+  const notes = [note('MAIN', 'Разобрать почту за неделю', { main: true, estMin: 30 }), note('LONG', LONG, { order: -5, estMin: 90 })]
+  const running = ['running', 'question', 'minutes', 'stopped', 'panel'].includes(timed)
+  const startedAt = new Date(Date.parse(NOW) - (timed === 'minutes' ? 310 : 85) * 60_000).toISOString()
+  const inBase = (body) => run(`new Promise((done, fail) => {
+    const request = indexedDB.open('deluvremya-demo')
+    request.onerror = () => fail(request.error)
+    request.onsuccess = () => {
+      const tx = request.result.transaction(['notes', 'time', 'settings', 'categories'], 'readwrite')
+      ${body}
+      tx.oncomplete = () => { request.result.close(); done(true) }
+      tx.onerror = () => fail(tx.error)
+    }
+  })`)
+  await inBase(`
+    for (const each of ${JSON.stringify(notes)}) tx.objectStore('notes').put(each)
+    if (${running}) tx.objectStore('categories').getAll().onsuccess = (event) => {
+      const category = event.target.result.find((each) => !each.deleted && !each.archived)
+      tx.objectStore('settings').put({ key: 'timer', value: {
+        categoryId: category.id, startedAt: ${JSON.stringify(startedAt)},
+        thing: { refs: ['note:01SHOTSTMLONG'], text: ${JSON.stringify(LONG)} },
+      } })
+    }
+  `)
+  await go('/help')
+  await go(route)
+  const text = async (part) => {
+    if (!(await run(`document.querySelector('#root').innerText.replace(/\\u00A0/g, ' ').includes(${JSON.stringify(part)})`))) problem(`нет «${part}»`)
+  }
+  if (timed === 'main') await text('Начать')
+  if (timed === 'card') {
+    await press('button.plan-item__text', LONG)
+    if (!(await run(`Boolean(document.querySelector('.plan-card .timed-start button'))`))) problem('в карточке нет «Начать»')
+  }
+  if (timed === 'running') await text('1 ч 25 мин')
+  if (timed === 'question') {
+    await press('.timed-start button', 'Начать')
+    await text('Записать и начать это')
+  }
+  if (timed === 'minutes') {
+    await press('.timed button', 'Пауза')
+    await text('минут, ляжет на 15 октября 2026')
+  }
+  if (timed === 'stopped') {
+    await press('.timed button', 'Пауза')
+    await text('Отменить')
+  }
+  if (timed === 'panel') {
+    await run(`[...document.querySelectorAll('.fold__btn[aria-expanded="false"]')].find((el) => el.textContent.trim() === 'Таймер')?.click()`)
+    await quiet()
+    await text('«Стоп» — та же «Пауза»')
+  }
+  await pass(name, 'open', [320])
+  await touchable(name, '.timed button, .timed input, .timed-start button, .timed-start select')
+  await go('/help')
+  await inBase(`
+    for (const each of ${JSON.stringify(notes)}) tx.objectStore('notes').delete(each.id)
+    tx.objectStore('settings').delete('timer')
+    tx.objectStore('time').getAll().onsuccess = (event) => {
+      for (const each of event.target.result) if (each.refs?.[0]?.startsWith('note:01SHOTSTM')) tx.objectStore('time').delete(each.id)
+    }
+  `)
+}
+
+/**
  * Вход к замыслам с «Сегодня» (Р-140): десять замыслов по пять дел, у первого дело
  * и название длинные. `full` — как открылся, `put` — «В план» у первого и запись
  * с раскрытым откликом, `goals` и `unsorted` — раскрытый чип. Сверх общего замера:
@@ -2362,8 +2446,8 @@ async function scenario(url) {
   const goal = chosen.some(({ route, goalState, listState, place }) => route === null && !goalState && !listState && !place) ? await findGoal() : null
 
   for (const view of VIEWS) {
-    for (const { name, route, bell, tellAi, fold, work, done, draft, held, heldMain, edited, card, past, stuck, planGoal, steps, goalState, listState, place: placed, batch, shelves, donePeriod, ahead, shifts, yearly, measure } of chosen) {
-      if (bell || tellAi || work || done || draft || held || heldMain || edited || card || past || stuck || planGoal || steps || goalState || listState || placed || batch || shelves || donePeriod || ahead || shifts || yearly ||measure !== undefined || (fold && view === 'all')) continue
+    for (const { name, route, bell, tellAi, fold, work, done, draft, held, heldMain, edited, card, past, stuck, planGoal, timed, steps, goalState, listState, place: placed, batch, shelves, donePeriod, ahead, shifts, yearly, measure } of chosen) {
+      if (bell || tellAi || work || done || draft || held || heldMain || edited || card || past || stuck || planGoal || timed || steps || goalState || listState || placed || batch || shelves || donePeriod || ahead || shifts || yearly ||measure !== undefined || (fold && view === 'all')) continue
       place = `${name}, ${view}`
       await resize(WIDTHS[1])
       await go(route ?? goal)
@@ -2393,6 +2477,7 @@ async function scenario(url) {
   for (const each of chosen) if (each.past) await pastScreen(each)
   for (const each of chosen) if (each.stuck) await stuckScreen(each)
   for (const each of chosen) if (each.planGoal) await planGoalScreen(each)
+  for (const each of chosen) if (each.timed) await timedScreen(each)
   for (const each of chosen) if (each.steps) await stepsScreen(each)
   for (const each of chosen) if (each.goalState) await goalScreen(each)
   for (const each of chosen) if (each.listState) await listScreen(each)

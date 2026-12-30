@@ -1235,6 +1235,69 @@ span.plan-item__text {
   min-width: 44px;
 }
 
+/* Таймер у дела (Р-149): строка над планом и «Начать» у пункта. Длинное название
+   переносится по словам, кнопки уходят строкой ниже. */
+.timed {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+  padding: 0.625rem 0.75rem;
+  border: 1px solid var(--accent);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.timed p,
+.timed-start p {
+  margin: 0;
+}
+
+.timed__row,
+.timed__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.timed__text {
+  flex: 1 1 12rem;
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.timed .link-btn {
+  min-height: 44px;
+  min-width: 44px;
+}
+
+.timed .form {
+  padding: 0;
+  border: 0;
+}
+
+.timed__next {
+  overflow-wrap: break-word;
+}
+
+.timed-start {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.5rem;
+  padding: 0.25rem 0 0.5rem;
+}
+
+.timed-start .field {
+  align-self: stretch;
+}
+
+.timed-start > p {
+  overflow-wrap: break-word;
+  max-width: 100%;
+}
+
 /* Галочка: под палец —квадрат 44 пикселя, рисуется меньше. */
 .check-btn {
   flex: none;
