@@ -6,7 +6,7 @@ import { db } from '../../app/core.ts'
 import type { Note } from '../../app/model.ts'
 import { useSettled } from '../../ui/useSettled.ts'
 import { goalBoard, goalLink, goalTitle, undoReply } from './goal.ts'
-import { goalsPeriod, listsPeriod, loosePeriod, type StillGoal } from './goalPeriod.ts'
+import { goalsPeriod, listsPeriod, loosePeriod, type Spent, type StillGoal } from './goalPeriod.ts'
 import { listLink } from './inbox.ts'
 import {
   doneDayText,
@@ -30,6 +30,7 @@ import {
   PLAN_WEEK,
   shortText,
   STILL_SHOWN,
+  unbroken,
   undatedDoneText,
 } from './labels.ts'
 import { listName } from './list.ts'
@@ -66,17 +67,21 @@ function MoveRow({ to, name, children }: { to: string; name: string; children: R
  *
  * `span` — «неделю», «месяц». `still` — назвать и замыслы без движения. `live` — ещё и
  * сегодняшнее: что дальше по замыслам, с «На неделю», и сколько осталось в списках.
+ * `spent` — минуты, записанные из дел за эти же дни (Р-150), — от экрана: про учёт модуль
+ * не знает. Null — ещё читаются.
  */
 export function GoalsPeriod({
   period,
   span,
   today,
+  spent,
   still: withStill = false,
   live = false,
 }: {
   period: Period
   span: string
   today: DateStr
+  spent: Spent | null
   still?: boolean
   live?: boolean
 }) {
@@ -94,10 +99,11 @@ export function GoalsPeriod({
       </section>
     )
   }
-  if (read.notes === null) return null
+  // Без минут замысел успел бы встать среди стоящих и на глазах переехать.
+  if (read.notes === null || spent === null) return null
 
   const notes = read.notes
-  const { goals, moves, still, undated } = goalsPeriod(notes, period)
+  const { goals, moves, still, undated } = goalsPeriod(notes, period, spent)
   const stood = withStill ? still : []
   const lists = listsPeriod(notes, period)
   const loose = loosePeriod(notes, period)
@@ -201,7 +207,7 @@ export function GoalsPeriod({
                   <li key={move.goal.id} className="move">
                     <MoveRow to={goalLink(move.goal.id)} name={goalTitle(move.goal)}>
                       {move.done.count > 0 && <span className="move-row__text">{doneNamesText(move.done)}</span>}
-                      {recorded && <span className="move-row__text muted">{recorded}</span>}
+                      {recorded && <span className="move-row__text muted">{unbroken(recorded)}</span>}
                     </MoveRow>
                     {step(move.goal)}
                   </li>

@@ -6,8 +6,10 @@
  * Сделано дело — по `doneOn`, записано дело или мысль — по `capturedOn`,
  * достигнут — замысел с `status: 'done'` и `doneOn` в промежутке. Дела
  * и мысли — живые и не отброшенные, как в счёте у замысла (Р-102). Запись
- * без даты в счёт не идёт, и это названо числом. Время по замыслам
- * не считается.
+ * без даты в счёт не идёт, и это названо числом.
+ *
+ * Время замысла — минуты, записанные из его дел (Р-150): их по ссылкам дел
+ * приносит экран, про учёт модуль не знает. По категории не угадывается ничего.
  *
  * Дело с замыслом и списком стоит в обоих блоках, поэтому общей суммы здесь нет.
  *
@@ -17,7 +19,7 @@
 
 import { inPeriod, isDateStr, type DateStr, type Period } from '../../shared/core/dates.ts'
 import type { Note } from '../../app/model.ts'
-import { clearedIdOf, goalOf, isGoal, listIdOf, tasksOfGoal, thoughtsOfGoal } from './inbox.ts'
+import { clearedIdOf, goalOf, isGoal, listIdOf, noteRef, tasksOfGoal, thoughtsOfGoal } from './inbox.ts'
 import { goalTitle, SLOT_ORDER } from './goal.ts'
 import { listsOf } from './list.ts'
 import { patternIdOf } from './repeat.ts'
@@ -36,6 +38,18 @@ export type DoneLine = {
 /** Сделанное: сколько дел — пункт повтора тоже дело — и строками, свежие сверху. */
 export type Done = { count: number; lines: DoneLine[] }
 
+/** Минуты, записанные из дел, по ссылке дела — `noteRef`. */
+export type Spent = ReadonlyMap<string, number>
+
+/** Время замысла — с основанием: «2 ч 30 мин по 3 делам из 5». */
+export type GoalTime = {
+  minutes: number
+  /** Дел, по которым время есть. */
+  timed: number
+  /** Дел сделанных или с временем: из скольких оно могло быть. */
+  tasks: number
+}
+
 /** Движение одного замысла за промежуток. */
 export type GoalMove = {
   goal: Note
@@ -45,6 +59,8 @@ export type GoalMove = {
   tasks: number
   /** Мыслей записано: `capturedOn` в промежутке. */
   thoughts: number
+  /** Время его дел в промежутке. Null — не записано: о нём ни слова. */
+  time: GoalTime | null
   /** Замысел достигнут в промежутке. */
   reached: boolean
 }
@@ -59,7 +75,7 @@ export type StillGoal = {
 export type GoalsPeriod = {
   /** Замыслов всего — живых, в любом состоянии. Ноль — блока нет. */
   goals: number
-  /** Замыслы с движением: больше движения — выше, при равном — по названию. */
+  /** Замыслы с движением: больше движения — выше, при равном — по названию; те, где только время, — последними. */
   moves: GoalMove[]
   /** Замыслы в работе без движения: недавно двигавшиеся первыми, поровну — по названию. */
   still: StillGoal[]
@@ -83,13 +99,30 @@ function doneOf(tasks: readonly Note[], period: Period): Done {
   return { count: done.length, lines: [...lines.values()] }
 }
 
-/** Сколько всего сдвинулось — для порядка строк. */
+/**
+ * Время по делам одного замысла; `period` — null, если за всё время. `spent` — минуты
+ * за тот же промежуток.
+ */
+export function goalTime(tasks: readonly Note[], spent: Spent, period: Period | null = null): GoalTime | null {
+  const time: GoalTime = { minutes: 0, timed: 0, tasks: 0 }
+  for (const task of tasks) {
+    const minutes = spent.get(noteRef(task.id)) ?? 0
+    const done = task.status === 'done' && (period === null || within(task.doneOn, period))
+    if (minutes > 0) time.timed += 1
+    if (minutes > 0 || done) time.tasks += 1
+    time.minutes += minutes
+  }
+  return time.timed > 0 ? time : null
+}
+
+/** Сколько всего сдвинулось — для порядка строк. Время сюда не входит: с делами его не сложить. */
 const weight = (move: GoalMove) => move.done.count + move.tasks + move.thoughts + (move.reached ? 1 : 0)
 
 const byTitle = (a: { goal: Note }, b: { goal: Note }) =>
   goalTitle(a.goal).localeCompare(goalTitle(b.goal), 'ru') || a.goal.id.localeCompare(b.goal.id)
 
-export function goalsPeriod(notes: readonly Note[], period: Period): GoalsPeriod {
+/** `spent` — минуты, записанные из дел в те же дни. */
+export function goalsPeriod(notes: readonly Note[], period: Period, spent: Spent = new Map()): GoalsPeriod {
   const goals = notes.filter(isGoal)
   let undated = 0
   const moves: GoalMove[] = []
@@ -108,9 +141,10 @@ export function goalsPeriod(notes: readonly Note[], period: Period): GoalsPeriod
       done: doneOf(tasks, period),
       tasks: tasks.filter((task) => within(task.capturedOn, period)).length,
       thoughts: thoughts.filter((thought) => within(thought.capturedOn, period)).length,
+      time: goalTime(tasks, spent, period),
       reached: goal.status === 'done' && within(goal.doneOn, period),
     }
-    if (weight(move) > 0) moves.push(move)
+    if (weight(move) > 0 || move.time !== null) moves.push(move)
     else if (goal.status === 'open') {
       const since = lastMove(goal, notes, period.to)
       // Все даты позже промежутка — тогда замысла ещё не было, и стоять он не мог.

@@ -17,7 +17,7 @@ import {
 } from '../../shared/core/dates.ts'
 import type { Note, NoteKind, NoteRepeat } from '../../app/model.ts'
 import { quoted } from '../../ui/screenNames.ts'
-import type { Done, DoneLine, GoalMove } from './goalPeriod.ts'
+import type { Done, DoneLine, GoalMove, GoalTime } from './goalPeriod.ts'
 import { ageDays, type GoalProgress } from './inbox.ts'
 import type { PlanFact, Repeat } from './period.ts'
 import { spanEnd, type PlanLoad, type Realism } from './plan.ts'
@@ -103,12 +103,29 @@ export function monthHeading(month: string | null): string {
 
 /**
  * Дела замысла — число с основанием: «3 дела, сделано 1»; есть мысли —
- * «… · мыслей 2» (Р-102). Мыслей нет — части о них нет.
+ * «… · мыслей 2» (Р-102), есть время — «… · время 6 ч 10 мин по 3 делам» (Р-150).
+ * Чего нет — о том части нет.
  */
-export function progressText(progress: GoalProgress): string {
-  const tasks =
-    progress.total === 0 ? 'дел пока нет' : `${counted(progress.total, ['дело', 'дела', 'дел'])}, сделано ${progress.done}`
-  return progress.thoughts > 0 ? `${tasks} · мыслей ${progress.thoughts}` : tasks
+export function progressText(progress: GoalProgress, time: GoalTime | null = null): string {
+  const parts = [
+    progress.total === 0 ? 'дел пока нет' : `${counted(progress.total, ['дело', 'дела', 'дел'])}, сделано ${progress.done}`,
+  ]
+  if (progress.thoughts > 0) parts.push(`мыслей ${progress.thoughts}`)
+  if (time) parts.push(goalTimeText(time))
+  return parts.join(' · ')
+}
+
+/** «Время 2 ч 30 мин по 3 делам из 5»; время есть у всех — без «из» (Р-150). */
+export function goalTimeText({ minutes, timed, tasks }: GoalTime): string {
+  const basis = `по ${counted(timed, ['делу', 'делам', 'делам'])}${timed < tasks ? ` из ${tasks}` : ''}`
+  return `время ${durationText(minutes)} ${basis}`
+}
+
+/** Строка счёта, которая на узком экране переносится по словам, но не между числом и его словом. */
+export function unbroken(text: string): string {
+  return text
+    .replace(/(\d) (?=\p{L})/gu, '$1 ')
+    .replace(/(^|\s)(из|дел|мыслей|сделано) (?=\d)/g, '$1$2 ')
 }
 
 /** Отклик после записи; `goal` — замысел, к которому она легла (Р-143). */
@@ -780,7 +797,7 @@ export const GOALS_PERIOD_TITLE = 'Замыслы'
 
 /** Как считается движение замыслов: число не врёт молча. */
 export const GOALS_PERIOD_BASIS =
-  'Сделано — по дню выполнения дела, записано — по дню записи; без даты, удалённые и отброшенные не считаются. Время по замыслам не считается.'
+  'Сделано — по дню выполнения дела, записано — по дню записи; без даты, удалённые и отброшенные не считаются. Время — только записанное из самих дел: после галочки или таймером у дела. Кнопки категорий, «задним числом» и черновик дня сюда не входят, даже если категория та же.'
 
 /** Сколько сделанных дел названо в строке замысла; остальные — числом. */
 export const DONE_NAMES = 5
@@ -800,9 +817,9 @@ export function doneNamesText({ count, lines }: Done): string {
   return `Сделано ${count}: ${shown.map(doneName).join('; ')}${rest > 0 ? ` и ещё ${rest}` : ''}`
 }
 
-/** Под сделанным, серым: «записано дел 1 · мыслей 3 · достигнут». Нулевые части не пишутся; дел не записано — «записано мыслей 3». */
+/** Под сделанным, серым: «время 2 ч по 1 делу · записано дел 1 · мыслей 3 · достигнут». Нулевые части не пишутся; дел не записано — «записано мыслей 3». */
 export function goalMoveText(move: GoalMove): string {
-  const parts: string[] = []
+  const parts = move.time ? [goalTimeText(move.time)] : []
   if (move.tasks > 0) parts.push(`записано дел ${move.tasks}`)
   if (move.thoughts > 0) parts.push(move.tasks > 0 ? `мыслей ${move.thoughts}` : `записано мыслей ${move.thoughts}`)
   if (move.reached) parts.push('достигнут')

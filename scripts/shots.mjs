@@ -81,6 +81,8 @@ const SCREENS = [
   { name: 'productivity-same', route: '/productivity', work: 'same' },
   // «Сегодня» сразу после галочки (Р-119) — последними: свои записи и отметки
   // чужих экранов не трогают, см. `doneScreen`.
+  // Два блока у дела, галочка снята (Р-150): строка с суммой — самая длинная; за собой убирает и потому первой.
+  { name: 'today-done-kept', route: '/', done: 'Разобрать почту', kept: true },
   { name: 'today-done', route: '/', done: 'Разобрать почту' },
   { name: 'today-done-first', route: '/', done: 'Пробежка, три километра', pick: 'Чтение' },
   { name: 'today-done-same', route: '/', done: 'Редактура научно-популярных статей для университетского сборника, 3 000 знаков с пробелами', same: true },
@@ -712,25 +714,62 @@ async function putSameWork(side, drop = false) {
   })`)
 }
 
+/** Два блока дела с этим текстом, как после паузы (Р-150); `drop` убирает их. */
+async function putPaused(text, drop = false) {
+  const blocks = [['1', 100], ['2', 45]].map(([id, minutes]) => ({
+    id: `01SHOTSPAUSE${id}`, updatedAt: '2026-10-15T08:00:00.000Z', date: '2026-10-15', categoryId: '01SHOTSLONG', minutes, note: text,
+  }))
+  await run(`new Promise((done, fail) => {
+    const request = indexedDB.open('deluvremya-demo')
+    request.onerror = () => fail(request.error)
+    request.onsuccess = () => {
+      const tx = request.result.transaction(['notes', 'time'], 'readwrite')
+      const time = tx.objectStore('time')
+      tx.objectStore('notes').getAll().onsuccess = ({ target }) => {
+        const task = target.result.find((each) => !each.deleted && each.plannedFor === '2026-10-15' && each.text === ${JSON.stringify(text)})
+        for (const each of ${JSON.stringify(blocks)}) {
+          if (${drop}) time.delete(each.id)
+          else time.put({ ...each, refs: ['note:' + task.id] })
+        }
+      }
+      tx.oncomplete = () => { request.result.close(); done(true) }
+      tx.onerror = () => fail(tx.error)
+    }
+  })`)
+}
+
 /**
  * «Сегодня» сразу после галочки (Р-119): под делом — запись времени. С прошлым
  * разом — обе кнопки, `pick` — первый раз и выбранная категория, `same` —
- * вопрос «Та же работа?» (Р-129). Сверх общего замера — высота под палец
- * у всего, что в строке нажимается.
+ * вопрос «Та же работа?» (Р-129), `kept` — два блока у дела и снятая галочка
+ * (Р-150). Сверх общего замера — высота под палец у всего, что в строке нажимается.
  */
-async function doneScreen({ name, done, pick, same }) {
+async function doneScreen({ name, done, pick, same, kept }) {
   place = name
   if (same) await putSameWork('work')
+  if (kept) await putPaused(done)
   await resize(WIDTHS[1])
   await go('/help')
   await go('/')
-  await run(`(() => {
+  const tick = () => run(`(() => {
     const row = [...document.querySelectorAll('li.plan-item')]
       .find((el) => el.querySelector('.plan-item__text')?.textContent.trim() === ${JSON.stringify(done)})
     if (!row) throw new Error('дела «${done}» нет')
     row.querySelector('.check-btn').click()
   })()`)
+  await tick()
   await quiet()
+  if (kept) {
+    const said = () => run(`document.querySelector('.done-time')?.innerText.replace(/\\u00A0/g, ' ') ?? ''`)
+    if (!shown(await said(), 'всего 2 блока, «Отменить» снимет только последний')) problem(`после галочки — «${await said()}»`)
+    await tick()
+    await quiet()
+    if (!shown(await said(), 'В учёте осталось 2 ч 25 мин, 2 блока. «Убрать» снимет только последний, 45 мин')) problem(`без галочки — «${await said()}»`)
+    await pass(name, 'open', [320])
+    await touchable(name, '.done-time button')
+    await putPaused(done, true)
+    return
+  }
   if (pick) await pickCategory(pick)
   if (!(await run(`Boolean(document.querySelector('.done-time .preset'))`))) problem('кнопки записи нет')
   if (same && !(await run(`document.querySelector('.done-time').innerText.includes('Та же работа?')`))) problem('вопроса «Та же работа?» нет')
@@ -1504,6 +1543,9 @@ async function goalScreen({ name, goalState }) {
     }
   })`)
   await inBase(`tx.objectStore('notes').put(each)`)
+  // Время — у двух сделанных и у незаконченного (Р-150).
+  const spent = [[`${GOAL}80`, 190, '2026-10-15'], [`${GOAL}81`, 100, '2026-10-13'], [`${GOAL}81`, 25, '2026-10-14'], [`${GOAL}1`, 55, '2026-09-20']]
+  await putSpent(spent)
   await go('/help')
   await go(`/goal/${GOAL}`)
   if (goalState === 'planned') await press('.goal-next button', 'На сегодня')
@@ -1517,11 +1559,11 @@ async function goalScreen({ name, goalState }) {
   await quiet()
   const text =await run(`document.querySelector('#root').innerText.replace(/\\u00A0/g, ' ')`)
   const expected = {
-    full: ['Разобрать балкон', 'осталось 4', 'в плане на 21.10', 'в плане на 24.10–26.10', 'повтор: каждую сб', 'Сделать делом', 'Ещё 1', 'Вернуть'],
+    full: ['12 дел, сделано 6 · мыслей 1 · время 6 ч 10 мин по 3 делам из 7', 'Разобрать балкон', 'осталось 4', 'в плане на 21.10', 'в плане на 24.10–26.10', 'повтор: каждую сб', 'Сделать делом', 'Ещё 1', 'Вернуть'],
     empty: ['Написать, зачем', 'Дальше: дела нет', 'Добавить мысль'],
     planned: ['В плане на сегодня', 'Отменить', 'осталось 4'],
     card: ['Сделать следующим', 'Открепить', 'Удалить'],
-    reached: ['достигнут 15.10', 'дел осталось 5, из них 3 — в «Неразобранном»', 'Отменить'],
+    reached: ['достигнут 15.10', 'время 6 ч 10 мин по 3 делам из 7','дел осталось 5, из них 3 — в «Неразобранном»', 'Отменить'],
     edit: ['Текст: первая строка — название', 'Сделать делом', 'Удалить'],
     overdue: ['В плане на 28 сентября 2026', 'На сегодня', 'Другой день'],
   }
@@ -1549,11 +1591,46 @@ async function goalScreen({ name, goalState }) {
     if (bad) problem(`кнопка справа сжата, вылезла или налезла на текст — ${bad}`)
     const over = await overlaps('.goal-next', '.goal-next__text, .goal-next > .muted, .goal-next .btn')
     if (over) problem(`в «Дальше» налезает или вылезло — ${over}`)
+    const torn = await tornNumbers('.goal__title ~ .muted')
+    if (torn) problem(`число оторвано от слова — ${torn}`)
   }
   await someday(false)
+  await putSpent(spent, true)
   await inBase(`tx.objectStore('notes').delete(each.id)`)
   await go('/help')
 }
+
+/** Блоки времени, записанные из дел: `[id дела, минуты, день]`; `drop` убирает их (Р-150). */
+const putSpent = (spent, drop = false) => run(`new Promise((done, fail) => {
+  const request = indexedDB.open('deluvremya-demo')
+  request.onerror = () => fail(request.error)
+  request.onsuccess = () => {
+    const tx = request.result.transaction(['categories', 'time'], 'readwrite')
+    const time = tx.objectStore('time')
+    tx.objectStore('categories').getAll().onsuccess = ({ target }) => {
+      const categoryId = target.result.find((each) => !each.deleted).id
+      for (const [i, [task, minutes, date]] of ${JSON.stringify([...spent.entries()])}) {
+        const id = '01SHOTSSPENT' + i
+        if (${drop}) time.delete(id)
+        else time.put({ id, updatedAt: '2026-10-15T08:00:00.000Z', date, categoryId, minutes, refs: ['note:' + task] })
+      }
+    }
+    tx.oncomplete = () => { request.result.close(); done(true) }
+    tx.onabort = () => fail(tx.error)
+  }
+})`)
+
+/** Числа, оторванные от своего слова переносом: «2 / ч», «из / 5». Пусто — порядок. */
+const tornNumbers = (selector) => run(`[...document.querySelectorAll(${JSON.stringify(selector)})].flatMap((el) => {
+  const text = el.firstChild
+  if (text?.nodeType !== 3) return []
+  return [...text.data.matchAll(/(?:(?:из|дел|мыслей|сделано)\\s\\d+)|(?:\\d+\\s\\p{L}+)/gu)].filter((found) => {
+    const range = document.createRange()
+    range.setStart(text, found.index)
+    range.setEnd(text, found.index + found[0].length)
+    return new Set([...range.getClientRects()].filter((rect) => rect.width > 0).map((rect) => Math.round(rect.top))).size > 1
+  }).map((found) => found[0])
+}).join('; ')`)
 
 /** Части блока `box`, которые налезают друг на друга или вышли за него: их тексты. Пусто — порядок. */
 const overlaps = (box, parts) => run(`[...document.querySelectorAll(${JSON.stringify(box)})].flatMap((box) => {
@@ -1961,7 +2038,7 @@ async function shelvesScreen({ name, route, shelves }) {
  * дел, прочие стоят; `full` — у девяти по три дела и «Дальше»; `put` — после «На неделю»; `old` —
  * неделя месячной давности; `month` — итоги месяца. Сверх общего замера: нажимаемое — под палец,
  * части строк не налезают, «На неделю» одной строкой, а «Замыслы» не длиннее двух экранов
- * телефона. Записи за собой убирает.
+ * телефона, числа от своих слов не оторваны (Р-150). Записи за собой убирает.
  */
 async function donePeriodScreen({ name, route, donePeriod: state }) {
   place = name
@@ -2007,6 +2084,11 @@ async function donePeriodScreen({ name, route, donePeriod: state }) {
     }
   })`)
   await inBase(`tx.objectStore('notes').put(each)`)
+  // Время (Р-150): два блока у одного дела, повтор и «Книга», где ничего не закончено.
+  const spent = state === 'week' || state === 'month'
+    ? [[`${ID}D0`, 640, old], [`${ID}D0`, 65, '2026-10-08'], [`${ID}D1`, 45, old], [`${ID}R:5`, 25, '2026-10-05'], [`${ID}R:6`, 25, '2026-10-06'], [`${ID}N5`, 90, '2026-10-11']]
+    : []
+  await putSpent(spent)
   await go('/help')
   await go(route)
   if (state === 'put') await press('.move-next .preset', 'На неделю')
@@ -2016,12 +2098,13 @@ async function donePeriodScreen({ name, route, donePeriod: state }) {
   await quiet()
   const text = await run(`document.querySelector('#root').innerText.replace(/\\u00A0/g, ' ')`)
   const next = ['Дальше: Договориться', 'На неделю', 'осталось 1']
+  const times = ['время 12 ч 30 мин по 2 делам из 4 · записано мыслей 1', 'время 50 мин по 2 делам из 10', 'время 1 ч 30 мин по 1 делу']
   const expected = {
-    week: ['Полить цветы ×7', 'и ещё', 'записано мыслей 1', 'За неделю ничего не сделано', 'Ещё 3 без движения', 'сделано 2, осталось 1', 'Сделано дел: ', ...next],
+    week: [...times, 'Полить цветы ×7', 'и ещё', 'За неделю ничего не сделано', 'Ещё 2 без движения', 'сделано 2, осталось 1', 'Сделано дел: ', ...next],
     full: ['Сайт', 'Сделано 3: ', ...next],
     put: ['В плане 15.10–18.10', 'Отменить'],
     old: ['Сделано 4: ', 'За неделю ничего не сделано', 'сделано 2'],
-    month: ['Полить цветы ×7', 'сделано 2', 'Сделано дел: ', 'последний раз'],
+    month: [...times, 'Полить цветы ×7', 'сделано 2', 'Сделано дел: ', 'последний раз'],
   }
   for (const part of expected[state]) if (!shown(text, part)) problem(`нет «${part}»`)
   const extra = { old: ['Дальше:', 'На неделю', 'осталось'], month: ['Дальше:', 'осталось', 'ничего не сделано'] }[state] ?? []
@@ -2050,10 +2133,13 @@ async function donePeriodScreen({ name, route, donePeriod: state }) {
     if (over) problem(`налезает или вылезло — ${over}`)
     const broken = await run(`[...document.querySelectorAll('.move-next .preset')].filter((el) => el.offsetHeight > 50).length`)
     if (broken > 0) problem(`«На неделю» в две строки — ${broken}`)
+    const torn = await tornNumbers('.move-row__text.muted')
+    if (torn) problem(`число оторвано от слова — ${torn}`)
     const tall = await run(`document.querySelector('.moves')?.closest('section')?.offsetHeight ?? 0`)
     // Телефон — от 360 px, как у полок.
     if (size.mobile && size.width >= 360 && size.width < 768 && !(tall > 0 && tall <= size.height * 2)) problem(`«Замыслы» — ${tall} px, больше двух экранов по ${size.height}`)
   }
+  await putSpent(spent, true)
   await inBase(`tx.objectStore('notes').delete(each.id)`)
   await go('/help')
 }

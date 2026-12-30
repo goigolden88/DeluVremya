@@ -182,6 +182,22 @@ export function keptLine(minutes: number): string {
   return `В учёте осталось ${formatMinutes(minutes)}`
 }
 
+/**
+ * То же, когда блоков несколько: сколько всего и что «Убрать» снимет один последний.
+ * `shared` — он общий с записью о работе, и снимется только связь с делом.
+ */
+export function keptManyLine(minutes: number, count: number, last: number, shared: boolean): string {
+  const line = `${keptLine(minutes)}, ${count} ${blocksWord(count)}`
+  return shared
+    ? `${line}. «Убрать» отвяжет только последний, ${formatMinutes(last)}: это время и записи о работе`
+    : `${line}. «Убрать» снимет только последний, ${formatMinutes(last)}`
+}
+
+/** Рядом с «Записано», когда блоков у дела несколько: «Отменить» — про один. */
+export function lastOnlyNote(count: number): string {
+  return `всего ${count} ${blocksWord(count)}, «Отменить» снимет только последний`
+}
+
 // ─── Одна работа — один блок (Р-129) ───────────────────────────────────────
 
 /**

@@ -9,6 +9,7 @@ import {
   alreadyOn,
   blockFromThing,
   blockOf,
+  blocksOf,
   canLink,
   isExact,
   isShared,
@@ -16,6 +17,7 @@ import {
   linked,
   maybeSame,
   minuteChoices,
+  minutesOf,
   released,
   timeOffer,
   undone,
@@ -27,7 +29,9 @@ import {
   alreadyLine,
   FEWER_PRESETS,
   keptLine,
+  keptManyLine,
   keptSharedLine,
+  lastOnlyNote,
   morePresetsLabel,
   otherButton,
   presetFullLabel,
@@ -62,7 +66,8 @@ const SETTLE_MS = 500
  * дело, компонент не знает.
  *
  * `done` ложно — отметку сняли: записанный блок остаётся, и строка говорит
- * об этом. `title` — название, когда строка стоит не под самим делом.
+ * об этом. Блоков у дела несколько — пауза, — названы все, а снимается последний.
+ * `title` — название, когда строка стоит не под самим делом.
  *
  * В этот день уже есть блок той же работы с другой стороны — из плана или
  * из записи о работе — сначала вопрос «Та же работа?» (Р-129). Общий блок
@@ -236,7 +241,14 @@ export function DoneToTime({
     if (!done) {
       if (offer.kind === 'recorded') {
         const { block } = offer
-        const line = isShared(block, thing.ref) ? keptSharedLine(block.minutes) : keptLine(block.minutes)
+        const own = blocksOf(time.blocks, thing.ref)
+        const shared = isShared(block, thing.ref)
+        const line =
+          own.length > 1
+            ? keptManyLine(minutesOf(own), own.length, block.minutes, shared)
+            : shared
+              ? keptSharedLine(block.minutes)
+              : keptLine(block.minutes)
         return row(line, 'Убрать', () => void remove(block))
       }
       if (removed?.unlinked) {
@@ -255,9 +267,10 @@ export function DoneToTime({
     switch (offer.kind) {
       case 'recorded': {
         const { block } = offer
-        const line = savedLine(nameOf(block.categoryId), block.minutes, block.date, day)
-        const shared = isShared(block, thing.ref)
-        return row(shared ? `${line} — ${sharedNote(isExact(thing))}` : line, 'Отменить', () => void undo(block))
+        const count = blocksOf(time.blocks, thing.ref).length
+        const notes = [isShared(block, thing.ref) && sharedNote(isExact(thing)), count > 1 && lastOnlyNote(count)]
+        const line = [savedLine(nameOf(block.categoryId), block.minutes, block.date, day), notes.filter(Boolean).join('; ')]
+        return row(line.filter(Boolean).join(' — '), 'Отменить', () => void undo(block))
       }
       case 'same': {
         if (another) return newBlock(offer.other)

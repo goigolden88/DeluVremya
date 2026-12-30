@@ -66,7 +66,7 @@ describe('замыслы за промежуток — Р-104', () => {
   })
 
   it('нулевые части не пишутся', () => {
-    const base = { goal: goal('g', 'Испанский'), done: { count: 0, lines: [] }, tasks: 0, thoughts: 0, reached: false }
+    const base = { goal: goal('g', 'Испанский'), done: { count: 0, lines: [] }, tasks: 0, thoughts: 0, time: null, reached: false }
     expect(goalMoveText({ ...base, done: { count: 1, lines: [] } })).toBe('')
     expect(goalMoveText({ ...base, thoughts: 2 })).toBe('записано мыслей 2')
     expect(goalMoveText({ ...base, tasks: 1 })).toBe('записано дел 1')

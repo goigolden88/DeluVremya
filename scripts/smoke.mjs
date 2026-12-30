@@ -2312,6 +2312,32 @@ async function donePeriodScenario() {
     `${week.join(' / ').slice(0, 400)}; месяц: ${month.join(' / ').slice(0, 300)}`,
   )
 
+  // ─ Время замысла (Р-150): два блока сделанного дела — сегодня, блок открытого — неделю назад; кнопка категории — мимо.
+  const spent = (id, day, minutes, more = {}) => ({
+    id: `done-time-${id}`, updatedAt, date: localDay(day), categoryId: 'done-cat', minutes, refs: [`note:done-${id.split('-')[0]}`], ...more,
+  })
+  const time = [spent('1-a', 0, 30), spent('1-b', 0, 45), spent('next-c', -7, 20), spent('free-d', 0, 600, { refs: undefined })]
+  await leaving.put({ categories: [{ id: 'done-cat', updatedAt, name: 'Итог-занятие', order: 951, kind: 'neutral' }], time })
+  await go('/help')
+  await go(`/review?week=${localDay()}`)
+  const weekTime = await block('Замыслы')
+  await go(`/review?week=${localDay(-7)}`)
+  const pastTime = await block('Замыслы')
+  await go(`/month?m=${localDay().slice(0, 7)}`)
+  const monthTime = await block('Замыслы')
+  await go('/goal/done-goal')
+  const goalLine = (await run(`document.querySelector('.screen-head .goal__title ~ .muted')?.textContent ?? ''`)).replace(/\s+/g, ' ')
+  const sameMonth = localDay(-7).slice(0, 7) === localDay().slice(0, 7)
+  check(
+    'время замысла: в неделе — блоки её дней, прошлой недели — в прошлой, хоть дело не сделано; в месяце и на экране замысла; кнопки — мимо — Р-150',
+    /Итог: мастерская Сделано 2: [^·]*время 1 ч 15 мин по 1 делу из 2 /.test(weekTime) && /Итог: мастерская время 20 мин по 1 делу /.test(pastTime) &&
+      has(monthTime, sameMonth ? 'время 1 ч 35 мин по 2 делам из 3' : 'время 1 ч 15 мин по 1 делу из 2') &&
+      goalLine === '3 дела, сделано 2 · время 1 ч 35 мин по 2 делам из 3' && has(weekTime, 'Кнопки категорий'),
+    `неделя: ${weekTime.slice(0, 160)}; прошлая: ${pastTime.slice(0, 120)}; месяц: ${monthTime.slice(0, 160)}; замысел: «${goalLine}»`,
+  )
+  await leaving.put({ time: time.map((each) => ({ ...each, deleted: true })) })
+  await go('/help')
+
   // ─ «На неделю», хоть двойным касанием, — период до воскресенья, в воскресенье — следующая неделя; «Отменить» возвращает.
   const sunday = new Date().getDay() === 0
   const [from, to] = sunday ? [1, 7] : [0, 7 - new Date().getDay()]
@@ -3142,6 +3168,32 @@ async function timedThingScenario() {
   await lineHas('Меньше минуты')
   const short = [await timedLine(), (await stored('notes', 'timed-mail')).status, (await blocks()).length === count]
   check('меньше минуты: «Готово» отмечает дело, блока нет, и это сказано — Р-149', has(short[0], 'в учёт не записано') && short[1] === 'done' && short[2], JSON.stringify(short))
+
+  // ─ Блоков у дела два: под снятой галочкой — сумма, снимается последний; остался один — слова прежние (Р-150).
+  await leaving.put({ time: [{ id: 'timed-old', updatedAt, date: yesterday, categoryId: 'timed-cat', minutes: 40, note: MAIN, refs: ['note:timed-main'] }] })
+  await go('/help')
+  await go('/')
+  await waitFor(row(MAIN), 5000)
+  // Все строки, а не первая: рядом «Начать» главного, и строки однажды копились.
+  const underMain = () => run(`[...(${row(MAIN)}?.querySelectorAll('.done-time') ?? [])].map((el) => el.innerText.replace(/\\s+/g, ' ')).join(' | ')`)
+  const toggled = async () => {
+    await sleep(600)
+    await act(`const row = ${row(MAIN)}; row?.querySelector('.check-btn')?.click()`)
+    await sleep(700)
+    return underMain()
+  }
+  const [unticked, tickedAgain, untickedAgain] = [await toggled(), await toggled(), await toggled()]
+  await press('.done-time button', 'Убрать')
+  await sleep(700)
+  const one = await underMain()
+  const rest = (await blocks()).filter((each) => each.note === MAIN)
+  check(
+    'у дела два блока: без галочки — сумма, «Убрать» и «Отменить» — про последний, и это сказано; остался один — как раньше — Р-150',
+    unticked === 'В учёте осталось 42 мин, 2 блока. «Убрать» снимет только последний, 2 мин Убрать' && untickedAgain === unticked &&
+      has(tickedAgain,'Записано: Прогон-работа, 2 мин — всего 2 блока, «Отменить» снимет только последний') &&
+      one === 'В учёте осталось 40 мин Убрать' && rest.length === 1 && rest[0].id === 'timed-old',
+    `«${unticked}»; «${tickedAgain}»; «${one}»; блоков ${rest.length}`,
+  )
 }
 
 /**
