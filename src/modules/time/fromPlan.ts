@@ -125,6 +125,16 @@ function writable(categories: readonly Category[], id: string): Category | null 
   return current && !current.archived ? current : null
 }
 
+/** Категория прошлого раза того же дела, если в неё можно писать. */
+export function usualCategory(
+  thing: DoneThing,
+  blocks: readonly TimeBlock[],
+  categories: readonly Category[],
+): Category | null {
+  const previous = previousOf(blocks, thing)
+  return previous && writable(categories, previous.categoryId)
+}
+
 /** Что предложить по сделанному. `categories` — вместе с надгробиями. */
 export function timeOffer(
   thing: DoneThing,
@@ -147,7 +157,7 @@ function newBlockOffer(
   categories: readonly Category[],
 ): NewBlockOffer {
   const previous = previousOf(blocks, thing)
-  const category = previous && writable(categories, previous.categoryId)
+  const category = usualCategory(thing, blocks, categories)
   if (previous && category) {
     const minutes = estimateOf(thing) ?? previous.minutes
     const another = !isExact(thing) && previous.minutes !== minutes
@@ -189,11 +199,16 @@ export function alreadyOn(blocks: readonly TimeBlock[], categoryId: string, day:
     .reduce((sum, block) => sum + block.minutes, 0)
 }
 
+/** Ссылки блока, записанного из дела: само дело и его повтор или вид работы. */
+export function ownRefs(thing: DoneThing): [string, ...string[]] {
+  return thing.memory === null ? [thing.ref] : [thing.ref, thing.memory]
+}
+
 /** Блок из сделанного: название дела — в заметке, связь с делом и повтором — в `refs`. */
 export function blockFromThing(thing: DoneThing & { day: DateStr }, categoryId: string, minutes: number): TimeBlock {
   return {
     ...blockFromDraft({ categoryId, minutes, date: thing.day, note: thing.text.trim() }),
-    refs: thing.memory === null ? [thing.ref] : [thing.ref, thing.memory],
+    refs: ownRefs(thing),
   }
 }
 
@@ -225,8 +240,7 @@ export function maybeSame(block: TimeBlock, thing: DoneThing): boolean {
 
 /** Блок со ссылкой и на это сделанное; прежние ссылки и минуты — как были. */
 export function linked(block: TimeBlock, thing: DoneThing): TimeBlock {
-  const own = thing.memory === null ? [thing.ref] : [thing.ref, thing.memory]
-  return { ...block, refs: [...new Set([...(block.refs ?? []), ...own])] }
+  return { ...block, refs: [...new Set([...(block.refs ?? []), ...ownRefs(thing)])] }
 }
 
 /** «Та же»: блок общий, а минуты — точные, если сделанное их знает. Оценка точных не заменяет. */

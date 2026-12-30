@@ -12,6 +12,8 @@ import { dayWindow } from './sleep.ts'
 import { SpecialDay } from './Special.tsx'
 import { TimeDay } from './TimeDay.tsx'
 import { useSleep } from './useSleep.ts'
+import type { TimedThings } from './useTimedThing.ts'
+import { useTimer } from './useTimer.ts'
 import { WeekProgress } from './Week.tsx'
 
 /**
@@ -25,9 +27,11 @@ import { WeekProgress } from './Week.tsx'
  * пока не запишут, не сотрут или не закроют форму (Р-133).
  *
  * `reminds` — придёт ли на устройстве напоминание о дне: знает `app.tsx`,
- * нужно блоку «Неделя-замер».
+ * нужно блоку «Неделя-замер». `things` — дела для таймера (Р-149): их знает
+ * `screens/Time.tsx`.
  */
-export function TimeScreen({ reminds }: { reminds: () => Promise<boolean> }) {
+export function TimeScreen({ reminds, things }: { reminds: () => Promise<boolean>; things: TimedThings }) {
+  const timer = useTimer()
   const today = useToday()
   const names = useScreenNames()
   const sleep = useSleep()
@@ -104,7 +108,7 @@ export function TimeScreen({ reminds }: { reminds: () => Promise<boolean> }) {
         <SpecialDay key={`special:${day}`} day={day} />
 
         {/* Ключ — день: отклик «Отменить» и форма «задним числом» — про свой день. */}
-        <TimeDay key={day} day={day} today={today} current={isCurrent} />
+        <TimeDay key={day} day={day} today={today} current={isCurrent} timer={timer} things={things} />
       </Card>
 
       {/* Нормы — про идущую неделю: на прошлом дне они сбивали бы с толку. */}

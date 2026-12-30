@@ -257,6 +257,62 @@ export function savedLine(name: string, minutes: number, date: DateStr, today: D
     : `Записано на ${formatDateLong(date)}: ${name}, ${formatMinutes(minutes)}`
 }
 
+// ─── Таймер у дела (Р-149) ─────────────────────────────────────────────────
+
+export const START = 'Начать'
+export const FINISH = 'Готово'
+export const PAUSE = 'Пауза'
+
+/** Начать, когда таймер уже идёт: прежнее время записывается. */
+export const RECORD_AND_START = 'Записать и начать это'
+
+/** Название дела в строке таймера — первая строка текста, целиком: длинное переносится. */
+export function thingName(text: string): string {
+  return text.trim().split('\n')[0] ?? ''
+}
+
+/** На «Учёте» таймер назван делом и категорией. */
+export function thingInCategory(text: string, category: string): string {
+  return `${thingName(text)} — ${category}`
+}
+
+/** Вопрос на месте «Начать»: что уже идёт. */
+export function runningQuestion(name: string, minutes: number): string {
+  return `Идёт «${name}» · ${formatMinutes(minutes)}`
+}
+
+/** Поле минут перед записью: чьё время и на какой день ляжет. */
+export function minutesFieldLabel(name: string, date: DateStr): string {
+  return `${name} — минут, ляжет на ${formatDateLong(date)}`
+}
+
+/** Меньше минуты: блока нет, и это сказано. */
+const NO_BLOCK = 'Меньше минуты — в учёт не записано'
+
+/**
+ * Отклик «Готово» и «Паузы». `saved` — что записано, null — меньше минуты;
+ * `mark` — что стало с делом: отмечено сейчас, сделано ещё раньше, отмечать
+ * нечего; null — его и не отмечали.
+ */
+export function stoppedLine(saved: string | null, mark: 'marked' | 'already' | 'gone' | null): string {
+  const line = saved ?? (mark === 'marked' ? `Сделано. ${NO_BLOCK}` : NO_BLOCK)
+  return mark === 'gone' ? `${line}. Дело не отмечено: его удалили или переделали` : line
+}
+
+/** Рядом со «Стоп» на «Учёте», когда таймер — у дела. `today` — имя экрана в кавычках. */
+export function stopKeepsThing(today: string): string {
+  return `«Стоп» — та же «${PAUSE}»: время запишется, а дело останется. Отметить его — «${FINISH}» на экране ${today}.`
+}
+
+/** Пока экран показывал таймер, его остановили или запустили другой. */
+export const TIMER_CHANGED = 'Таймер уже остановлен или идёт другой — на экране то, что есть сейчас'
+
+/** «Отменить» опоздала. */
+export const STOP_UNDO_GONE = 'Отменить уже нельзя — таймер, блок или дело с тех пор изменились'
+
+/** Прежнее записано, а начинать уже нечего. */
+export const START_GONE = 'Новый таймер не запущен: дело уже сделано или удалено'
+
 /** Под шапкой «Учёта» и в блоке учёта на «Сегодня»: полночь прошла, а набранное ждёт (Р-133, Р-136). */
 export const DAY_HELD = 'Наступил новый день — экран перейдёт на него после записи.'
 

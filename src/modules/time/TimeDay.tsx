@@ -46,7 +46,8 @@ import { TimerLine, TimerPanel } from './Timer.tsx'
 import { useBlocks } from './useBlocks.ts'
 import { useCatalog } from './useCatalog.ts'
 import { useSleep } from './useSleep.ts'
-import { useTimer } from './useTimer.ts'
+import type { TimedThings } from './useTimedThing.ts'
+import type { Timer } from './useTimer.ts'
 
 function describe(error: unknown): string {
   return error instanceof Error ? error.message : 'Неизвестная ошибка'
@@ -67,6 +68,8 @@ export function TimeDay({
   today = day,
   current = day === today,
   compact = false,
+  timer,
+  things,
 }: {
   /** Показанный день: сегодня или прошлый (Р-25). */
   day: string
@@ -75,11 +78,13 @@ export function TimeDay({
   /** Сегодняшний или удержанный после полуночи (Р-133): таймер остаётся на месте. */
   current?: boolean
   compact?: boolean
+  /** Таймер — один на экран: его держит экран (Р-149). */
+  timer: Timer
+  things: TimedThings
 }) {
   const catalog = useCatalog()
   const time = useBlocks()
   const sleep = useSleep()
-  const timer = useTimer()
   const navigate = useNavigate()
   const longPress = useLongPress()
   /** Последний тап или «Убрать» — его снимает «Отменить» (Р-20, Р-109). */
@@ -276,7 +281,7 @@ export function TimeDay({
           {/* Таймер всегда про сейчас — на прошлом дне его нет (Р-25). */}
           {current && (
             <Fold id="time:timer" title="Таймер" summary={timer.timer ? 'идёт' : undefined}>
-              <TimerPanel timer={timer} categories={catalog.categories} today={today} />
+              <TimerPanel timer={timer} things={things} categories={catalog.categories} today={today} />
             </Fold>
           )}
 

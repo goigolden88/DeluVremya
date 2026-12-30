@@ -2864,6 +2864,287 @@ async function doneToTimeScenario() {
 }
 
 /**
+ * Таймер у дела (Р-149): «Начать» у главного и в карточке, строка над планом,
+ * «Готово», «Пауза», «Отменить», «Начать» поверх идущего, галочка и удаление при
+ * идущем таймере, поле минут. Минуты — сдвигом `startedAt` в настройке, а не
+ * ожиданием. Записи — свои.
+ */
+async function timedThingScenario() {
+  const { value, press, type, submit, back, asked, stay, stored } = leaving
+  const updatedAt = new Date().toISOString()
+  const [today, yesterday] = [localDay(), localDay(-1)]
+  const [MAIN, MAIL, REPAIR, CALL] = ['Прогон: дописать отчёт', 'Прогон: разобрать почту', 'Прогон: ремонт', 'Прогон: позвонить']
+  const note = (id, text, more = {}) => ({
+    id: `timed-${id}`, updatedAt, text, kind: 'task', capturedOn: today, plannedFor: today, status: 'open', ...more,
+  })
+  await leaving.put({
+    categories: [{ id: 'timed-cat', updatedAt, name: 'Прогон-работа', order: 950, kind: 'neutral' }],
+    time: [{ id: 'timed-past', updatedAt, date: yesterday, categoryId: 'timed-cat', minutes: 45, note: MAIN }],
+    notes: [
+      note('main', MAIN, { main: true }),
+      note('mail', MAIL),
+      note('repair', REPAIR, { plannedTo: localDay(1) }),
+      note('call', CALL),
+    ],
+  })
+
+  const base = (body) => run(`new Promise((done, fail) => {
+    const request = indexedDB.open('deluvremya')
+    request.onerror = () => fail(request.error)
+    request.onsuccess = () => {
+      const tx = request.result.transaction(['settings', 'time', 'notes'], 'readwrite')
+      const settings = tx.objectStore('settings')
+      let result = null
+      ${body}
+      tx.oncomplete = () => { request.result.close(); done(JSON.stringify(result)) }
+      tx.onerror = () => fail(tx.error)
+    }
+  })`).then((text) => JSON.parse(text ?? 'null'))
+  const setting = () => base(`settings.get('timer').onsuccess = (event) => { result = event.target.result?.value ?? null }`)
+  const blocks = () =>
+    base(`tx.objectStore('time').getAll().onsuccess = (event) => {
+      result = event.target.result.filter((each) => !each.deleted && each.id !== 'timed-past' && each.categoryId === 'timed-cat')
+    }`)
+  const seen = () => run(`document.dispatchEvent(new Event('visibilitychange'))`)
+  /** Таймер идёт столько минут. `quiet` — экран об этом не узнаёт, как о соседнем окне. */
+  const goes = async (minutes, quiet = false) => {
+    const startedAt = new Date(Date.now() - minutes * 60_000).toISOString()
+    await base(`settings.get('timer').onsuccess = (event) => {
+      const { key, value } = event.target.result
+      settings.put({ key, value: { ...value, startedAt: ${JSON.stringify(startedAt)} } })
+    }`)
+    if (!quiet) await seen()
+    return startedAt
+  }
+  const LINE = `(document.querySelector('.timed')?.innerText ?? '').replace(/\\s+/g, ' ')`
+  const lineHas = (text) => waitFor(`${LINE}.includes(${JSON.stringify(text)})`, 5000)
+  const timedLine = () => run(LINE)
+  const row = (text) =>
+    `[...document.querySelectorAll('li.plan-item')].find((el) => el.querySelector('button.plan-item__text')?.textContent.trim() === ${JSON.stringify(text)})`
+  const inRow = async (text, label) => {
+    // Кнопки не слушают касаний полсекунды после записи.
+    await sleep(600)
+    await act(`const row = ${row(text)}; [...(row?.querySelectorAll('.timed-start button') ?? [])].find((el) => el.textContent.trim() === ${JSON.stringify(label)})?.click()`)
+    await sleep(400)
+  }
+  const tap = async (label) => {
+    await sleep(600)
+    await press('.timed button', label)
+  }
+  const openCard = async (text) => {
+    await waitFor(row(text), 5000)
+    await act(`const row = ${row(text)}; row?.querySelector('button.plan-item__text')?.click()`)
+    await waitFor(`${row(text)}?.querySelector('.plan-card')`, 5000)
+  }
+  const pick = async (text) => {
+    await act(`
+      const select = ${row(text)}?.querySelector('select[name=timed-category]');
+      if (select) { set(select, 'timed-cat'); select.dispatchEvent(new Event('change', { bubbles: true })) }
+    `)
+    await sleep(200)
+  }
+
+  // ─ Главное: одно касание, перезагрузка, имя на «Учёте».
+  await go('/')
+  await waitFor(`${row(MAIN)}?.querySelector('.timed-start button')`, 5000)
+  const closed = await run(`document.querySelectorAll('.timed-start').length`)
+  await inRow(MAIN, 'Начать')
+  const at = await lineHas(`Идёт: ${MAIN} · 0 мин`)
+  const begun = await setting()
+  const startedAt = await goes(3)
+  await reload(hasOnPage(`Идёт: ${MAIN}`))
+  await lineHas('3 мин')
+  const again = await timedLine()
+  const second = await run(`[...document.querySelectorAll('a')].some((el) => el.textContent.trim() === 'Остановить →')`)
+  const button = await run(`Boolean(${row(MAIN)}?.querySelector('.timed-start'))`)
+  check(
+    '«Начать» у главного — с одного касания по прошлому разу; у прочих строк кнопки нет; перезагрузка — то же дело и начало, вторая строка «Идёт» не стоит — Р-149',
+    closed === 1 && at && begun?.categoryId === 'timed-cat' && begun.thing?.refs.join() === 'note:timed-main' &&
+      has(again, `Идёт: ${MAIN} · 3 мин`) && !second && !button,
+    `кнопок ${closed}; ${JSON.stringify(begun)}; «${again}»; вторая строка ${second}`,
+  )
+  await go('/time')
+  await unfold('Таймер')
+  await waitFor(hasOnPage(`Идёт: ${MAIN} — Прогон-работа`), 5000)
+  const panel = await screen()
+  check(
+    'на «Учёте» таймер назван делом и категорией, сказано, что «Стоп» дело не отметит — Р-149',
+    has(panel, `Идёт: ${MAIN} — Прогон-работа`) && has(panel, '«Стоп» — та же «Пауза»'),
+    line(panel, 'Идёт'),
+  )
+
+  // ─ «Готово» двойным касанием: один блок, дело сделано; «Отменить» возвращает всё.
+  await go('/')
+  await lineHas('Идёт:')
+  await act(`const done = byText('.timed button', 'Готово'); done?.click(); done?.click()`)
+  await lineHas('Записано: Прогон-работа, 3 мин')
+  await act(`byText('.timed button', 'Отменить')?.click()`)
+  await sleep(300)
+  const doneLine = await timedLine()
+  const [written, finished, off] = [await blocks(), await stored('notes', 'timed-main'), await setting()]
+  const under = await run(`document.querySelectorAll('.done-time').length`)
+  check(
+    '«Готово»: один блок с делом, дело сделано сегодня, таймер стоит, отклик один — Р-149',
+    has(doneLine, 'Записано: Прогон-работа, 3 мин') && has(doneLine, 'Отменить') && written.length === 1 && written[0].note === MAIN &&
+      written[0].refs?.join() === 'note:timed-main' && written[0].date === today && finished.status === 'done' &&
+      finished.doneOn === today && off === null && under === 0,
+    `«${doneLine}»; блоков ${written.length}: ${JSON.stringify(written[0])}; ${finished.status}; таймер ${off}; строк под делом ${under}`,
+  )
+  await tap('Отменить')
+  await lineHas('Идёт:')
+  const [undoneBlocks, reopened, resumed] = [await blocks(), await stored('notes', 'timed-main'), await setting()]
+  check(
+    '«Отменить»: блока нет, дело открыто и снова главное, таймер идёт с прежнего начала — Р-149',
+    undoneBlocks.length === 0 && reopened.status === 'open' && reopened.main === true && reopened.doneOn === undefined &&
+      resumed?.startedAt === startedAt && resumed.thing?.text === MAIN,
+    `блоков ${undoneBlocks.length}; ${reopened.status}; ${JSON.stringify(resumed)}`,
+  )
+
+  // ─ В карточке набрано: «Готово» сначала спрашивает.
+  await openCard(MAIN)
+  await type('textarea[name=plan-note-text]', `${MAIN}, набрано`)
+  await tap('Готово')
+  const question = await asked()
+  await stay()
+  const kept = await value('textarea[name=plan-note-text]')
+  const waiting = (await stored('notes', 'timed-main')).status
+  await type('textarea[name=plan-note-text]', MAIN)
+  check('«Готово» при набранном в карточке этого дела — вопрос; «Остаться» — ничего не записано — Р-149', question && kept === `${MAIN}, набрано` && waiting === 'open', `вопрос ${question}; «${kept}»; ${waiting}`)
+
+  // ─ Галочка при идущем таймере: строка на месте, предложения под делом нет; «Готово» — только время.
+  await act(`const row = ${row(MAIN)}; row?.querySelector('.check-btn')?.click()`)
+  await waitFor(`${row(MAIN)}?.classList.contains('plan-item--done')`, 5000)
+  await sleep(500)
+  const ticked = await timedLine()
+  const offered = await run(`document.querySelectorAll('.done-time').length`)
+  const tickedAt = (await stored('notes', 'timed-main')).updatedAt
+  await goes(2)
+  await tap('Готово')
+  await lineHas('Записано:')
+  const afterTick = await blocks()
+  check(
+    'галочка у идущего дела: таймер идёт, под делом предложения нет; «Готово» пишет время, а дело не трогает — Р-149',
+    has(ticked, `Идёт: ${MAIN}`) && offered === 0 && afterTick.length === 1 && afterTick[0].minutes === 2 &&
+      (await stored('notes', 'timed-main')).updatedAt === tickedAt,
+    `«${ticked}»; предложений ${offered}; блоков ${afterTick.length}`,
+  )
+
+  // ─ Из карточки, категория — выбором; «Пауза» дело оставляет, «Отменить» возвращает таймер.
+  await openCard(MAIL)
+  await inRow(MAIL, 'Начать')
+  const choosing = await setting()
+  await pick(MAIL)
+  await inRow(MAIL, 'Начать')
+  await lineHas(`Идёт: ${MAIL}`)
+  const mailAt = await goes(3)
+  await lineHas('3 мин')
+  await tap('Пауза')
+  await lineHas('Записано: Прогон-работа, 3 мин')
+  const paused = [(await blocks()).length, (await stored('notes', 'timed-mail')).status, await setting()]
+  await tap('Отменить')
+  await lineHas(`Идёт: ${MAIL}`)
+  const back2 = [(await blocks()).length, (await setting())?.startedAt]
+  check(
+    'из карточки: без прошлого раза — сначала категория; «Пауза» — время записано, дело открыто; «Отменить» — таймер с прежнего начала — Р-149',
+    choosing === null && paused[0] === 2 && paused[1] === 'open' && paused[2] === null && back2[0] === 1 && back2[1] === mailAt,
+    `до выбора ${choosing}; ${JSON.stringify(paused)}; ${JSON.stringify(back2)}`,
+  )
+
+  // ─ «Начать» поверх идущего: вопрос; «Отмена» — ничего; «Записать и начать это» — прежнее в учёт.
+  await openCard(REPAIR)
+  await inRow(REPAIR, 'Начать')
+  const asks = await run(`(${row(REPAIR)}?.querySelector('.timed-start')?.innerText ?? '').replace(/\\s+/g, ' ')`)
+  await inRow(REPAIR, 'Отмена')
+  const same = (await setting())?.startedAt === mailAt && (await blocks()).length === 1
+  await inRow(REPAIR, 'Начать')
+  await pick(REPAIR)
+  await inRow(REPAIR, 'Записать и начать это')
+  await lineHas(`Идёт: ${REPAIR}`)
+  const switched = [await blocks(), await setting(), await timedLine()]
+  const mailBlock = switched[0].find((each) => each.note === MAIL)
+  check(
+    '«Начать» поверх идущего: вопрос на месте кнопки; «Отмена» — прежний идёт; «Записать и начать это» — прежнее время в учёте, идёт дело на несколько дней — Р-149',
+    has(asks, `Идёт «${MAIL}» · 3 мин`) && has(asks, 'Записать и начать это') && same && mailBlock?.minutes === 3 &&
+      switched[1]?.thing?.text === REPAIR && has(switched[2], 'Записано: Прогон-работа, 3 мин') && !has(switched[2], 'Отменить'),
+    `«${asks}»; прежний ${same}; ${JSON.stringify(mailBlock)}; «${switched[2]}»`,
+  )
+
+  // ─ Другое окно успело раньше: записи нет, показано, что есть.
+  const before = (await blocks()).length
+  const other = await goes(2, true)
+  await tap('Пауза')
+  await lineHas('Таймер уже остановлен или идёт другой')
+  const stale = [(await blocks()).length, await timedLine(), (await setting())?.startedAt === other]
+  check(
+    'таймер тем временем стал другим: «Пауза» ничего не пишет и говорит об этом — Р-149',
+    stale[0] === before && has(stale[1], 'Таймер уже остановлен или идёт другой') && has(stale[1], `Идёт: ${REPAIR}`) && stale[2],
+    JSON.stringify(stale),
+  )
+
+  // ─ Идёт дольше четырёх часов: сначала поле; набранное держат «Назад» и полночь.
+  const FIELD = 'input[name=timed-minutes]'
+  const longDay = await goes(300)
+  await lineHas('5 ч')
+  await tap('Пауза')
+  const suggested = await value(FIELD)
+  await type(FIELD, '50')
+  await back()
+  const leaveAsked = await asked()
+  await stay()
+  await run(`(() => {
+    const Real = (window.__realDate ??= Date)
+    window.Date = class extends Real {
+      constructor(...args) { if (args.length === 0) super(Real.now() + 86400000); else super(...args) }
+      static now() { return Real.now() + 86400000 }
+    }
+    document.dispatchEvent(new Event('visibilitychange'))
+  })()`)
+  await sleep(700)
+  const midnight = await value(FIELD)
+  await run(`(() => { window.Date = window.__realDate; document.dispatchEvent(new Event('visibilitychange')) })()`)
+  await sleep(700)
+  await submit(FIELD)
+  const long = (await blocks()).find((each) => each.minutes === 50)
+  const longDate = await run(`(() => { const day = new Date(${JSON.stringify(longDay)}); return [day.getFullYear(), String(day.getMonth() + 1).padStart(2, '0'), String(day.getDate()).padStart(2, '0')].join('-') })()`)
+  check(
+    'идёт дольше четырёх часов: до записи — поле с минутами; «Назад» спрашивает, полночь набранного не сносит, блок — днём начала — Р-149',
+    suggested === '300' && leaveAsked && midnight === '50' && long?.note === REPAIR && long.date === longDate && (await setting()) === null,
+    `в поле «${suggested}» → «${midnight}»; вопрос ${leaveAsked}; ${JSON.stringify(long)}`,
+  )
+
+  // ─ Дело удалили при идущем таймере: строка на месте, время записано, дело не вернулось.
+  await openCard(CALL)
+  await inRow(CALL, 'Начать')
+  await pick(CALL)
+  await inRow(CALL, 'Начать')
+  await lineHas(`Идёт: ${CALL}`)
+  await goes(2)
+  await base(`tx.objectStore('notes').get('timed-call').onsuccess = (event) => {
+    tx.objectStore('notes').put({ ...event.target.result, deleted: true, updatedAt: new Date().toISOString() })
+  }`)
+  await reload(hasOnPage(`Идёт: ${CALL}`))
+  await lineHas('2 мин')
+  await tap('Готово')
+  await lineHas('Записано:')
+  const [goneLine, goneNote, goneBlock] = [await timedLine(), await stored('notes', 'timed-call'), (await blocks()).find((each) => each.note === CALL)]
+  check(
+    'удалённое дело: строка таймера на месте; «Готово» пишет время, дело не воскрешает и говорит об этом — Р-149',
+    has(goneLine, 'Дело не отмечено: его удалили') && goneNote.deleted === true && goneNote.status === 'open' && goneBlock?.minutes === 2,
+    `«${goneLine}»; ${JSON.stringify(goneBlock)}`,
+  )
+
+  // ─ Меньше минуты: «Готово» отмечает, блока нет, и это сказано.
+  const count = (await blocks()).length
+  await openCard(MAIL)
+  await inRow(MAIL, 'Начать')
+  await lineHas(`Идёт: ${MAIL}`)
+  await tap('Готово')
+  await lineHas('Меньше минуты')
+  const short = [await timedLine(), (await stored('notes', 'timed-mail')).status, (await blocks()).length === count]
+  check('меньше минуты: «Готово» отмечает дело, блока нет, и это сказано — Р-149', has(short[0], 'в учёт не записано') && short[1] === 'done' && short[2], JSON.stringify(short))
+}
+
+/**
  * Повтор дела (Р-107): «Повторять» в карточке дела на «Заметках» — дело
  * уходит из неразобранного в «Повторы» с правилом словами; на «Сегодня» —
  * его пункт; удалённый пункт после нового открытия плана не возвращается;
@@ -4797,12 +5078,18 @@ async function notesScenario() {
   await sleep(300)
 
   // ─ «В план» — прямо из строки: на сегодня, на её месте отклик с «Отменить» (Р-144).
-  const undoRow = () => act(`byText('.note .goal-reply button', 'Отменить')?.click()`)
+  // Ждём сам отклик и счёт, а не паузу: медленной машине её не хватало, и следом падала соседняя проверка.
+  const shows = (...texts) => waitFor(texts.map(hasOnPage).join(' && '), 5000)
+  const undoRow = async (reply) => {
+    // Полсекунды после записи касаний не слушают (`useSettled`): «Отменить» раньше не сработает.
+    await sleep(600)
+    await act(`byText('.note .goal-reply button', 'Отменить')?.click()`)
+    await waitFor(`!${hasOnPage(reply)} && ${hasOnPage('Статья про сон')} && ${hasOnPage('3 записи')}`, 5000)
+  }
   await act(`document.querySelector('.note [aria-label="В план на сегодня: Статья про сон"]')?.click()`)
-  await sleep(900)
+  await shows('Поставлено на сегодня', '2 записи')
   const toPlan = await screen()
-  await undoRow()
-  await sleep(900)
+  await undoRow('Поставлено на сегодня')
   const offPlan = await screen()
   check(
     '«В план» из строки неразобранного — на сегодня; «Отменить» возвращает — Р-144',
@@ -4814,10 +5101,9 @@ async function notesScenario() {
   await openCard('Статья про сон')
   await sleep(400)
   await act(`byText('.note__card button', 'Сделано')?.click()`)
-  await sleep(900)
+  await shows('Сделано — убрано из неразобранного', '2 записи')
   const finished = await screen()
-  await undoRow()
-  await sleep(900)
+  await undoRow('Сделано — убрано из неразобранного')
   const undone = await screen()
   check(
     '«Сделано» убирает дело из неразобранного, «Отменить» возвращает на место — Р-30',
@@ -9062,6 +9348,8 @@ const PARTS = {
   // Одна запись в двух окнах (Р-134, Р-135): вторая вкладка — только в этих двух частях.
   windows: [seedNotes, windowsScenario],
   cards: [seedNotes, cardWindowsScenario],
+  // Таймер у дела (Р-149): часы страницы и настройку таймера двигает сам — отдельно от прочих.
+  timed: [seedNotes, timedThingScenario],
   // Соседа кладёт «Рядом», «Порядок один» — доведение: демо проверяет, что в нём их нет.
   polish: [seedPolish, polishScenario, nearbyScenario, demoScenario, offlineScenario],
 }

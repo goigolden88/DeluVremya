@@ -235,6 +235,8 @@ type RowProps = {
   onMarked?: ((note: Note) => void) | undefined
   /** Что показать под пунктом — у последнего отмеченного (Р-119). */
   below?: ReactNode
+  /** «Начать» (Р-149): у главного — под строкой, у прочих — первой в карточке. */
+  start?: ReactNode
 }
 
 /**
@@ -262,6 +264,7 @@ export function PlanRow({
   trip = null,
   onMarked,
   below,
+  start,
 }: RowProps) {
   const done = note.status === 'done'
   const name = shortText(note.text)
@@ -334,6 +337,7 @@ export function PlanRow({
         </div>
       )}
       {below}
+      {main && start}
       {actions}
       {movable && moving && (
         <MoveButtons
@@ -358,6 +362,7 @@ export function PlanRow({
             onClose={onClose}
             onError={onError}
             onMarked={onMarked}
+            start={main ? undefined : start}
           />
         </Card>
       )}
@@ -385,6 +390,7 @@ export function PlanCard({
   onMarked,
   onRelink,
   actions,
+  start,
 }: {
   note: Note
   today: DateStr
@@ -404,6 +410,8 @@ export function PlanCard({
   onRelink?: (change: (note: Note) => Note) => boolean
   /** Свои кнопки экрана — рядом с «Удалить». */
   actions?: ReactNode
+  /** «Начать» — у пункта сегодняшнего плана (Р-149); у экранов замысла и списка её нет. */
+  start?: ReactNode
 }) {
   const text = useNoteText(note, { onError, onGone: onClose })
   const [estimate, setEstimate] = useState('')
@@ -457,6 +465,7 @@ export function PlanCard({
 
   return (
     <div className="form plan-card">
+      {start}
       <NoteText form={text} name="plan-note-text" rows={2} />
 
       {/* Место в плане от них не зависит, и вопроса о набранном нет. Пункт повтора — только он сам (Р-138). */}
