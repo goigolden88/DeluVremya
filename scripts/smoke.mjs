@@ -2741,7 +2741,8 @@ async function planGoalScenario() {
  * категории и минут, двойное касание — один блок; блок виден в «Блоках дня»
  * с названием дела; такое же дело — уже с категорией и минутами; снятая
  * галочка блок оставляет; «Отменить» его убирает; дело из хвоста не теряет
- * строку. Пункты и блок за собой убирает: счёт времени и плана — прежний.
+ * строку. У второго такого же дела в карточке — подсказка у оценки (Р-151).
+ * Пункты и блок за собой убирает: счёт времени и плана — прежний.
  */
 async function doneToTimeScenario() {
   const first = 'Пробежка у озера'
@@ -2779,9 +2780,30 @@ async function doneToTimeScenario() {
   const total = () => run(`document.querySelector('.day-sum .lead')?.textContent ?? ''`)
   const flat = (text) => text.replace(/\s+/g, ' ')
 
+  // Карточка пункта: подсказка у оценки (Р-151), сама оценка в строке и нажатая кнопка. Закрывает за собой.
+  const estimating = async (text) => {
+    const toggle = async () => {
+      await act(`const row = ${item(text)}; row?.querySelector('button.plan-item__text')?.click()`)
+      await sleep(700)
+    }
+    await toggle()
+    const seen = JSON.parse(await run(`(() => {
+      const row = ${item(text)}
+      return JSON.stringify({
+        card: Boolean(row?.querySelector('.plan-card [aria-label="Оценка"]')),
+        hint: row?.querySelector('.previous-time')?.textContent ?? '',
+        estimate: row?.querySelector('.plan-item__est')?.textContent ?? '',
+        pressed: row?.querySelectorAll('.plan-card .chip[aria-pressed="true"]').length ?? -1,
+      })
+    })()`))
+    await toggle()
+    return seen
+  }
+
   await go('/')
   const before = await total()
   await add(first)
+  const unknown = await estimating(first)
   await tick(first)
   await waitFor(`document.querySelector('.done-time select')`, 5000)
   const untouched = await total()
@@ -2821,6 +2843,14 @@ async function doneToTimeScenario() {
   await go('/')
   const left = await run(`document.querySelectorAll('.done-time').length`)
   await add(second)
+  const hinted = await estimating(second)
+  const [, month, date] = localDay().split('-')
+  check(
+    'второе такое же дело — у оценки «в прошлый раз» с минутами и днём, сама оценка не ставится; у нового дела строки нет — Р-151',
+    unknown.card && unknown.hint === '' &&
+      hinted.card && has(hinted.hint, `в прошлый раз — 30 мин, ${date}.${month}`) && hinted.estimate === '' && hinted.pressed === 0,
+    `новое: ${JSON.stringify(unknown)}; второе: ${JSON.stringify(hinted)}`,
+  )
   await tick(second)
   const again = await offer(second)
   await press('Не надо')

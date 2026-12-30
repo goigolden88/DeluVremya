@@ -113,6 +113,8 @@ const SCREENS = [
   { name: 'today-stuck-goal', route: '/', stuck: 'goal' },
   // Замысел в строке плана и в карточке пункта (Р-138), см. `planGoalScreen`.
   { name: 'today-plan-goal', route: '/', planGoal: true },
+  // «В прошлый раз» у оценки (Р-151): дело с двумя паузами, год другой — самая длинная строка, см. `previousScreen`.
+  { name: 'today-previous', route: '/', previous: true },
   // Вход к замыслам с «Сегодня» (Р-140): десять замыслов по пять дел, после «В план» и записи, раскрытые чипы, см. `stepsScreen`.
   { name: 'today-steps', route: '/', steps: 'full' },
   { name: 'today-steps-put', route: '/', steps: 'put' },
@@ -1340,6 +1342,68 @@ async function planGoalScreen({ name, route }) {
 }
 
 /**
+ * Подсказка у оценки (Р-151) в карточке дела плана: три блока прошлого раза — одной суммой, у второго
+ * дела прошлый раз — в прошлом году: строка самая длинная. Сверх общего замера: подсказка стоит под
+ * кнопками оценки и не налезает на соседей, оценка — какой была. Записи за собой убирает.
+ */
+async function previousScreen({ name, route }) {
+  place = name
+  await resize(WIDTHS[1])
+  const updatedAt = '2026-10-15T08:00:00.000Z'
+  const note = (id, text, more) => ({
+    id: `01SHOTSPT${id}`, updatedAt, text, kind: 'task', capturedOn: '2026-10-15', plannedFor: '2026-10-15', status: 'open', ...more,
+  })
+  const block = (id, date, minutes, text, ref) => ({
+    id: `01SHOTSPT${id}`, updatedAt, date, categoryId: '01SHOTSLONG', minutes, note: text, refs: [ref],
+  })
+  const [paused, old] = ['Погладить рубашки', 'Разобрать кладовку']
+  const notes = [note('1', paused, { order: -3, estMin: 30 }), note('2', old, { order: -2 })]
+  const blocks = [
+    block('3', '2026-10-12', 20, paused, 'note:01SHOTSPTA'),
+    block('4', '2026-10-13', 25, paused, 'note:01SHOTSPTA'),
+    block('5', '2026-10-13', 10, paused, 'note:01SHOTSPTA'),
+    block('6', '2025-12-27', 1130, old, 'note:01SHOTSPTB'),
+  ]
+  const inBase = (body) => run(`new Promise((done, fail) => {
+    const request = indexedDB.open('deluvremya-demo')
+    request.onerror = () => fail(request.error)
+    request.onsuccess = () => {
+      const tx = request.result.transaction(['notes', 'time'], 'readwrite')
+      for (const [store, list] of ${JSON.stringify([['notes', notes], ['time', blocks]])}) for (const each of list) ${body}
+      tx.oncomplete = () => { request.result.close(); done(true) }
+      tx.onerror = () => fail(tx.error)
+    }
+  })`)
+  await inBase('tx.objectStore(store).put(each)')
+  await go('/help')
+  await go(route)
+  for (const [text, hint] of [[old, 'в прошлый раз — 18 ч 50 мин, 27.12.2025'], [paused, 'в прошлый раз — 55 мин, 13.10']]) {
+    await press('button.plan-item__text', text)
+    for (const size of WIDTHS) {
+      place = `${name}, «${text}», ${size.width} px`
+      await resize(size)
+      await quiet()
+      const seen = JSON.parse(await run(`(() => {
+        const line = document.querySelector('.plan-card .previous-time')
+        const box = (el) => el?.getBoundingClientRect()
+        return JSON.stringify({
+          text: line?.innerText.replace(/\\u00A0/g, ' ') ?? '',
+          under: Boolean(line) && box(line).top >= box(document.querySelector('.plan-card .chips')).bottom,
+          over: Boolean(line) && box(line).bottom <= box(document.querySelector('input[name=plan-estimate]')).top,
+          pressed: [...document.querySelectorAll('.plan-card .chip[aria-pressed="true"]')].map((el) => el.innerText).join(),
+        })
+      })()`))
+      if (seen.text !== hint || !seen.under || !seen.over) problem(`подсказка не та или не на месте: ${JSON.stringify(seen)}`)
+      if (Boolean(seen.pressed) !== (text === paused)) problem(`оценка изменилась: «${seen.pressed}»`)
+    }
+    if (text === old) await pass(name, 'open')
+  }
+  await pass(name, 'open', [320])
+  await inBase('tx.objectStore(store).delete(each.id)')
+  await go('/help')
+}
+
+/**
  * Таймер у дела (Р-149): главное короткое, второе дело — с длинным названием, у него таймер и идёт.
  * Сверх общего замера — всё нажимаемое под палец. Дела, блок и таймер за собой убирает.
  */
@@ -2532,8 +2596,8 @@ async function scenario(url) {
   const goal = chosen.some(({ route, goalState, listState, place }) => route === null && !goalState && !listState && !place) ? await findGoal() : null
 
   for (const view of VIEWS) {
-    for (const { name, route, bell, tellAi, fold, work, done, draft, held, heldMain, edited, card, past, stuck, planGoal, timed, steps, goalState, listState, place: placed, batch, shelves, donePeriod, ahead, shifts, yearly, measure } of chosen) {
-      if (bell || tellAi || work || done || draft || held || heldMain || edited || card || past || stuck || planGoal || timed || steps || goalState || listState || placed || batch || shelves || donePeriod || ahead || shifts || yearly ||measure !== undefined || (fold && view === 'all')) continue
+    for (const { name, route, bell, tellAi, fold, work, done, draft, held, heldMain, edited, card, past, stuck, planGoal, previous, timed, steps, goalState, listState, place: placed, batch, shelves, donePeriod, ahead, shifts, yearly, measure } of chosen) {
+      if (bell || tellAi || work || done || draft || held || heldMain || edited || card || past || stuck || planGoal || previous || timed || steps || goalState || listState || placed || batch || shelves || donePeriod || ahead || shifts || yearly ||measure !== undefined || (fold && view === 'all')) continue
       place = `${name}, ${view}`
       await resize(WIDTHS[1])
       await go(route ?? goal)
@@ -2563,6 +2627,7 @@ async function scenario(url) {
   for (const each of chosen) if (each.past) await pastScreen(each)
   for (const each of chosen) if (each.stuck) await stuckScreen(each)
   for (const each of chosen) if (each.planGoal) await planGoalScreen(each)
+  for (const each of chosen) if (each.previous) await previousScreen(each)
   for (const each of chosen) if (each.timed) await timedScreen(each)
   for (const each of chosen) if (each.steps) await stepsScreen(each)
   for (const each of chosen) if (each.goalState) await goalScreen(each)
