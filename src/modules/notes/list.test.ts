@@ -475,7 +475,7 @@ describe('удаление списка — Р-142', () => {
     expect([listKeptText(0, 4), listKeptText(1, 1), listKeptText(3, 3)].map((text) => text.split(' — ')[0])).toEqual(['', 'Он', 'Все они'])
   })
 
-  it('пункты замысла в работе в неразобранное не лягут — числом до и после; нет таких — слов нет', () => {
+  it('пункты замысла в работе и плана в неразобранное не лягут — числом до и после; нет таких — слов нет', () => {
     const { stay } = listRemoval('L', all)
     expect(stay).toEqual({ goal: 1, plan: 1, unsorted: 2 })
     expect(listStayText(stay)).toBe('«Оставить пункты»: у замысла — 1, в плане — 1, в «Неразобранном» — 2.')
@@ -485,10 +485,18 @@ describe('удаление списка — Р-142', () => {
     expect(removedText('L', all, removeList('L', all, listRemoval('L', all).drop))).toBe(
       'Открытые пункты: у замысла — 1, в плане — 1, удалено — 2.',
     )
-    // Замысел достигнут — его пункт ляжет в неразобранное, как и обещано.
+    // Замысел достигнут — его пункт ляжет в неразобранное; остался только план — слова есть, нулевых частей нет (Р-148).
     const reached = all.map((each) => (each.id === 'G' ? markDone(each, TODAY) : each))
     expect(listRemoval('L', reached).stay).toEqual({ goal: 0, plan: 1, unsorted: 3 })
-    expect([listStayText(listRemoval('L', reached).stay), removedText('L', reached, removeList('L', reached))]).toEqual(['', ''])
+    expect(listStayText(listRemoval('L', reached).stay)).toBe('«Оставить пункты»: в плане — 1, в «Неразобранном» — 3.')
+    expect(removedText('L', reached, removeList('L', reached))).toBe('Открытые пункты: в плане — 1, в «Неразобранном» — 3.')
+    expect(removedText('L', reached, removeList('L', reached, listRemoval('L', reached).drop))).toBe(
+      'Открытые пункты: в плане — 1, в «Неразобранном» — 1, удалено — 2.',
+    )
+    // Ни замысла в работе, ни плана — все и правда в неразобранном: слов нет.
+    const loose = reached.filter((each) => each.id !== 'p')
+    expect(listRemoval('L', loose).stay).toEqual({ goal: 0, plan: 0, unsorted: 3 })
+    expect([listStayText(listRemoval('L', loose).stay), removedText('L', loose, removeList('L', loose))]).toEqual(['', ''])
   })
 
   it('«Пункты — в неразобранное»: уходит один список, открытые без дня — в неразобранном', () => {

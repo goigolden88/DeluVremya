@@ -326,6 +326,29 @@ describe('планы от ИИ — Р-147', () => {
     expect(written([{ text: 'Зарядка', repeat: { every: 'days' } }], later)).toHaveLength(1)
   })
 
+  it('повтор, который уже идёт: с "from" — правило формы, без него первый день любой — Р-148', () => {
+    const lying = (repeat: Note['repeat']) => [note('Кошка', '2026-09-05', { repeat })]
+    const stands = (repeat: object, own: Note['repeat']) => written([{ text: 'Кошка', repeat }], lying(own)).length > 0
+    const everyDay = { every: 'days', step: 1, from: '2026-09-05', until: '2026-09-20' } as const
+
+    // Живой начат раньше и кончается не раньше — второй не встаёт.
+    expect(run([{ text: 'Кошка', repeat: daily }], lying(everyDay)).skipped).toBe(1)
+    expect(stands(daily, everyDay)).toBe(false)
+    expect(stands(daily, { ...everyDay, until: undefined })).toBe(false)
+    expect(stands({ ...daily, until: '2026-09-21' }, everyDay)).toBe(true)
+    expect(stands({ ...daily, from: '2026-09-04' }, everyDay)).toBe(true)
+    expect(stands({ ...daily, from: TODAY }, { ...everyDay, from: '2026-09-14' })).toBe(true)
+
+    // Каждые 3 дня с 5-го: 14-е — его день, 13-е — нет; без "from" первый день не сверяется.
+    const third = { every: 'days', step: 3, from: '2026-09-05' } as const
+    expect(stands({ every: 'days', step: 3, from: '2026-09-14' }, third)).toBe(false)
+    expect(stands({ every: 'days', step: 3, from: TODAY }, third)).toBe(true)
+    expect(stands({ every: 'days', step: 3 }, third)).toBe(false)
+    // И без "from" конец сверяется тем же правилом: живой без конца уже стоит во все дни.
+    expect(stands({ every: 'days', until: '2026-09-20' }, { ...everyDay, until: undefined })).toBe(false)
+    expect(stands({ every: 'days' }, everyDay)).toBe(true)
+  })
+
   it('день дальше года — в сводке с годом: ошибку ИИ видно', () => {
     expect(summary([{ text: 'Далеко', day: '2028-01-02' }])).toEqual(['«Далеко»: 02.01.2028'])
   })

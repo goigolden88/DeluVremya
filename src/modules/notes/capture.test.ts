@@ -185,9 +185,8 @@ describe('повторы пачкой — Р-146', () => {
     if (!lying) throw new Error('нет повтора')
     const { repeat: _repeat, ...plain } = lying
     const others: Note[] = [
-      { ...lying, repeat: { from: TODAY, every: 'days', step: 1 } },
-      { ...lying, repeat: { from: '2026-10-24', until: '2026-10-31', every: 'days', step: 1 } },
       { ...lying, repeat: { from: TODAY, until: '2026-10-31', every: 'days', step: 2 } },
+      { ...lying, repeat: { from: TODAY, until: '2026-10-31', every: 'week', weekdays: [1, 3] } },
       { ...lying, deleted: true },
       { ...lying, status: 'done' },
       plain,
@@ -197,6 +196,59 @@ describe('повторы пачкой — Р-146', () => {
     const weekly = { ...daily, every: 'week' as const, weekdays: [1, 3] }
     const same: Note = { ...lying, repeat: { weekdays: [3, 1], every: 'week', until: '2026-10-31', from: TODAY } }
     expect(captureRepeats('Убрать туалет', false, weekly, [same], TODAY)).toHaveProperty('error')
+  })
+
+  describe('повтор, который уже идёт, — Р-148', () => {
+    /** Встаёт ли новый повтор, когда живой с тем же текстом идёт по правилу `lying`. */
+    const stands = (lying: NonNullable<Note['repeat']>, rule: Partial<RuleDraft>): boolean => {
+      const [note] = repeatsOf(captureRepeats('Кошка', false, daily, [], TODAY))
+      if (!note) throw new Error('нет повтора')
+      const read = captureRepeats('кошка', false, { ...daily, ...rule }, [{ ...note, repeat: lying }], TODAY)
+      if (read === null || 'notes' in read) return read !== null
+      expect(read).toEqual({ error: 'Уже есть: кошка' })
+      return false
+    }
+    const START = '2026-10-24'
+    const everyDay = { from: START, until: '2026-10-31', every: 'days', step: 1 } as const
+
+    it('та же пачка назавтра не встаёт: живой начат раньше и кончается тогда же', () => {
+      expect(stands(everyDay, {})).toBe(false)
+      const lying = repeatsOf(captureRepeats(CAT, false, daily, [], TODAY))
+      expect(captureRepeats(CAT, false, { ...daily, from: '2026-10-26' }, lying, '2026-10-26')).toEqual({
+        error: 'Уже есть: Покормить кошку — 3 раза в день, Убрать туалет',
+      })
+    })
+
+    it('живой без конца или кончается позже — не встаёт; новый длиннее или без конца — встаёт', () => {
+      expect(stands({ from: START, every: 'days', step: 1 }, {})).toBe(false)
+      expect(stands({ from: START, every: 'days', step: 1 }, { until: '' })).toBe(false)
+      expect(stands(everyDay, { until: '2026-10-30' })).toBe(false)
+      expect(stands(everyDay, { until: '2026-11-01' })).toBe(true)
+      expect(stands(everyDay, { until: '' })).toBe(true)
+    })
+
+    it('новый начинается раньше живого — встаёт', () => {
+      expect(stands(everyDay, { from: '2026-10-23' })).toBe(true)
+      expect(stands({ ...everyDay, from: '2026-10-26' }, {})).toBe(true)
+      expect(stands({ from: '2026-10-26', every: 'week', weekdays: [1, 3] }, { every: 'week', weekdays: [1, 3] })).toBe(true)
+      expect(stands({ from: '2026-10-26', every: 'month', monthDay: 5 }, { every: 'month', monthDay: '5' })).toBe(true)
+    })
+
+    it('«каждые 3 дня»: со сдвигом — другие дни, встаёт; в те же дни — нет', () => {
+      const third = { from: START, every: 'days', step: 3 } as const
+      const rule = { every: 'days', step: '3' } as const
+      expect(stands(third, { ...rule, from: '2026-10-25' })).toBe(true)
+      expect(stands(third, { ...rule, from: '2026-10-26' })).toBe(true)
+      expect(stands(third, { ...rule, from: '2026-10-27' })).toBe(false)
+    })
+
+    it('по дням недели и по числу первый день дней не сдвигает', () => {
+      const weekly = { from: START, every: 'week', weekdays: [1, 3] } as const
+      expect(stands({ ...weekly, weekdays: [3, 1] }, { every: 'week', weekdays: [1, 3] })).toBe(false)
+      expect(stands({ ...weekly, weekdays: [1, 3] }, { every: 'week', weekdays: [1] })).toBe(true)
+      expect(stands({ from: START, every: 'month', monthDay: 5 }, { every: 'month', monthDay: '5' })).toBe(false)
+      expect(stands({ from: START, every: 'month', monthDay: 5 }, { every: 'month', monthDay: '6' })).toBe(true)
+    })
   })
 
   it('набрано дважды — встаёт один раз, и это сказано', () => {

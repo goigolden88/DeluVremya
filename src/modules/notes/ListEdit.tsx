@@ -59,7 +59,7 @@ export function ListEdit({
   /** На место кнопки встаёт вопрос: второе касание двойного на него не отвечает. */
   const { settling, act } = useSettled()
   const kept = listKeptText(removal.kept, removal.open)
-  /** Есть пункты замысла в работе: в неразобранное лягут не все — сказано, куда сколько. */
+  /** Есть пункты замысла в работе или в плане: в неразобранное лягут не все — сказано, куда сколько. */
   const stay = listStayText(removal.stay)
 
   function remove() {

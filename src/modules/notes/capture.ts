@@ -94,8 +94,8 @@ export function repeatSplits(text: string): boolean {
 }
 
 /**
- * Что встанет из набранного. `whole` — «Одним делом», без деления. Повтор с тем же
- * текстом и правилом уже есть живой — второй не встаёт; правило ещё кривое — сверять не с чем.
+ * Что встанет из набранного. `whole` — «Одним делом», без деления. Живой повтор с тем же
+ * текстом уже стоит во все эти дни — второй не встаёт; правило ещё кривое — сверять не с чем.
  */
 export function repeatDraft(text: string, whole: boolean, rule: RuleDraft, notes: readonly Note[]): RepeatDraft {
   const trimmed = text.trim()

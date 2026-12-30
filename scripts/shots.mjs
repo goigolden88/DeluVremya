@@ -136,6 +136,7 @@ const SCREENS = [
   // Над всем списком (Р-142): после «Убрать сделанное», вопрос об открытых пунктах, дело «весь список» в плане.
   { name: 'list-cleared', route: null, listState: 'cleared' },
   { name: 'list-delete', route: null, listState: 'delete' },
+  { name: 'list-delete-plan', route: null, listState: 'deletePlan' },
   { name: 'list-planned', route: '/', listState: 'planned' },
   // Замысел и список у дела (Р-143): карточка в плане, «Из списков», экран замысла, «Куда» при записи, см. `placeScreen`.
   { name: 'place-card', route: '/', place: 'card' },
@@ -1487,7 +1488,8 @@ const overlaps = (box, parts) => run(`[...document.querySelectorAll(${JSON.strin
  * с полем нового; `full` — пункт в плане, пункт с замыслом, сделанные; `typed` —
  * набрана строка с повтором; `added` — отклик после записи; `card` — раскрытая
  * карточка; `empty` — пустой; `cleared` — после «Убрать сделанное»; `delete` — «Править»
- * с вопросом об открытых пунктах; `planned` — дело «весь список» на «Сегодня», и оно же
+ * с вопросом об открытых пунктах; `deletePlan` — то же, но замысел достигнут: на местах
+ * остаётся только план (Р-148); `planned` — дело «весь список» на «Сегодня», и оно же
  * с замыслом (Р-142). Сверх общего замера: нажимаемое — под палец, части
  * строк и поля не налезают, число у обрезанного чипа видно. Записи за собой убирает.
  */
@@ -1501,12 +1503,14 @@ async function listScreen({ name, listState }) {
   })
   const list = (id, text) => note(id, text, { kind: 'goal', list: true, status: 'dropped', refs: undefined })
   const goal = `note:${LIST}GOAL`
+  const reached = listState === 'deletePlan' ? { status: 'done', doneOn: '2026-10-14' } : {}
+  const deleting = listState === 'delete' || listState === 'deletePlan'
   const notes = [
     list('', listState === 'empty' ? 'Покупки' : 'Покупки для ремонта мастерской на балконе и кладовки'),
     list('HOME', 'Дом'),
     note('HOME1', 'Поменять лампочку', { refs: [`list:${LIST}HOME`] }),
     ...(listState === 'empty' ? [] : [
-      note('GOAL', 'Мастерская на балконе и кладовка рядом с ней', { kind: 'goal', refs: undefined }),
+      note('GOAL', 'Мастерская на балконе и кладовка рядом с ней', { kind: 'goal', refs: undefined, ...reached }),
       note('1', 'Лампочка Е27, тёплая'),
       note('2', 'Влагостойкая грунтовка глубокого проникновения для бетонных и оштукатуренных стен', { refs: [`list:${LIST}`, goal] }),
       note('3', 'Краска белая, 1 л', { refs: [`list:${LIST}`, goal], plannedFor: '2026-10-24', plannedTo: '2026-10-26' }),
@@ -1543,7 +1547,7 @@ async function listScreen({ name, listState }) {
   const onToday = listState === 'chips' || listState === 'planned'
   await go(onToday ? '/' : `/list/${LIST}`)
   if (listState === 'cleared') await press('button', 'Убрать сделанное')
-  if (listState === 'delete') {
+  if (deleting) {
     await press('button', 'Править')
     await press('button', 'Удалить список')
   }
@@ -1560,7 +1564,8 @@ async function listScreen({ name, listState }) {
     full: ['осталось 4', 'в плане на 24.10–26.10', 'в плане на 18.10', 'Сделано', 'Губки', 'Убрать сделанное', 'Весь список — в план', 'Править'],
     cleared: ['осталось 4', 'Убрано 2', 'Отменить', 'Весь список — в план'],
     delete: ['Название', 'В нём 4 открытых пункта', '«Оставить пункты»: у замысла — 2, в плане — 1, в «Неразобранном» — 1', 'Из них 3', 'Оставить пункты', 'Удалить и пункты', 'Отмена'],
-    planned: ['осталось 4 →', 'осталось 1 →', '15.10–17.10'],
+    deletePlan: ['В нём 4 открытых пункта', '«Оставить пункты»: в плане — 2, в «Неразобранном» — 2', 'Удалить и пункты', 'Отмена'],
+    planned: ['осталось 4 →','осталось 1 →', '15.10–17.10'],
     typed: ['Добавится 3: Кисть · валик · саморезы 3,5 мм', 'Уже есть: батарейки аа', 'Одним пунктом'],
     added: ['осталось 6', 'Добавлено 2', 'Уже есть: батарейки аа', 'Отменить'],
     card: ['Замысел', 'На сегодня', 'Удалить'],
@@ -1584,7 +1589,7 @@ async function listScreen({ name, listState }) {
     if (over) problem(`налезает или вылезло — ${over}`)
     const hidden = await run(`(() => { const field = document.querySelector('${FIELD}'); return field !== null && field.scrollHeight > field.clientHeight + 1 })()`)
     if (hidden) problem('набранное или подсказка в поле видны не целиком')
-    if (listState === 'delete') {
+    if (deleting) {
       const tops = await run(`JSON.stringify([...document.querySelectorAll('.list-ask button')].map((el) => Math.round(el.getBoundingClientRect().left)))`)
       if (new Set(JSON.parse(tops)).size !== 1 || JSON.parse(tops).length !== 3) problem(`ответы вопроса не столбиком — ${tops}`)
     }
@@ -1743,13 +1748,12 @@ async function batchScreen({ name, route, batch }) {
     await press('.note__card button', 'Повторять')
     await press('.note__card [aria-label="Как часто"] button', 'Каждые N дней')
   } else {
-    // «Зарядка…» с первого октября каждый день — из `addRepeats`.
+    // «Зарядка…» с первого октября каждый день — из `addRepeats`; пачка — с сегодня, и она «уже есть» (Р-148).
     const long = 'Проверить автоматическую поилку, фильтр и уровень воды в запасном резервуаре на кухне'
     const lines = ['Покормить кошку ×3', 'Убрать туалет', `${long} ×2`, 'Зарядка и растяжка перед завтраком']
     await type(FIELD, batch === 'many' ? 'Корм ×9\nВода ×9\nЛекарство ×9' : lines.join('\n'))
     await press('[aria-label="В план при записи"] button', 'Повторять')
     await press('[aria-label="Как часто"] button', 'Каждый день')
-    if (batch !== 'many') await type('input[name=repeat-from]', '2026-10-01')
     if (batch !== 'typed') await press('form.form button[type=submit]', 'Записать')
   }
   const text = await run(`document.querySelector('#root').innerText.replace(/\\u00A0/g, ' ')`)
