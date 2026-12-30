@@ -67,6 +67,9 @@ function describe(error: unknown): string {
  * `running` — строка идущего дела вверху плана, `start` — «Начать» у открытого
  * пункта этого дня (Р-149): у главного под строкой, у прочих в карточке. Таймер —
  * дело учёта времени, поэтому и то и другое ставит экран.
+ *
+ * `previous` — подсказка у кнопок оценки в карточке открытого дела: сколько вышло
+ * в прошлый раз (Р-151). У всех строк плана, и у хвоста, и во «Впереди».
  */
 export function PlanDay({
   today,
@@ -74,6 +77,7 @@ export function PlanDay({
   under,
   running,
   start,
+  previous,
 }: {
   today: DateStr
   left: number
@@ -81,6 +85,7 @@ export function PlanDay({
   /** `touching` — сделать, спросив, если в карточке одного из этих пунктов набрано (Р-132). */
   running?: (touching: (ids: readonly string[], go: () => void) => void) => ReactNode
   start?: (note: Note) => ReactNode
+  previous?: (note: Note) => ReactNode
 }) {
   const read = useNotes()
   const [text, setText] = useState('')
@@ -186,11 +191,12 @@ export function PlanDay({
   const below = (note: Note, apart = false) =>
     note.id === markedId ? under?.(liveOf(note, held), { apart, onClose: () => setMarkedId(null) }) : undefined
 
-  /** «Начать» — у открытого; открытая карточка держит на месте и сделанное, и удалённое в другом окне. */
-  const starting = (note: Note) => {
+  /** Только у открытого; открытая карточка держит на месте и сделанное, и удалённое в другом окне. */
+  const ifOpen = (note: Note, show: ((note: Note) => ReactNode) | undefined) => {
     const live = liveOf(note, held)
-    return live.status === 'open' && !live.deleted ? start?.(live) : undefined
+    return live.status === 'open' && !live.deleted ? show?.(live) : undefined
   }
+  const starting = (note: Note) => ifOpen(note, start)
 
   // Сняли отметку с того, чего в плане нет, — дело ушло в свёрнутый список
   // или в неразобранное, и строка о его блоке стоит отдельно, с названием.
@@ -202,6 +208,7 @@ export function PlanDay({
   const common = (note: Note) => ({
     onMarked: marked,
     below: below(note),
+    previous: ifOpen(note, previous),
     note: liveOf(note, held),
     today,
     open: openId === note.id,

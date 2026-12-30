@@ -2,7 +2,7 @@
  * Сделанное дело — в учёт одним касанием (Р-119): что предложить записать.
  *
  * Память — сами блоки: категория и минуты берутся из прошлого блока того же
- * дела. Блок помнит, из какого дела записан, строками в `refs`, а название —
+ * дела; тот же прошлый раз подсказывают и у оценки (Р-151). Блок помнит, из какого дела записан, строками в `refs`, а название —
  * в `note`. Про заметки и план модуль не знает: дело приходит общим видом
  * `DoneThing`, его собирает экран.
  *
@@ -32,9 +32,10 @@ export type DoneThing = {
   day: DateStr | null
 }
 
-/** Ссылка блока на пункт плана и на запись о работе: вид записи — в начале строки (02-Архитектура). */
+/** Ссылка блока на пункт плана, на запись о работе и на вид работы: вид записи — в начале строки (02-Архитектура). */
 const PLAN_REF = 'note:'
 const WORK_REF = 'work:'
+const KIND_REF = 'workKind:'
 
 /** Ссылка на саму запись, время которой в блоке, — а не на повтор, вид работы или черновик. */
 function isOwnerRef(ref: string): boolean {
@@ -67,9 +68,9 @@ export type NewBlockOffer =
   | {
       kind: 'known'
       category: Category
-      /** Оценка, а без неё — сколько вышло в прошлый раз. */
+      /** Оценка, а без неё — сколько вышло в прошлый раз, все блоки того дела вместе (Р-151). */
       minutes: number
-      /** Сколько вышло в прошлый раз, если это не то же самое. У точных минут — всегда null: чужое время им ни к чему. */
+      /** Сколько вышло в прошлый раз, если это не то же самое и влезает в один блок. У точных минут — всегда null: чужое время им ни к чему. */
       previous: number | null
     }
   /** Прошлого раза нет: категорию выбирает человек. */
@@ -134,6 +135,38 @@ function previousOf(blocks: readonly TimeBlock[], thing: DoneThing): TimeBlock |
   )
 }
 
+/** Прошлый раз дела: сколько вышло и когда (Р-151). */
+export type PastTime = {
+  /** Всё время того дела вместе: пауза делит его на блоки. Дело на несколько дней бывает и больше суток. */
+  minutes: number
+  /** День последнего из блоков. */
+  date: DateStr
+  /** Блок, по которому прошлый раз узнан. */
+  block: TimeBlock
+}
+
+/**
+ * Прошлый раз того же дела — целиком, а не последний кусок. Чьи блоки одно дело,
+ * говорит ссылка на пункт плана; ссылки нет — блок сам по себе. Блоки самого
+ * дела не в счёт: сделанное до паузы — ещё не прошлый раз.
+ */
+export function pastTime(blocks: readonly TimeBlock[], thing: DoneThing): PastTime | null {
+  const others = blocks.filter((block) => !(block.refs ?? []).includes(thing.ref))
+  const block = previousOf(others, thing)
+  if (block === null) return null
+  const ref = block.refs?.find((each) => each.startsWith(PLAN_REF))
+  const whole = ref === undefined ? [block] : blocksOf(others, ref).filter((each) => isMinutes(each.minutes))
+  return { minutes: minutesOf(whole), date: (latest(whole) ?? block).date, block }
+}
+
+/**
+ * Прошлый раз для подсказки у оценки (Р-151). Тот же вид работы — не то же дело:
+ * объём другой, и для него есть прогноз. Остаётся тот же текст.
+ */
+export function pastForEstimate(blocks: readonly TimeBlock[], thing: DoneThing): PastTime | null {
+  return pastTime(blocks, thing.memory?.startsWith(KIND_REF) ? { ...thing, memory: null } : thing)
+}
+
 /**
  * Категория, в которую можно записать: сама, а удалённая с переносом — та,
  * куда перенесли (Р-22), по цепочке. Null — удалена совсем, в архиве или
@@ -182,12 +215,13 @@ function newBlockOffer(
   blocks: readonly TimeBlock[],
   categories: readonly Category[],
 ): NewBlockOffer {
-  const previous = previousOf(blocks, thing)
+  const past = pastTime(blocks, thing)
   const category = usualCategory(thing, blocks, categories)
-  if (previous && category) {
-    const minutes = estimateOf(thing) ?? previous.minutes
-    const another = !isExact(thing) && previous.minutes !== minutes
-    return { kind: 'known', category, minutes, previous: another ? previous.minutes : null }
+  if (past && category) {
+    // Больше суток в один блок не записать: тогда кнопки прошлого раза нет, а без оценки — минуты его блока.
+    const whole = isMinutes(past.minutes) ? past.minutes : null
+    const minutes = estimateOf(thing) ?? whole ?? past.block.minutes
+    return { kind: 'known', category, minutes, previous: isExact(thing) || whole === minutes ? null : whole }
   }
 
   const active = activeCategories(categories)

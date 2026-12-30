@@ -5,9 +5,11 @@
 
 import {
   formatDateLong,
+  formatDateLoose,
   formatPeriod,
   monthName,
   plural,
+  yearOf,
   type DateStr,
   type MonthStr,
   type Period,
@@ -170,6 +172,13 @@ export function recordLabel(name: string, minutes: number): string {
 /** Вторая кнопка — прошлый раз, когда он не равен оценке. */
 export function previousLabel(minutes: number): string {
   return `в прошлый раз ${formatMinutes(minutes)}`
+}
+
+/** Подсказка у оценки (Р-151): «в прошлый раз — 55 мин, 27.12». Не в этом году — день с годом. */
+export function pastTimeLine(minutes: number, date: DateStr, today: DateStr): string {
+  const full = formatDateLoose(date)
+  const day = yearOf(date) === yearOf(today) ? full.slice(0, 5) : full
+  return `в прошлый раз — ${formatMinutes(minutes)}, ${day}`
 }
 
 /** По этой категории за день записи время уже есть — вдруг записано таймером. */

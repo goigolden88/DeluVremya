@@ -13,12 +13,14 @@ import {
   minuteChoices,
   minutesByThing,
   minutesOf,
+  pastForEstimate,
   released,
   timeOffer,
   undone,
+  usualCategory,
   type DoneThing,
 } from './fromPlan.ts'
-import { keptManyLine, lastOnlyNote, otherButton, sameButton, sameLine } from './labels.ts'
+import { keptManyLine, lastOnlyNote, otherButton, pastTimeLine, sameButton, sameLine } from './labels.ts'
 import { blockFromDraft, DEFAULT_MINUTES } from './retro.ts'
 
 const AT = '2026-12-23T10:00:00.000Z'
@@ -204,6 +206,87 @@ describe('несколько блоков одного дела — Р-150', () 
     expect([...minutesByThing(paused)]).toEqual([['note:N2', 75], ['note:N1', 10]])
     expect([...minutesByThing(paused, { from: TODAY, to: TODAY })]).toEqual([['note:N2', 30], ['note:N1', 10]])
     expect([...minutesByThing(paused, { from: '2026-12-15', to: '2026-12-22' })]).toEqual([['note:N2', 45]])
+  })
+})
+
+describe('прошлый раз — Р-151', () => {
+  /** Прошлая пробежка с двумя паузами: 20 + 25 + 10. */
+  const past = [
+    block('1', { date: '2026-12-26', minutes: 20, note: 'Пробежка', refs: ['note:N1'] }),
+    block('2', { date: '2026-12-27', minutes: 25, note: 'Пробежка', refs: ['note:N1'], categoryId: 'reading' }),
+    block('3', { date: '2026-12-27', minutes: 10, note: 'Пробежка', refs: ['note:N1'] }),
+  ]
+  const seen = (blocks: readonly TimeBlock[], over: Partial<DoneThing> = {}) => {
+    const found = pastForEstimate(blocks, thing({ day: '2026-12-30', ...over }))
+    return found && [found.minutes, found.date]
+  }
+
+  it('дело с паузами — сумма всех его блоков и день последнего', () => {
+    expect(seen(past)).toEqual([55, '2026-12-27'])
+    // Дело переименовали на ходу — его блоки всё равно вместе.
+    expect(seen([{ ...past[0]!, note: 'Бег' }, past[1]!, past[2]!])).toEqual([55, '2026-12-27'])
+  })
+
+  it('прошлого раза нет — ничего; удалённый блок не в счёт', () => {
+    expect(seen([])).toBeNull()
+    expect(seen(past, { text: 'Плавание' })).toBeNull()
+    expect(seen([past[0]!, past[1]!, { ...past[2]!, deleted: true }])).toEqual([45, '2026-12-27'])
+    expect(seen(past.map((each) => ({ ...each, deleted: true })))).toBeNull()
+  })
+
+  it('свои блоки не в счёт: после паузы — о том, что было до этого дела; категорию «Начать» помнит и по своим', () => {
+    const own = block('4', { date: '2026-12-30', minutes: 30, note: 'Пробежка', refs: ['note:N2'], categoryId: 'reading' })
+    expect(seen([...past, own])).toEqual([55, '2026-12-27'])
+    expect(seen([own])).toBeNull()
+    expect(usualCategory(thing(), [...past, own], all)).toBe(reading)
+  })
+
+  it('повтор помнится и под другим названием, чужой — нет; дело на несколько дней — тоже с подсказкой', () => {
+    const repeated = past.map((each) => ({ ...each, note: 'Бег', refs: ['note:P:2026-12-27', 'repeat:P'] }))
+    expect(seen(repeated, { memory: 'repeat:P' })).toEqual([55, '2026-12-27'])
+    expect(seen(repeated, { memory: 'repeat:Q' })).toBeNull()
+    expect(seen(past, { day: null })).toEqual([55, '2026-12-27'])
+  })
+
+  it('тот же вид работы — не то же дело: только тот же текст', () => {
+    const KIND = 'workKind:K'
+    const short = block('1', { minutes: 5, note: 'Статья, 50 знаков', refs: ['note:N1', KIND] })
+    const same = block('0', { minutes: 95, note: 'статья,  3 000 знаков', refs: ['work:W', KIND] })
+    const deal = { memory: KIND, text: 'Статья, 3 000 знаков' }
+    expect(seen([short], deal)).toBeNull()
+    expect(seen([short, same], deal)).toEqual([95, '2026-12-20'])
+  })
+
+  it('блок, записанный руками с тем же текстом, — сам по себе', () => {
+    const byHand = [
+      block('8', { date: '2026-12-28', minutes: 40, note: ' ПРОБЕЖКА ' }),
+      block('9', { date: '2026-12-28', minutes: 35, note: 'Пробежка' }),
+    ]
+    expect(seen([...past, ...byHand])).toEqual([35, '2026-12-28'])
+  })
+
+  it('два таких дела в один день — позднее по записи, без минут соседнего', () => {
+    const other = block('5', { date: '2026-12-27', minutes: 15, note: 'Пробежка', refs: ['note:N0'] })
+    expect(seen([other, ...past])).toEqual([15, '2026-12-27'])
+    expect(seen([{ ...other, id: '0' }, ...past])).toEqual([55, '2026-12-27'])
+  })
+
+  it('после галочки — та же сумма: и кнопкой рядом с оценкой, и вместо неё; категория — последнего блока', () => {
+    expect(timeOffer(thing(), past, all)).toEqual({ kind: 'known', category: sport, minutes: 30, previous: 55 })
+    expect(timeOffer(thing({ minutes: null }), past, all)).toMatchObject({ minutes: 55, previous: null })
+    expect(timeOffer(thing({ minutes: 55 }), past, all)).toMatchObject({ minutes: 55, previous: null })
+  })
+
+  it('прошлый раз длиннее суток — подсказка есть, а одним блоком он не предлагается', () => {
+    const long = past.map((each) => ({ ...each, minutes: 600 }))
+    expect(seen(long)).toEqual([1800, '2026-12-27'])
+    expect(timeOffer(thing(), long, all)).toMatchObject({ minutes: 30, previous: null })
+    expect(timeOffer(thing({ minutes: null }), long, all)).toMatchObject({ minutes: 600, previous: null })
+  })
+
+  it('слова: день без года, а не в этом году — с годом', () => {
+    expect(pastTimeLine(55, '2026-12-27', '2026-12-30')).toBe('в прошлый раз — 55 мин, 27.12')
+    expect(pastTimeLine(90, '2025-12-27', '2026-01-02')).toBe('в прошлый раз — 1 ч 30 мин, 27.12.2025')
   })
 })
 

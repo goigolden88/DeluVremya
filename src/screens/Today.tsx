@@ -19,6 +19,7 @@ import { StuckQuestion } from '../modules/notes/Stuck.tsx'
 import { windowLeft } from '../modules/time/day.ts'
 import { DoneToTime } from '../modules/time/DoneToTime.tsx'
 import { MeasureCard, MeasureLine } from '../modules/time/Measure.tsx'
+import { PreviousTime } from '../modules/time/PreviousTime.tsx'
 import { dayWindow } from '../modules/time/sleep.ts'
 import { useSleep } from '../modules/time/useSleep.ts'
 import { SpecialToday } from '../modules/time/Special.tsx'
@@ -53,7 +54,8 @@ const MINUTE = 60 * 1000
  * Здесь встречаются два модуля: план — заметок, окно дня — учёта. Друг
  * о друге они не знают, остаток окна передаёт в план этот экран (Р-35),
  * он же ставит под отмеченный пункт запись времени (Р-119), а у открытых —
- * «Начать» и над планом строку идущего дела (Р-149).
+ * «Начать» и над планом строку идущего дела (Р-149), в карточке у оценки —
+ * сколько вышло в прошлый раз (Р-151).
  */
 export function Today() {
   const first = useFirstRun(OWN_STORES)
@@ -148,6 +150,7 @@ export function Today() {
           />
         )}
         start={(note) => <StartThing key={`start:${note.id}`}session={timed} thing={doneThing(note, day)} />}
+        previous={(note) => <PreviousTime thing={doneThing(note, day)} />}
       />
 
       {/* Раз в неделю — про одно застрявшее (Р-128). Зовёт обзор — молчит: в нём то же самое. */}

@@ -237,6 +237,8 @@ type RowProps = {
   below?: ReactNode
   /** «Начать» (Р-149): у главного — под строкой, у прочих — первой в карточке. */
   start?: ReactNode
+  /** Подсказка у кнопок оценки в карточке: сколько вышло в прошлый раз (Р-151). */
+  previous?: ReactNode
 }
 
 /**
@@ -265,6 +267,7 @@ export function PlanRow({
   onMarked,
   below,
   start,
+  previous,
 }: RowProps) {
   const done = note.status === 'done'
   const name = shortText(note.text)
@@ -363,6 +366,7 @@ export function PlanRow({
             onError={onError}
             onMarked={onMarked}
             start={main ? undefined : start}
+            previous={previous}
           />
         </Card>
       )}
@@ -391,6 +395,7 @@ export function PlanCard({
   onRelink,
   actions,
   start,
+  previous,
 }: {
   note: Note
   today: DateStr
@@ -412,6 +417,8 @@ export function PlanCard({
   actions?: ReactNode
   /** «Начать» — у пункта сегодняшнего плана (Р-149); у экранов замысла и списка её нет. */
   start?: ReactNode
+  /** Сколько вышло в прошлый раз (Р-151) — только на «Сегодня»: день планируют там. */
+  previous?: ReactNode
 }) {
   const text = useNoteText(note, { onError, onGone: onClose })
   const [estimate, setEstimate] = useState('')
@@ -486,6 +493,8 @@ export function PlanCard({
           </button>
         ))}
       </div>
+      {/* Под кнопками, а не над: строка встаёт, когда прочитан учёт, и кнопки под пальцем не сдвигает. */}
+      {previous}
       <form
         className="row"
         noValidate
