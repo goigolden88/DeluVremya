@@ -344,6 +344,9 @@ describe('планы от ИИ — Р-147', () => {
     expect(stands({ every: 'days', step: 3, from: '2026-09-14' }, third)).toBe(false)
     expect(stands({ every: 'days', step: 3, from: TODAY }, third)).toBe(true)
     expect(stands({ every: 'days', step: 3 }, third)).toBe(false)
+    // И без "from" конец сверяется тем же правилом: живой без конца уже стоит во все дни.
+    expect(stands({ every: 'days', until: '2026-09-20' }, { ...everyDay, until: undefined })).toBe(false)
+    expect(stands({ every: 'days' }, everyDay)).toBe(true)
   })
 
   it('день дальше года — в сводке с годом: ошибку ИИ видно', () => {
