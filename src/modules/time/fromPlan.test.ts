@@ -5,17 +5,20 @@ import {
   alreadyOn,
   blockFromThing,
   blockOf,
+  blocksOf,
   canLink,
   isShared,
   joined,
   linked,
   minuteChoices,
+  minutesByThing,
+  minutesOf,
   released,
   timeOffer,
   undone,
   type DoneThing,
 } from './fromPlan.ts'
-import { otherButton, sameButton, sameLine } from './labels.ts'
+import { keptManyLine, lastOnlyNote, otherButton, sameButton, sameLine } from './labels.ts'
 import { blockFromDraft, DEFAULT_MINUTES } from './retro.ts'
 
 const AT = '2026-12-23T10:00:00.000Z'
@@ -171,6 +174,36 @@ describe('запись', () => {
       category: sport,
       minutes: 30,
     })
+  })
+})
+
+describe('несколько блоков одного дела — Р-150', () => {
+  const paused = [
+    block('1', { date: '2026-12-22', minutes: 45, refs: ['note:N2'] }),
+    block('2', { date: TODAY, minutes: 30, refs: ['note:N2', 'repeat:P'] }),
+    block('3', { date: TODAY, minutes: 20, refs: ['note:N2'], deleted: true }),
+    block('4', { date: TODAY, minutes: 10, refs: ['note:N1', 'repeat:P'] }),
+    block('5', { date: TODAY, minutes: 5, refs: ['work:W'] }),
+    block('6', { date: TODAY, minutes: 5 }),
+  ]
+
+  it('под снятой галочкой — сумма, а снимается последний; удалённый и чужие не в счёт', () => {
+    const own = blocksOf(paused, 'note:N2')
+    expect(own.map((each) => each.id)).toEqual(['1', '2'])
+    expect(blockOf(paused, 'note:N2')?.id).toBe('2')
+    expect(keptManyLine(minutesOf(own), own.length, 30, false)).toBe(
+      'В учёте осталось 1 ч 15 мин, 2 блока. «Убрать» снимет только последний, 30 мин',
+    )
+    expect(keptManyLine(75, 2, 30, true)).toBe(
+      'В учёте осталось 1 ч 15 мин, 2 блока. «Убрать» отвяжет только последний, 30 мин: это время и записи о работе',
+    )
+    expect(lastOnlyNote(5)).toBe('всего 5 блоков, «Отменить» снимет только последний')
+  })
+
+  it('минуты — по делам плана, за всё время или по дню блока, вместе с краями', () => {
+    expect([...minutesByThing(paused)]).toEqual([['note:N2', 75], ['note:N1', 10]])
+    expect([...minutesByThing(paused, { from: TODAY, to: TODAY })]).toEqual([['note:N2', 30], ['note:N1', 10]])
+    expect([...minutesByThing(paused, { from: '2026-12-15', to: '2026-12-22' })]).toEqual([['note:N2', 45]])
   })
 })
 

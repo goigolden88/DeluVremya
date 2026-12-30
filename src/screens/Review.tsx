@@ -14,6 +14,7 @@ import { PeriodTime } from '../modules/time/Period.tsx'
 import { shiftTableNote } from '../modules/time/shifts.ts'
 import { FirstShift, Shifts, useShifts } from '../modules/time/Shifts.tsx'
 import { useMeasure } from '../modules/time/useMeasure.ts'
+import { useSpent } from '../modules/time/useSpent.ts'
 import { WeekNorms } from '../modules/time/Week.tsx'
 import { WeekdayPattern } from '../modules/time/Weekdays.tsx'
 import { quoted } from '../ui/screenNames.ts'
@@ -57,6 +58,7 @@ export function Review() {
   const thresholds = useThresholds()
   const notes = useNotes()
   const shifts = useShifts('week', week, today)
+  const spent = useSpent(weekPeriod(week))
   /** С какого момента идёт обзор — чтобы сказать, сколько он занял. */
   const opened = useRef(Date.now())
   const [text, setText] = useState('')
@@ -186,7 +188,14 @@ export function Review() {
         <WeekNorms week={week} today={today} />
       </section>
 
-      <GoalsPeriod period={weekPeriod(week)} span="неделю" today={today} still live={isRecentWeek(week, today)} />
+      <GoalsPeriod
+        period={weekPeriod(week)}
+        span="неделю"
+        today={today}
+        spent={spent}
+        still
+        live={isRecentWeek(week, today)}
+      />
 
       <section className="block">
         <h2>Висяки и замыслы</h2>

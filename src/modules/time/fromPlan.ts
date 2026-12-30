@@ -12,7 +12,7 @@
  * Чистые функции, без React и без базы (02-Код, «Структура кода»).
  */
 
-import type { DateStr } from '../../shared/core/dates.ts'
+import { inPeriod, type DateStr, type Period } from '../../shared/core/dates.ts'
 import { normalize } from '../../shared/core/feed.ts'
 import type { Category, Preset, TimeBlock } from '../../app/model.ts'
 import { activeCategories, isMinutes, presetsOf, type PresetLine } from './categories.ts'
@@ -77,9 +77,35 @@ export type NewBlockOffer =
   /** Выбирать не из чего. */
   | { kind: 'no-categories' }
 
-/** Живой блок, записанный из этого дела. Блоков два — с двух устройств — поздний. */
+/** Живые блоки, записанные из этого дела: пауза даёт несколько (Р-149). */
+export function blocksOf(blocks: readonly TimeBlock[], ref: string): TimeBlock[] {
+  return blocks.filter((block) => !block.deleted && (block.refs ?? []).includes(ref))
+}
+
+/** Живой блок, записанный из этого дела. Блоков несколько — поздний. */
 export function blockOf(blocks: readonly TimeBlock[], ref: string): TimeBlock | null {
-  return latest(blocks.filter((block) => !block.deleted && (block.refs ?? []).includes(ref)))
+  return latest(blocksOf(blocks, ref))
+}
+
+/** Сколько в блоках вместе. */
+export const minutesOf =(blocks: readonly TimeBlock[]): number =>
+  blocks.reduce((sum, block) => sum + block.minutes, 0)
+
+/**
+ * Сколько минут записано из каждого дела плана, по его ссылке (Р-150): все блоки
+ * дела вместе. `period` — только блоки этих дней, null — за всё время. Блок, общий
+ * с записью о работе, — один раз; фоновое — не время дела. Чьи это дела, модуль
+ * не знает: замыслы сводит экран.
+ */
+export function minutesByThing(blocks: readonly TimeBlock[], period: Period | null = null): Map<string, number> {
+  const minutes = new Map<string, number>()
+  for (const block of blocks) {
+    if (block.deleted || (period !== null && !inPeriod(block.date, period))) continue
+    for (const ref of new Set(block.refs)) {
+      if (ref.startsWith(PLAN_REF)) minutes.set(ref, (minutes.get(ref) ?? 0) + block.minutes)
+    }
+  }
+  return minutes
 }
 
 /** Последний по дню, внутри дня — по `id`: ULID сортируется по времени создания. */

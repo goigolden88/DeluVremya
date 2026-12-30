@@ -21,6 +21,7 @@ import {
   type GoalReply,
   type GoalSlot,
 } from '../modules/notes/goal.ts'
+import { goalTime } from '../modules/notes/goalPeriod.ts'
 import { GoalRepeat, GoalRow } from '../modules/notes/GoalRow.tsx'
 import { liveOf, placed, useHeldNote } from '../modules/notes/heldNote.ts'
 import {
@@ -31,6 +32,7 @@ import {
   markDone,
   queryWords,
   reopen,
+  tasksOfGoal,
   withGoal,
   withKind,
 } from '../modules/notes/inbox.ts'
@@ -46,11 +48,13 @@ import {
   reachedLine,
   shortText,
   SOMEDAY_TITLE,
+  unbroken,
 } from '../modules/notes/labels.ts'
 import { noteAnchor, NoteLinks } from '../modules/notes/NoteItem.tsx'
 import { NoteText, useNoteText } from '../modules/notes/NoteText.tsx'
 import { fromSomeday } from '../modules/notes/review.ts'
 import { useNotes } from '../modules/notes/useNotes.ts'
+import { useSpent } from '../modules/time/useSpent.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
 import { askToLeave, differs } from '../shared/ui/leave.ts'
 import { useUnsaved } from '../shared/ui/useUnsaved.ts'
@@ -137,6 +141,8 @@ function GoalScreen({ id }: { id: string }) {
 
   /** Наблюдения недели: в неразобранное они не возвращаются (Р-106). */
   const { reviews } = useReviews()
+  /** Время, записанное из дел, — за всё время (Р-150). Читается — строка пока без него. */
+  const spent = useSpent()
   /** Замысел удаляют или делают делом: пока экран не сменился, «не найден» не мелькает. `to` — куда уйти, уже записано. */
   const [leaving, setLeaving] = useState<{ to: string | null } | null>(null)
   const navigate = useNavigate()
@@ -174,7 +180,7 @@ function GoalScreen({ id }: { id: string }) {
   const goals = goalsOf(all)
   /** Что ляжет в неразобранное без замысла; у достигнутого — уже там. */
   const freed = freedOf(freedByGoal(goalId, all, observedIds(reviews ?? [])))
-  const meta =[progressText(goalProgress(goalId, all))]
+  const meta = [progressText(goalProgress(goalId, all), spent && goalTime(tasksOfGoal(goalId, all), spent))]
   if (!active) meta.unshift(goal.doneOn ? `достигнут ${feedDateText(goal.doneOn)}` : 'достигнут')
 
   const shownReply = reply && replyStands(reply, all.find((note) => note.id === reply.after.id), goalId) ? reply : null
@@ -469,7 +475,7 @@ function GoalScreen({ id }: { id: string }) {
             Написать, зачем
           </button>
         )}
-        <p className="muted">{meta.join(' · ')}</p>
+        <p className="muted">{unbroken(meta.join(' · '))}</p>
       </header>
 
       <section className="block">
