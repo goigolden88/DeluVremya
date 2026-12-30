@@ -129,7 +129,8 @@ export function Today() {
         under={(note, { apart, onClose }) =>
           timed.owns(noteRef(note.id)) ? null : (
             <DoneToTime
-              key={note.id}
+              // Не голый id: у главного дела рядом «Начать», и на одинаковых ключах строки копились бы.
+              key={`time:${note.id}`}
               thing={doneThing(note, day)}
               done={note.status === 'done'}
               title={apart ? shortText(note.text) : undefined}
@@ -146,7 +147,7 @@ export function Today() {
             }}
           />
         )}
-        start={(note) => <StartThing key={note.id} session={timed} thing={doneThing(note, day)} />}
+        start={(note) => <StartThing key={`start:${note.id}`}session={timed} thing={doneThing(note, day)} />}
       />
 
       {/* Раз в неделю — про одно застрявшее (Р-128). Зовёт обзор — молчит: в нём то же самое. */}

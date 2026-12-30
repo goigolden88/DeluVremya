@@ -3174,20 +3174,22 @@ async function timedThingScenario() {
   await go('/help')
   await go('/')
   await waitFor(row(MAIN), 5000)
+  // Все строки, а не первая: рядом «Начать» главного, и строки однажды копились.
+  const underMain = () => run(`[...(${row(MAIN)}?.querySelectorAll('.done-time') ?? [])].map((el) => el.innerText.replace(/\\s+/g, ' ')).join(' | ')`)
   const toggled = async () => {
     await sleep(600)
     await act(`const row = ${row(MAIN)}; row?.querySelector('.check-btn')?.click()`)
     await sleep(700)
-    return run(`(${row(MAIN)}?.querySelector('.done-time')?.innerText ?? '').replace(/\\s+/g, ' ')`)
+    return underMain()
   }
   const [unticked, tickedAgain, untickedAgain] = [await toggled(), await toggled(), await toggled()]
   await press('.done-time button', 'Убрать')
   await sleep(700)
-  const one = await run(`(${row(MAIN)}?.querySelector('.done-time')?.innerText ?? '').replace(/\\s+/g, ' ')`)
+  const one = await underMain()
   const rest = (await blocks()).filter((each) => each.note === MAIN)
   check(
     'у дела два блока: без галочки — сумма, «Убрать» и «Отменить» — про последний, и это сказано; остался один — как раньше — Р-150',
-    has(unticked, 'В учёте осталось 42 мин, 2 блока. «Убрать» снимет только последний, 2 мин') && untickedAgain === unticked &&
+    unticked === 'В учёте осталось 42 мин, 2 блока. «Убрать» снимет только последний, 2 мин Убрать' && untickedAgain === unticked &&
       has(tickedAgain,'Записано: Прогон-работа, 2 мин — всего 2 блока, «Отменить» снимет только последний') &&
       one === 'В учёте осталось 40 мин Убрать' && rest.length === 1 && rest[0].id === 'timed-old',
     `«${unticked}»; «${tickedAgain}»; «${one}»; блоков ${rest.length}`,
