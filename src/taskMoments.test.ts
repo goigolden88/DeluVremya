@@ -110,7 +110,9 @@ function phone(notes: Note[], asks: (day: DateStr) => boolean = () => false) {
   /** Наступил час: что показано — «заголовок | текст», тихая строка — «—». */
   async function ringAt(now: Date): Promise<string[]> {
     vi.setSystemTime(now)
-    const due = alarms.filter((alarm) => alarm.at <= now.getTime())
+    // Как `pickDue` клиента: наступившее, а нет его — то, до чего отстали часы телефона.
+    const passed = alarms.filter((alarm) => alarm.at <= now.getTime())
+    const due = passed.length > 0 ? passed : alarms.filter((alarm) => alarm.at <= now.getTime() + 2 * 60_000)
     const shown: string[] = []
     for (const alarm of due) {
       const notice = await reminders.ring.notice(alarm.topic, alarm)
@@ -306,6 +308,80 @@ describe('несколько часов в день', () => {
     vi.setSystemTime(at(9, 1))
     expect(await own.plan()).toEqual(['23 09:00'])
     expect(await own.ringAt(at(9, 2))).toEqual(['Утро | Напоминание на 09:00'])
+  })
+})
+
+// Ядро по звонку отмечает прозвеневшим и то, что наступит в ближайшие две минуты.
+describe('часы почти рядом', () => {
+  it('15:00 и 15:01 — первый звонок называет оба, второй раз не звонит ни один', async () => {
+    const own = phone([task('Чай', '15:00'), task('Почта', '15:01')])
+    expect(await own.plan()).toEqual(['23 15:00', '23 15:01'])
+    expect(await own.ringAt(at(15))).toEqual(['2 дела | 15:00 — Чай\n15:01 — Почта'])
+    expect(await own.plan()).toEqual([])
+    expect(await own.ringAt(at(15, 1))).toEqual([])
+    expect(await own.plan()).toEqual([])
+  })
+
+  it('разница в три минуты — два звонка, каждый в свой час', async () => {
+    const own = phone([task('Чай', '15:00'), task('Почта', '15:03')])
+    await own.plan()
+    expect(await own.ringAt(at(15))).toEqual(['Чай | Напоминание на 15:00'])
+    expect(await own.ringAt(at(15, 3))).toEqual(['Почта | Напоминание на 15:03'])
+  })
+
+  it('звонок опоздал и пришёл перед самым следующим часом — тот не теряется', async () => {
+    const own = phone([task('Чай', '15:00'), task('Почта', '15:10')])
+    await own.plan()
+    expect(await own.ringAt(at(15, 8))).toEqual(['2 дела | 15:00 — Чай\n15:10 — Почта'])
+    expect(await own.ringAt(at(15, 10))).toEqual([])
+  })
+
+  it('наступили два часа, третий рядом — каждое дело названо один раз', async () => {
+    const own = phone([task('Чай', '15:00'), task('Почта', '15:01'), task('Кошка', '15:03')])
+    await own.plan()
+    const shown = (await own.ringAt(at(15, 1))).join('\n')
+    for (const name of ['Чай', 'Почта', 'Кошка']) expect(shown.split(name)).toHaveLength(2)
+    expect(await own.ringAt(at(15, 3))).toEqual([])
+  })
+
+  it('часы телефона отстают — оба названы, каждое один раз', async () => {
+    const own = phone([task('Чай', '15:00'), task('Почта', '15:01')])
+    await own.plan()
+    expect(await own.ringAt(at(14, 59))).toEqual(['Чай | Напоминание на 15:00', 'Почта | Напоминание на 15:01'])
+    expect(await own.ringAt(at(15, 1))).toEqual([])
+  })
+
+  it('одно из двух сделано, пока звонок шёл, — названо только другое', async () => {
+    const tea = task('Чай', '15:00')
+    const mail = task('Почта', '15:01')
+    const done = (note: Note): Note => ({ ...note, status: 'done', doneOn: TODAY })
+    const first = phone([tea, mail])
+    await first.plan()
+    first.world.notes = [done(tea), mail]
+    expect(await first.ringAt(at(15))).toEqual(['Почта | Напоминание на 15:01'])
+
+    vi.setSystemTime(at(8))
+    const second = phone([tea, mail])
+    await second.plan()
+    second.world.notes = [tea, withPlan(mail, '2026-12-24')]
+    expect(await second.ringAt(at(15))).toEqual(['Чай | Напоминание на 15:00'])
+    expect(await second.plan()).toEqual(['24 15:01'])
+  })
+
+  it('часы по разные стороны полуночи — названы оба', async () => {
+    const own = phone([task('Чай', '23:59'), task('Почта', '00:00', { plannedFor: '2026-12-24' })])
+    await own.plan()
+    expect(await own.ringAt(at(23, 59))).toEqual(['2 дела | 23:59 — Чай\n24.12, 00:00 — Почта'])
+    expect(await own.ringAt(at(0, 0, '2026-12-24'))).toEqual([])
+  })
+
+  it('выключатель сняли и вернули: непрозвеневший утренний час соседей не крадёт', async () => {
+    const own = phone([task('Утро', '09:00'), task('Чай', '15:00'), task('Почта', '15:01')])
+    const shown = withTaskSwitch(own.bell)
+    await shown.savePrefs({ off: ['t3'] })
+    vi.setSystemTime(at(10))
+    await shown.savePrefs({ off: [] })
+    expect(await own.ringAt(at(15))).toEqual(['2 дела | 15:00 — Чай\n15:01 — Почта'])
   })
 })
 

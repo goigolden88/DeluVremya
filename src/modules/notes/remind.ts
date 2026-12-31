@@ -171,22 +171,38 @@ export function planMoments(
 /** Дела, о которых говорит пришедший звонок. */
 export type RungCall = HourCall & { day: DateStr }
 
+/** Будильник плана, как его хранит ядро. */
+export type PlannedAlarm = { id: string; topic: string; at: number }
+
 /**
  * Что назвать по теме — по нынешним записям. Пусто — повода уже нет: сделано,
  * удалено, отложено, перенесено. Вчерашний час, дождавшийся конца тихих часов,
  * назван вместе с сегодняшним: пуш у темы один.
+ *
+ * По звонку ядро отмечает прозвеневшим и всё, что наступит за `EARLY`, хотя
+ * тему такого часа не спросит: своего звонка у него уже не будет. Поэтому его
+ * называет самый ранний из наступивших — один, чтобы дело не прозвучало дважды.
+ * Не наступил ни один (часы телефона отстали) — ядро спросит каждую тему само.
  */
 export function ringingCalls(
   notes: readonly Note[],
-  { topic, slots, rung, now }: { topic: string; slots: Slots; rung: Rung; now: Date },
+  { topic, slots, rung, alarms, now }: { topic: string; slots: Slots; rung: Rung; alarms: readonly PlannedAlarm[]; now: Date },
 ): RungCall[] {
   const book = callBook(notes)
   const today = toDateStr(now)
-  return Array.from({ length: PAST_DAYS + 1 }, (_, i) => addDays(today, i - PAST_DAYS)).flatMap((day) => {
-    if ((rung[alarmId(topic, day)] ?? Infinity) < now.getTime() - AGAIN) return []
+  const hours = new Set(Object.entries(slots).flatMap(([day, own]) => Object.values(own).map((each) => alarmId(each, day))))
+  const [first] = alarms
+    .filter(({ id, at }) => hours.has(id) && !(id in rung) && at <= now.getTime())
+    .sort((a, b) => a.at - b.at)
+  const speaksForNext = first?.topic === topic
+  // Завтра — тоже: час сразу после полуночи рядом с последним часом дня.
+  return Array.from({ length: PAST_DAYS + 2 }, (_, i) => addDays(today, i - PAST_DAYS)).flatMap((day) => {
     const due = Object.entries(slots[day] ?? {}).filter(([time, own]) => {
       const at = atTime(day, time).getTime()
-      return own === topic && at <= now.getTime() + EARLY && at > now.getTime() - LIFE
+      if (at > now.getTime() + EARLY || at <= now.getTime() - LIFE) return false
+      const rang = rung[alarmId(own, day)]
+      if (own === topic) return (rang ?? Infinity) >= now.getTime() - AGAIN
+      return speaksForNext && at > now.getTime() && rang === undefined
     })
     return book(day)
       .filter(({ time }) => due.some(([each]) => each === time))
