@@ -14,6 +14,8 @@ import {
   deleteConfirm,
   durationText,
   estimateFactText,
+  futureDayText,
+  futureLoadText,
   mainFactText,
   monthHeading,
   offPlanMeta,
@@ -166,6 +168,16 @@ describe('«Впереди» — Р-121', () => {
     expect(aheadLoadText(load(30, 1, 1, 1))).toBe('1 дело · 30 мин · 1 дело на период')
     expect(aheadLoadText(load(0, 0, 0, 2))).toBe('2 дела на период')
     expect(aheadLoadText(load(0, 0, 0))).toBe('свободно')
+  })
+
+  it('будущий день: дата, день недели и через сколько; пустой — «Свободно» — Р-155', () => {
+    expect(futureDayText('2027-01-07', '2026-12-31')).toBe('7 января 2027, чт · через 7 дней')
+    expect(futureDayText('2027-01-02', '2026-12-31')).toBe('2 января 2027, сб · через 2 дня')
+    expect(futureDayText('2027-01-01', '2026-12-31')).toBe('1 января 2027, пт · завтра')
+    // Полночь наступила, а на дне набрано: он уже сегодняшний.
+    expect(futureDayText('2027-01-01', '2027-01-01')).toBe('1 января 2027, пт · сегодня')
+    expect(futureLoadText(load(0, 0, 0))).toBe('Свободно')
+    expect(futureLoadText(load(30, 1, 1))).toBe('1 дело · 30 мин')
   })
 
   it('свёрнутый блок называет ближайшее; пустой — «свободно»', () => {

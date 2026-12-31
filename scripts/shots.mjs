@@ -179,7 +179,11 @@ const SCREENS = [
   { name: 'done-old', route: '/review?week=2026-09-07', donePeriod: 'old' },
   { name: 'done-month', route: '/month?m=2026-10', donePeriod: 'month' },
   // «Впереди» (Р-121): свои дела на неделю — потому последним, см. `aheadScreen`.
-  { name: 'today-ahead', route: '/', ahead: true },
+  { name: 'today-ahead', route: '/', ahead: 'week' },
+  // Будущий день целиком (Р-155): с делами и повторами, с открытой карточкой, свободный, см. `futureScreen`.
+  { name: 'today-future', route: '/?day=2026-10-19', ahead: 'day' },
+  { name: 'today-future-card', route: '/?day=2026-10-19', ahead: 'card' },
+  { name: 'today-future-free', route: '/?day=2026-12-02', ahead: 'free' },
   // «Что изменилось» (Р-122): свой учёт за два месяца и воскресные часы —
   // потому после всех, см. `shiftsScreen`.
   { name: 'shifts-today', route: '/', shifts: ['Обзор недели ждёт', 'Профессиональная переподготовка — 11 ч 5 мин, было 21 ч 35 мин'] },
@@ -2354,7 +2358,7 @@ async function donePeriodScreen({ name, route, donePeriod: state }) {
  * У дела, повтора и ежедневного — час напоминания (Р-154).
  * Сверх общего замера — высота под палец.
  */
-async function aheadScreen({ name, route }) {
+async function aheadScreen({ name, route, ahead }) {
   place = name
   await resize(WIDTHS[1])
   const task = (id, text, plannedFor, more = {}) => ({
@@ -2369,6 +2373,12 @@ async function aheadScreen({ name, route }) {
     task('01SHOTSA6', 'Почта', null, { estMin: 45, remindAt: '20:00', repeat: { from: '2026-10-16', every: 'days', step: 1 } }),
     task('01SHOTSA7', 'Планёрка', null, { remindAt: '11:15', repeat: { from: '2026-10-16', every: 'week', weekdays: [2] } }),
     task('01SHOTSWEEKLY:2026-10-15', 'Полить цветы', '2026-10-19', { refs: ['repeat:01SHOTSWEEKLY'] }),
+    ...(ahead === 'week' ? [] : [1, 2, 3].map((number) =>
+      task(`01SHOTSB${number}`, `Покормить кошку · ${number} из 3`, null, { estMin: 5, repeat: { from: '2026-10-16', until: '2026-10-31', every: 'days', step: 1 } }))),
+    ...(ahead === 'free' ? [
+      task('01SHOTSDAILY', 'Зарядка и растяжка перед завтраком', null, { repeat: { from: '2026-10-01', until: '2026-11-30', every: 'days', step: 1 } }),
+      task('01SHOTSA6', 'Почта', null, { repeat: { from: '2026-10-16', until: '2026-11-30', every: 'days', step: 1 } }),
+    ] : []),
   ]
   await run(`new Promise((done, fail) => {
     const request = indexedDB.open('deluvremya-demo')
@@ -2382,6 +2392,7 @@ async function aheadScreen({ name, route }) {
   })`)
   await go('/help')
   await go(route)
+  if (ahead !== 'week') return futureScreen({ name, route, ahead })
   await run(`[...document.querySelectorAll('.fold__btn')].forEach((el) => {
     if ((el.textContent.trim() === 'Впереди') !== (el.getAttribute('aria-expanded') === 'true')) el.click()
   })`)
@@ -2399,6 +2410,28 @@ async function aheadScreen({ name, route }) {
   if (monday.split('Полить цветы').length !== 3) problem('в понедельнике «Полить цветы» не двумя строками')
   await pass(name, 'open')
   await touchable(name, '.ahead__day button, .ahead__day a, .ahead__day input, .ahead__daily a')
+}
+
+/**
+ * Будущий день на «Сегодня» (Р-155) — на записях `aheadScreen`. `day` — понедельник: дела,
+ * дело на период, повторы и ежедневные, корм три раза в день; `card` — он же с карточкой
+ * дела; `free` — день, когда всё кончилось. Высота под палец — и у стрелок шапки.
+ */
+async function futureScreen({ name, route, ahead }) {
+  const text = async () => run(`document.querySelector('#root').innerText.replace(/\\u00A0/g, ' ')`)
+  const expected = {
+    day: ['19 октября 2026, пн · через 4 дня', 'К сегодня', 'на период', 'Почта', 'напомнить в 20:00', 'Покормить кошку · 1 из 3', 'Покормить кошку · 3 из 3', '19.10–21.10'],
+    card: ['На завтра', 'Убрать из плана', 'Удалить'],
+    free: ['2 декабря 2026, ср · через 48 дней', 'К сегодня', 'Свободно'],
+  }[ahead]
+  if (ahead === 'card') await press('.plan-item__text', 'Собрать отчёт за квартал')
+  const seen = await text()
+  for (const part of expected) if (!seen.includes(part)) problem(`нет «${part}»`)
+  for (const part of ['Учёт времени', 'С прошлых дней', 'Дальше по замыслам', 'Впереди']) if (seen.includes(part)) problem(`лишнее «${part}»`)
+  await pass(name, 'open')
+  await touchable(name, '.day-nav button, .day-nav input, .day-nav__back, .plan-future .plan-item__row button, .plan-future .plan-item__text, .ahead__add input, .ahead__add button')
+  const narrow = await run(`[...document.querySelectorAll('.day-nav .icon-btn')].filter((el) => el.offsetWidth < ${TOUCH}).length`)
+  if (narrow > 0) problem(`стрелка уже ${TOUCH} px — ${narrow}`)
 }
 
 /** Воскресенье той же недели: обзор ждёт, и вывод уже есть. */

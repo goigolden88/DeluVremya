@@ -315,6 +315,32 @@ export function weekAhead(notes: readonly Note[], today: DateStr): WeekAhead {
   }
 }
 
+// ─── Будущий день целиком (Р-155) ──────────────────────────────────────────
+
+export type FuturePlan = {
+  /** Открытые дела дня по порядку, с делами на период, который на него приходится. */
+  open: Note[]
+  /** Сделанные заранее. */
+  done: Note[]
+  /** Повторы, которые выпадут, — все, и ежедневные: пункты только для показа, в базе их нет. */
+  repeats: Note[]
+  /** Сколько намечено: открытые дела и повторы — те же, что строками. */
+  load: PlanLoad
+}
+
+/**
+ * План будущего дня целиком — каким он встанет в свой день. В отличие от
+ * `weekAhead`, ежедневные повторы здесь строками и в счёте. `notes` — вместе
+ * с удалёнными: удалённый пункт этого дня сам не вернётся.
+ */
+export function futurePlan(notes: readonly Note[], day: DateStr): FuturePlan {
+  const { all } = dayPlan(notes, day)
+  const open = all.filter((note) => note.status === 'open')
+  // Через `dayPlan` — порядок тот же, что в сам день: «1 из 3» раньше «2 из 3».
+  const repeats = dayPlan(dueOccurrences(notes, day), day).all
+  return { open, done: all.filter((note) => note.status === 'done'), repeats, load: planLoad([...open, ...repeats]) }
+}
+
 // ─── Правки ────────────────────────────────────────────────────────────────
 
 /**

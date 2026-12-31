@@ -617,6 +617,22 @@ export function aheadLoadText(load: PlanLoad): string {
   return parts.length > 0 ? parts.join(' · ') : FREE
 }
 
+/** Под датой будущего дня (Р-155): «7 января 2027, чт · через 7 дней»; завтрашний — «· завтра». */
+export function futureDayText(day: DateStr, today: DateStr): string {
+  const away = daysBetween(today, day)
+  const when = away > 1 ? `через ${days(away)}` : dayText(day, today)
+  return `${formatDateLong(day)}, ${WEEKDAY_NAMES[weekdayOf(day) - 1] ?? ''} · ${when}`
+}
+
+/** Над пунктами будущего дня: как у дня «Впереди», но с начала строки. */
+export function futureLoadText(load: PlanLoad): string {
+  const text = aheadLoadText(load)
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
+/** С будущего дня — обратно. */
+export const TO_TODAY = 'К сегодня'
+
 /**
  * Итог блока «Впереди» — виден и у свёрнутого: «завтра 3 · за неделю 9».
  * Неделя пуста, а дальше дела есть — сказано и то и другое. Ежедневные

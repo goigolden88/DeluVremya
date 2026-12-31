@@ -17,6 +17,7 @@ import {
   EVERY_NAMES,
   everyText,
   fallsOn,
+  futurePlan,
   isRare,
   MAX_MONTH_DAY,
   MAX_STEP,
@@ -353,6 +354,64 @@ describe('«Впереди» — неделя по дням, с повторам
     const week = weekAhead([far, near, weekly], TODAY)
     expect(week.later).toEqual([{ day: '2026-11-02', notes: [far] }])
     expect(week.days.at(-1)?.notes).toEqual([near])
+  })
+})
+
+describe('будущий день целиком — Р-155', () => {
+  const DAY = '2026-11-03'
+  const daily = pattern({ from: '2026-10-01', every: 'days', step: 1 }, { estMin: 15, remindAt: '08:00' })
+  const ids = (list: readonly Note[]) => list.map(({ id }) => id)
+
+  it('пустой день — ни строк, ни суммы', () => {
+    expect(futurePlan([], DAY)).toEqual({
+      open: [],
+      done: [],
+      repeats: [],
+      load: { minutes: 0, estimated: 0, total: 0, spans: 0 },
+    })
+  })
+
+  it('ежедневный повтор — строкой, со своим часом, и в сумме — в отличие от «Впереди»', () => {
+    const plan = futurePlan([daily, note('a', { plannedFor: DAY, estMin: 60 })], DAY)
+    expect(ids(plan.open)).toEqual(['a'])
+    expect(plan.repeats).toEqual([occurrence(daily, DAY)])
+    expect(plan.repeats[0]?.remindAt).toBe('08:00')
+    expect(plan.load).toEqual({ minutes: 75, estimated: 2, total: 2, spans: 0 })
+  })
+
+  it('несколько раз в день — каждый своей строкой', () => {
+    const times = [1, 2, 3].map((number) => ({ ...daily, id: `01P${number}`, text: `Покормить · ${number} из 3` }))
+    expect(futurePlan(times, DAY).repeats.map(({ text }) => text)).toEqual(times.map(({ text }) => text))
+  })
+
+  it('последний день `until` — ещё есть, на следующий — нет', () => {
+    const until = pattern({ from: '2026-10-01', until: DAY, every: 'days', step: 1 })
+    expect(futurePlan([until], DAY).repeats).toHaveLength(1)
+    expect(futurePlan([until], '2026-11-04').repeats).toEqual([])
+  })
+
+  it('дело на период — в каждом его дне, и в последнем; в сумму не входит', () => {
+    const span = note('s', { plannedFor: '2026-11-01', plannedTo: DAY, estMin: 600 })
+    for (const day of ['2026-11-01', '2026-11-02', DAY]) {
+      expect(futurePlan([span], day)).toMatchObject({ open: [span], load: { minutes: 0, total: 0, spans: 1 } })
+    }
+    expect(futurePlan([span], '2026-11-04').open).toEqual([])
+  })
+
+  it('сделанное заранее — отдельно и не в сумме; пункт повтора сделан, перенесён или удалён — второго нет', () => {
+    const item = occurrence(daily, DAY)
+    const done: Note = { ...item, status: 'done', doneOn: TODAY }
+    expect(futurePlan([daily, done], DAY)).toMatchObject({ open: [], done: [done], repeats: [], load: { total: 0 } })
+    expect(futurePlan([daily, { ...item, plannedFor: '2026-11-05' }], DAY).repeats).toEqual([])
+    expect(futurePlan([daily, { ...item, deleted: true }], DAY)).toMatchObject({ open: [], done: [], repeats: [] })
+  })
+
+  it('показано ровно то, что встанет в свой день', () => {
+    const weekly = pattern({ from: '2026-10-01', every: 'week', weekdays: [2] }, { id: '01Q' })
+    const notes = [daily, weekly, note('a', { plannedFor: DAY }), note('b', { plannedFor: TODAY })]
+    const plan = futurePlan(notes, DAY)
+    const then = dayPlan([...notes, ...dueOccurrences(notes, DAY)], DAY)
+    expect(ids([...plan.open, ...plan.repeats]).sort()).toEqual(ids(then.all).sort())
   })
 })
 

@@ -1471,7 +1471,25 @@ span.plan-item__text {
   color: var(--text);
 }
 
+/* Название дня — ссылка на его план (Р-155), под палец. */
+.ahead__link {
+  display: inline-flex;
+  align-items: center;
+  min-width: 44px;
+  min-height: 44px;
+}
+
 .ahead__add {
+  margin-top: 8px;
+}
+
+.plan-future .ahead__add {
+  margin-bottom: 8px;
+}
+
+/* Обратно с будущего дня: под датой, во всю ширину стрелок. */
+.day-nav__back {
+  width: 100%;
   margin-top: 8px;
 }
 

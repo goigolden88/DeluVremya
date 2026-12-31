@@ -277,6 +277,19 @@ export function changesList(note: Note, next: Note, today: DateStr): boolean {
   return Boolean(note.main) !== Boolean(next.main) || isOverdue(note, today) !== isOverdue(next, today)
 }
 
+/**
+ * Будущий день, который листают на «Сегодня» (Р-155), — из адреса. Null — показывать
+ * сегодня: дня в адресе нет, он не читается, прошёл или это сам сегодняшний.
+ */
+export function futureDay(param: string | null, today: DateStr): DateStr | null {
+  return param !== null && isDateStr(param) && param > today ? param : null
+}
+
+/** Ссылка на план будущего дня. */
+export function futureLink(day: DateStr): string {
+  return `/?day=${day}`
+}
+
 export type DayGroup = { day: DateStr; notes: Note[] }
 
 /** Впереди: открытые пункты будущих дней, по дням, ближние сверху (Р-37). */
