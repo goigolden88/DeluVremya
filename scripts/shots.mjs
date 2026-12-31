@@ -83,6 +83,9 @@ const SCREENS = [
   // чужих экранов не трогают, см. `doneScreen`.
   // Два блока у дела, галочка снята (Р-150): строка с суммой — самая длинная; за собой убирает и потому первой.
   { name: 'today-done-kept', route: '/', done: 'Разобрать почту', kept: true },
+  // Прошлый раз больше суток (Р-153): с оценкой и без неё — строка длиннее; за собой убирают, см. `longScreen`.
+  { name: 'today-done-long', route: '/', done: 'Разобрать кладовку', long: 90 },
+  { name: 'today-done-long-piece', route: '/', done: 'Разобрать кладовку', long: null },
   { name: 'today-done', route: '/', done: 'Разобрать почту' },
   { name: 'today-done-first', route: '/', done: 'Пробежка, три километра', pick: 'Чтение' },
   { name: 'today-done-same', route: '/', done: 'Редактура научно-популярных статей для университетского сборника, 3 000 знаков с пробелами', same: true },
@@ -785,6 +788,79 @@ async function doneScreen({ name, done, pick, same, kept }) {
   await pass(name, 'open', same ? [320] : [])
   await touchable(name, '.done-time button, .done-time select')
   if (same) await putSameWork('work', true)
+}
+
+/**
+ * После галочки, когда прошлый раз больше суток (Р-153): серая строка над кнопками, категория с длинным
+ * названием, день прошлого года — строка самая длинная. `long` — оценка дела, null — её нет, и на кнопке
+ * один кусок. Сверх общего замера: слова и числа не рвутся, строка — над кнопками, кнопки под палец.
+ */
+async function longScreen({ name, done, long }) {
+  place = name
+  await resize(WIDTHS[1])
+  const updatedAt = '2026-10-15T08:00:00.000Z'
+  const note = {
+    id: '01SHOTSLG0', updatedAt, text: done, kind: 'task', capturedOn: '2026-10-15', plannedFor: '2026-10-15', status: 'open', order: -3,
+    ...(long === null ? {} : { estMin: long }),
+  }
+  const block = (id, date, minutes, more) => ({ id: `01SHOTSLG${id}`, updatedAt, date, categoryId: '01SHOTSLONG', minutes, ...more })
+  const past = { note: done, refs: ['note:01SHOTSLGPAST'] }
+  // Третий — сегодня, без дела: рядом встаёт и строка «За сегодня уже».
+  const blocks = [block('1', '2025-12-26', 1100, past), block('2', '2025-12-27', 745, past), block('3', '2026-10-15', 45)]
+  const inBase = (body) => run(`new Promise((done, fail) => {
+    const request = indexedDB.open('deluvremya-demo')
+    request.onerror = () => fail(request.error)
+    request.onsuccess = () => {
+      const tx = request.result.transaction(['notes', 'time'], 'readwrite')
+      for (const [store, list] of ${JSON.stringify([['notes', [note]], ['time', blocks]])}) for (const each of list) ${body}
+      tx.oncomplete = () => { request.result.close(); done(true) }
+      tx.onerror = () => fail(tx.error)
+    }
+  })`)
+  await inBase('tx.objectStore(store).put(each)')
+  await go('/help')
+  await go('/')
+  await run(`(() => {
+    const row = [...document.querySelectorAll('li.plan-item')]
+      .find((el) => el.querySelector('.plan-item__text')?.textContent.trim() === ${JSON.stringify(done)})
+    if (!row) throw new Error('дела «${done}» нет')
+    row.querySelector('.check-btn').click()
+  })()`)
+  await quiet()
+  const line = 'в прошлый раз — 30 ч 45 мин, 27.12.2025: больше суток одной записью не внести' + (long === null ? ', на кнопке — один кусок того раза' : '')
+  const button = `Записать ${long === null ? '12 ч 25 мин' : '1 ч 30 мин'} в «${LONG_CATEGORY}»`
+  for (const size of WIDTHS) {
+    place = `${name}, ${size.width} px`
+    await resize(size)
+    await quiet()
+    const seen = JSON.parse(await run(`(() => {
+      const flat = (el) => el.innerText.replace(/\\s+/g, ' ').trim()
+      const lines = [...document.querySelectorAll('.done-time p.muted')]
+      const said = lines.find((el) => flat(el).startsWith('в прошлый раз'))
+      const presets = [...document.querySelectorAll('.done-time .preset')]
+      const text = said?.firstChild
+      const torn = [...(text?.data ?? '').matchAll(/[\\p{L}\\p{N}]+/gu)].filter((found) => {
+        const range = document.createRange()
+        range.setStart(text, found.index)
+        range.setEnd(text, found.index + found[0].length)
+        return new Set([...range.getClientRects()].filter((rect) => rect.width > 0).map((rect) => Math.round(rect.top))).size > 1
+      })
+      return JSON.stringify({
+        line: said ? flat(said) : '',
+        lines: lines.length,
+        above: Boolean(said && presets[0]) && said.getBoundingClientRect().bottom <= presets[0].getBoundingClientRect().top,
+        buttons: presets.map(flat),
+        torn: torn.map((found) => found[0]).join(),
+      })
+    })()`))
+    if (seen.line !== line || seen.lines !== 2 || !seen.above || seen.torn) problem(`строка не та, не на месте или слово разорвано: ${JSON.stringify(seen)}`)
+    if (seen.buttons.join('|') !== button) problem(`кнопки не те: ${seen.buttons.join(' | ')}`)
+    const numbers = await tornNumbers('.done-time p.muted')
+    if (numbers) problem(`число оторвано от своего слова: ${numbers}`)
+  }
+  await pass(name, 'open', [320])
+  await touchable(name, '.done-time button')
+  await inBase('tx.objectStore(store).delete(each.id)')
 }
 
 /** Выбирает категорию в предложении записать время. */
@@ -2625,7 +2701,7 @@ async function scenario(url) {
   for (const each of chosen) if (each.work) await workScreen(each)
   const marks = chosen.filter(({ done }) => done)
   if (marks.length > 0) await addPreviousTime()
-  for (const each of marks) await doneScreen(each)
+  for (const each of marks) await (each.long === undefined ? doneScreen(each) : longScreen(each))
   for (const each of chosen) if (each.draft) await draftScreen(each)
   for (const each of chosen) if (each.held) await heldScreen(each)
   for (const each of chosen) if (each.heldMain) await heldMainScreen(each)
