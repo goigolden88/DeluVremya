@@ -5,7 +5,9 @@ import { db, sync } from './app/core.ts'
 import { reminders } from './notify.ts'
 import { CoreProvider } from './shared/ui/core.tsx'
 import { Layout, type Tab } from './shared/ui/Layout.tsx'
+import { TaskRemindsContext } from './ui/reminds.ts'
 import { useScreenNames } from './ui/useScreenNames.ts'
+import { taskReminds } from './screens/taskReminds.ts'
 import { Today } from './screens/Today.tsx'
 import { Ask } from './screens/Ask.tsx'
 import { Feed } from './screens/Feed.tsx'
@@ -93,6 +95,7 @@ export function App() {
 /**
  * Нижняя панель ядра со своими вкладками. Подписи — из настроек устройства
  * (Р-26), адреса — постоянные: ярлыки и ссылки от названий не зависят.
+ * Придёт ли напоминание о деле, карточки узнают из `TaskRemindsContext` (Р-154).
  */
 function Shell() {
   const names = useScreenNames()
@@ -101,5 +104,9 @@ function Shell() {
     { to: '/time', name: names.time, end: false },
     { to: '/inbox', name: names.inbox, end: false },
   ]
-  return <Layout tabs={tabs} />
+  return (
+    <TaskRemindsContext value={taskReminds}>
+      <Layout tabs={tabs} />
+    </TaskRemindsContext>
+  )
 }

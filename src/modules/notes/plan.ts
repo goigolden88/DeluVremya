@@ -62,7 +62,7 @@ function doneDay(note: Note, from: DateStr, to: DateStr): DateStr {
  * Стоит в плане дня: живая, открытая или сделанная. Дело на период —
  * в каждом дне периода, пока открыто; сделанное — в день выполнения.
  */
-function isPlannedOn(note: Note, day: DateStr): boolean {
+export function isPlannedOn(note: Note, day: DateStr): boolean {
   if (note.deleted || (note.status !== 'open' && note.status !== 'done')) return false
   const to = spanEnd(note)
   const from = note.plannedFor
@@ -141,11 +141,12 @@ export function withoutMain(note: Note): Note {
 /**
  * Поставить на день или вернуть в неразобранное (`null`). Отметка главного
  * и место в дне снимаются: и то и другое выбирается на свой день (Р-34, Р-75).
- * Период снимается так же — дело снова на один день (Р-101).
+ * Период снимается так же — дело снова на один день (Р-101). Час напоминания
+ * переезжает вместе с делом, а без дня снимается: звонить не в чем (Р-154).
  */
 export function withPlan(note: Note, day: DateStr | null): Note {
   const { order: _order, ...rest } = withSpan(withoutMain(note), null)
-  return { ...rest, plannedFor: day }
+  return { ...(day === null ? withRemindAt(rest, null) : rest), plannedFor: day }
 }
 
 /**
@@ -216,6 +217,14 @@ export function withEstimate(note: Note, minutes: number | null): Note {
   if (minutes !== null) return { ...note, estMin: minutes }
   if (!('estMin' in note)) return note
   const { estMin: _estMin, ...rest } = note
+  return rest
+}
+
+/** Час напоминания; `null` — убрать (Р-154). */
+export function withRemindAt(note: Note, time: string | null): Note {
+  if (time !== null) return { ...note, remindAt: time }
+  if (!('remindAt' in note)) return note
+  const { remindAt: _remindAt, ...rest } = note
   return rest
 }
 

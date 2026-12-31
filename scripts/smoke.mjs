@@ -4893,6 +4893,152 @@ async function remindOnlyScenario() {
 }
 
 /**
+ * Час напоминания (Р-154): дело на завтра и повтор — час выбран в карточке, виден
+ * в строке; напоминания выключены — сказано рядом, ссылка раскрывает их раздел.
+ * Включены (подставным звонком) — в плане для сервера звонок в этот час под условной
+ * темой, выключатель у дел один и гасит все. «Убрать час» — нет ни часа, ни звонка.
+ * Своё за собой убирает.
+ */
+async function remindScenario() {
+  const text = 'Прогон: позвонить в сервис'
+  const daily = 'Прогон: покормить кошку'
+  const tomorrow = localDay(1)
+  const records = [
+    { id: 'smoke-remind', updatedAt: '2026-01-15T10:00:00.000Z', text, kind: 'task', capturedOn: localDay(), plannedFor: tomorrow, status: 'open' },
+    {
+      id: 'smoke-remind-daily', updatedAt: '2026-01-15T10:00:00.000Z', text: daily, kind: 'task', capturedOn: localDay(),
+      plannedFor: null, status: 'open', repeat: { from: tomorrow, every: 'days', step: 1 },
+    },
+  ]
+  const inBase = (store, mode, body) => run(`new Promise((done, fail) => {
+    const request = indexedDB.open('deluvremya')
+    request.onerror = () => fail(request.error)
+    request.onsuccess = () => {
+      const tx = request.result.transaction(${JSON.stringify(store)}, ${JSON.stringify(mode)})
+      let found = null
+      ${body}
+      tx.oncomplete = () => { request.result.close(); done(JSON.stringify(found)) }
+      tx.onerror = () => fail(tx.error)
+    }
+  })`)
+  const stored = async (id) =>
+    JSON.parse(await inBase('notes', 'readonly', `tx.objectStore('notes').get('${id}').onsuccess = (event) => { found = event.target.result }`))
+  /** Звонки о делах в плане для сервера: «t3 2026-12-24 15:05». */
+  const alarms = async () => {
+    // План следует за правкой с паузой в секунду.
+    await sleep(2000)
+    const plan = JSON.parse(
+      await inBase('settings', 'readonly', `tx.objectStore('settings').get('reminderBellPlan').onsuccess = (event) => { found = event.target.result?.value ?? null }`),
+    )
+    return (plan?.alarms ?? [])
+      .filter(({ topic }) => /^t[3-6]$/.test(topic))
+      .map(({ topic, at }) => `${topic} ${new Date(at).toLocaleString('sv').slice(0, 16)}`)
+  }
+  const row = `[...document.querySelectorAll('li.plan-item')].find((el) => el.querySelector('button.plan-item__text')?.textContent.trim() === ${JSON.stringify(text)})`
+  const rowText = async () => ((await run(`${row}?.innerText ?? ''`)) ?? '').replace(/\s+/g, ' ').trim()
+  const openCard = async () => {
+    await go('/help')
+    await go('/')
+    await unfold('Впереди')
+    await act(`const row = ${row}; row?.querySelector('button.plan-item__text')?.click()`)
+    await waitFor(`document.querySelector('input[name=plan-remind]')`, 5000)
+  }
+  const said = async () => ((await run(`document.querySelector('.remind-off')?.innerText ?? ''`)) ?? '').replace(/\s+/g, ' ').trim()
+
+  await inBase('notes', 'readwrite', `for (const each of ${JSON.stringify(records)}) tx.objectStore('notes').put(each)`)
+  await openCard()
+  const before = await run(`[document.querySelector('input[name=plan-remind]')?.value, document.querySelector('.remind-clear') === null].join('|')`)
+  await act(`set(document.querySelector('input[name=plan-remind]'), '15:05')`)
+  await waitFor(`document.querySelector('.remind-off')`, 5000)
+  const picked = await stored('smoke-remind')
+  const shown = await rowText()
+  const off = await said()
+  check(
+    'час у дела: не выбран — поле пустое; выбран — записан и виден в строке «Впереди» — Р-154',
+    before === '|true' && picked.remindAt === '15:05' && has(shown, 'напомнить в 15:05'),
+    `до — «${before}»; записано ${picked.remindAt}; строка «${shown.slice(0, 80)}»`,
+  )
+  await act(`document.querySelector('.remind-off a')?.click()`)
+  const arrived = await waitFor(hasOnPage('Включить напоминания'))
+  check(
+    'напоминания выключены — сказано рядом с часом, ссылка раскрывает «Напоминания» в «Настройках» — Р-154',
+    has(off, 'Напоминания на этом устройстве выключены') && arrived,
+    `«${off}»; раздел раскрыт ${arrived}`,
+  )
+
+  // ─ Повтор: час в его карточке — и во «Впереди».
+  await go('/inbox')
+  await unfold('Повторы')
+  await act(`startsWith('.note__main', ${JSON.stringify(daily)})?.click()`)
+  await waitFor(`document.querySelector('input[name=repeat-remind]')`, 5000)
+  await act(`set(document.querySelector('input[name=repeat-remind]'), '09:40')`)
+  await waitFor(hasOnPage('напомнить в 09:40'), 5000)
+  const pattern = await stored('smoke-remind-daily')
+  await go('/')
+  await unfold('Впереди')
+  const top = ((await run(`document.querySelector('.ahead__daily')?.innerText ?? ''`)) ?? '').replace(/\s+/g, ' ')
+  check(
+    'час у повтора: выбран в его карточке, виден в строке повтора и во «Впереди» — Р-154',
+    pattern.remindAt === '09:40' && has(top, `${daily} в 09:40`),
+    `записано ${pattern.remindAt}; «${top}»`,
+  )
+
+  // ─ Со звонком: план для сервера.
+  const { identifier } = await send('Page.addScriptToEvaluateOnNewDocument', { source: FAKE_BELL })
+  await reload(hasOnPage('Итоги и история'))
+  await run('navigator.serviceWorker.ready.then(() => true)')
+  await go('/settings')
+  await unfold('Напоминания')
+  await act(`byText('button', 'Включить напоминания')?.click()`)
+  await waitFor(hasOnPage('Дела с часом'))
+  const switches = await run(`[...document.querySelectorAll('label.check')].filter((el) => el.textContent.trim() === 'Дела с часом').length`)
+  const planned = await alarms()
+  check(
+    'напоминания включены — в плане звонков дело и повтор в свой час, под условными темами; выключатель один — Р-154',
+    planned.some((each) => each.endsWith(`${tomorrow} 15:05`)) && planned.some((each) => each.endsWith(`${tomorrow} 09:40`)) &&
+      planned.length <= 12 && switches === 1,
+    `звонков ${planned.length}: ${planned.slice(0, 3).join(', ')}; выключателей ${switches}`,
+  )
+  await openCard()
+  await sleep(500)
+  const quiet = await said()
+  await go('/settings')
+  await unfold('Напоминания')
+  await waitFor(hasOnPage('Дела с часом'))
+  await act(`byText('label.check', 'Дела с часом')?.querySelector('input')?.click()`)
+  const muted = await alarms()
+  await openCard()
+  await waitFor(`document.querySelector('.remind-off')`, 5000)
+  const mutedText = await said()
+  check(
+    'включены — в карточке ни слова; снят выключатель дел — звонков о делах нет, и карточка это говорит — Р-154',
+    quiet === '' && muted.length === 0 && has(mutedText, 'Напоминания о делах на этом устройстве выключены'),
+    `«${quiet}» → звонков ${muted.length}, «${mutedText}»`,
+  )
+
+  await act(`document.querySelector('.remind-clear')?.click()`)
+  await waitFor(`document.querySelector('.remind-clear') === null`, 5000)
+  const cleared = await stored('smoke-remind')
+  const bare = await rowText()
+  check(
+    '«Убрать час» — у дела его нет, в строке тоже — Р-154',
+    !('remindAt' in cleared) && !has(bare, 'напомнить в 15:05'),
+    `строка «${bare.slice(0, 60)}»`,
+  )
+
+  await go('/settings')
+  await unfold('Напоминания')
+  await act(`byText('button', 'Выключить')?.click()`)
+  await waitFor(hasOnPage('Включить напоминания'))
+  await act(`byText('.fold__btn', 'Напоминания')?.click()`)
+  await send('Page.removeScriptToEvaluateOnNewDocument', { identifier })
+  await inBase('notes', 'readwrite', `for (const { id } of ${JSON.stringify(records)}) tx.objectStore('notes').delete(id)`)
+  await inBase('settings', 'readwrite', `tx.objectStore('settings').put({ key: 'reminderOff', value: [] })`)
+  await go('/')
+  await reload(hasOnPage('Итоги и история'))
+}
+
+/**
  * Распорядок и отметка прошедших дней для долей «от всего» (Р-98): кладутся
  * прямо в базу страницы, как прогон кладёт и настройки, — сценарий идёт
  * раньше распорядка из «Настроек» и убирает их за собой. Задним числом
@@ -9553,7 +9699,7 @@ const PARTS = {
     routineSinceScenario,
   ],
   // Замер в «Настройках» и на «Учёте» и списки кладут всё своё сами; здесь — потому что часть короче прочих.
-  work: [seedReview, productivityScenario, remindOnlyScenario, listScenario, listAllScenario, placeScenario, donePeriodScenario],
+  work: [seedReview, productivityScenario, remindOnlyScenario, remindScenario, listScenario, listAllScenario, placeScenario, donePeriodScenario],
   // Уход с набранным (Р-132): свои записи и чистая история вкладки — отдельно от прочих.
   leave: [seedNotes, leaveScenario, tellAiScenario],
   // Остальные экраны — второй частью: вместе с первой не уложились бы в предел времени.

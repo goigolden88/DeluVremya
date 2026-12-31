@@ -8,10 +8,23 @@ import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
 import { Card, type Cards } from '../../ui/card.ts'
 import { goalLink, goalTitle, type GoalPick } from './goal.ts'
 import { listLink, markDone, reopen, withGoal, withList } from './inbox.ts'
-import { deleteConfirm, durationText, firstLine, listLine, MOVE_TITLE, shortText, SPAN_ERROR, spanText, UNPLAN } from './labels.ts'
+import {
+  deleteConfirm,
+  durationText,
+  firstLine,
+  listLine,
+  MOVE_TITLE,
+  remindText,
+  shortText,
+  SPAN_ERROR,
+  spanText,
+  UNPLAN,
+} from './labels.ts'
 import { listName, type ListPick, type Trip } from './list.ts'
 import { NoteText, useNoteText } from './NoteText.tsx'
 import { changesList, ESTIMATE_CHOICES, readEstimate, spanEnd, withEstimate, withPlan, withSpan } from './plan.ts'
+import { canRemind, pickRemindAt, remindAtOf } from './remind.ts'
+import { RemindField } from './RemindField.tsx'
 import { patternIdOf } from './repeat.ts'
 import { RepeatOrigin, RepeatSetup } from './Repeat.tsx'
 
@@ -273,7 +286,9 @@ export function PlanRow({
   const name = shortText(note.text)
   const [moving, setMoving] = useState(false)
   const movable = move && note.status === 'open'
-  const line = meta ?? spanText(note)
+  // Час — только у того, о чём ещё напомнит: сделанное и просроченное молчат (Р-154).
+  const remindAt = canRemind(note, today) ? remindAtOf(note, pattern) : null
+  const line = [meta ?? spanText(note), remindAt && remindText(remindAt)].filter(Boolean).join(' · ')
   const star = spanEnd(note) === null ? onMain : undefined
   // Галочка и перенос уносят только свою карточку: набранное в чужой — не повод спрашивать.
   const ask = (go: () => void) => (open ? cards.ask(go) : go())
@@ -375,7 +390,7 @@ export function PlanRow({
 }
 
 /**
- * Карточка пункта: текст, замысел и список, оценка, другой день, «Убрать из плана»,
+ * Карточка пункта: текст, замысел и список, оценка, час напоминания, другой день, «Убрать из плана»,
  * «Повторять» — или, у пункта повтора, откуда он (Р-107), — «Сделано»,
  * где в строке нет галочки, и «Удалить». Пишется своё поле поверх свежей
  * записи (Р-135). Общая для «Сегодня», экрана замысла и экрана списка.
@@ -519,6 +534,16 @@ export function PlanCard({
         <button type="button" className="link-btn" onClick={() => void putEstimate(null)}>
           Без оценки
         </button>
+      )}
+
+      {/* Час напоминания (Р-154): у просроченного звонить не в чем — появится, когда дело перенесут. */}
+      {canRemind(note, today) && (
+        <RemindField
+          name="plan-remind"
+          note={note}
+          time={remindAtOf(note, pattern)}
+          onPick={(time) => void text.touch((fresh) => pickRemindAt(fresh, time))}
+        />
       )}
 
       {/* Дело на период (Р-101): последний день — позже первого, один день — обычное дело. */}

@@ -118,6 +118,9 @@ const SCREENS = [
   { name: 'today-plan-goal', route: '/', planGoal: true },
   // «В прошлый раз» у оценки (Р-151): дело с двумя паузами, год другой — самая длинная строка, см. `previousScreen`.
   { name: 'today-previous', route: '/', previous: true },
+  // Час напоминания (Р-154) в карточке дела и повтора, см. `remindScreen`; во «Впереди» — на `today-ahead`.
+  { name: 'remind-card', route: '/', remind: 'card' },
+  { name: 'remind-repeat', route: '/inbox', remind: 'repeat' },
   // Вход к замыслам с «Сегодня» (Р-140): десять замыслов по пять дел, после «В план» и записи, раскрытые чипы, см. `stepsScreen`.
   { name: 'today-steps', route: '/', steps: 'full' },
   { name: 'today-steps-put', route: '/', steps: 'put' },
@@ -454,9 +457,11 @@ async function bellScreen(url, name) {
     await quiet()
   }
   const text = await run(`document.querySelector('#root').innerText`)
-  for (const part of ['Напоминать в', 'Тихо с', 'Не учтённый день', 'Звонок придёт через']) {
+  for (const part of ['Напоминать в', 'Тихо с', 'Не учтённый день', 'Дела с часом', 'Звонок придёт через']) {
     if (!text.includes(part)) problem(`нет «${part}»`)
   }
+  // Тем у дел несколько, выключатель — один (Р-154).
+  if (text.split('Дела с часом').length !== 2) problem('выключатель «Дела с часом» не один')
   await pass(name, 'open')
   await send('Page.removeScriptToEvaluateOnNewDocument', { identifier })
   await send('Browser.resetPermissions')
@@ -1487,6 +1492,56 @@ async function previousScreen({ name, route }) {
 }
 
 /**
+ * Час напоминания (Р-154): карточка пункта плана и карточка повтора. Часов в дне пять,
+ * напоминания в демо не включены — под полем все строки, какие бывают; у строки с замыслом
+ * час стоит рядом с ним. Сверх общего замера — поле, ссылка и «Убрать час» под палец.
+ * Записи за собой убирает.
+ */
+async function remindScreen({ name, route, remind }) {
+  place = name
+  await resize(WIDTHS[1])
+  const note = (id, text, more) => ({
+    id: `01SHOTSRM${id}`, updatedAt: '2026-10-15T08:00:00.000Z', text, kind: 'task', capturedOn: '2026-10-15', plannedFor: '2026-10-15',
+    status: 'open', ...more,
+  })
+  const pattern = 'Покормить кошку и насыпать корм в автоматическую кормушку'
+  const notes = [
+    note('GOAL', 'Подготовиться к международному экзамену по испанскому', { kind: 'goal', plannedFor: null }),
+    note('1', 'Позвонить преподавателю', { order: -5, remindAt: '15:00', refs: ['note:01SHOTSRMGOAL'] }),
+    note('2', 'Вынести мусор', { order: -4, remindAt: '16:00' }),
+    note('3', 'Забрать посылку', { order: -3, remindAt: '18:30', plannedTo: '2026-10-17' }),
+    note('4', 'Разобрать стол', { order: -2, remindAt: '21:00' }),
+    note('5', pattern, { plannedFor: null, remindAt: '19:00', repeat: { from: '2026-10-15', every: 'days', step: 1 } }),
+  ]
+  const inBase = (body) => run(`new Promise((done, fail) => {
+    const request = indexedDB.open('deluvremya-demo')
+    request.onerror = () => fail(request.error)
+    request.onsuccess = () => {
+      const tx = request.result.transaction('notes', 'readwrite')
+      for (const each of ${JSON.stringify(notes)}) ${body}
+      tx.objectStore('notes').delete('01SHOTSRM5:2026-10-15')
+      tx.oncomplete = () => { request.result.close(); done(true) }
+      tx.onerror = () => fail(tx.error)
+    }
+  })`)
+  await inBase(`tx.objectStore('notes').put(each)`)
+  await go('/help')
+  await go(route)
+  if (remind === 'repeat') await run(`[...document.querySelectorAll('.fold__btn[aria-expanded="false"]')].find((el) => el.textContent.trim() === 'Повторы')?.click()`)
+  await quiet()
+  await press(remind === 'card' ? 'button.plan-item__text' : 'button.note__main', remind === 'card' ? 'Позвонить' : 'Покормить')
+  const text = await run(`document.querySelector('#root').innerText.replace(/\\u00A0/g, ' ')`)
+  const lines = remind === 'card' ? ['напомнить в 15:00', '15.10–17.10 · напомнить в 18:30'] : ['каждый день, с 15.10 · напомнить в 19:00']
+  for (const part of [...lines, 'Напомнить в', 'Напоминания на этом устройстве выключены', 'На сегодня — 5 разных часов', 'Убрать час']) {
+    if (!text.includes(part)) problem(`нет «${part}»`)
+  }
+  await pass(name, 'open', [320])
+  await touchable(name, 'input[type=time], .remind-off a, .remind-clear')
+  await inBase(`tx.objectStore('notes').delete(each.id)`)
+  await go('/help')
+}
+
+/**
  * Таймер у дела (Р-149): главное короткое, второе дело — с длинным названием, у него таймер и идёт.
  * Сверх общего замера — всё нажимаемое под палец. Дела, блок и таймер за собой убирает.
  */
@@ -2296,6 +2351,7 @@ async function donePeriodScreen({ name, route, donePeriod: state }) {
  * днями и днём дальше недели; у свободного дня раскрыто «+». Прочие блоки
  * свёрнуты — снимок про этот. Второй ежедневный — с оценкой, а сегодняшний
  * пункт недельного перенесён на его же понедельник: там две строки (Р-130).
+ * У дела, повтора и ежедневного — час напоминания (Р-154).
  * Сверх общего замера — высота под палец.
  */
 async function aheadScreen({ name, route }) {
@@ -2305,12 +2361,13 @@ async function aheadScreen({ name, route }) {
     id, updatedAt: '2026-10-15T08:00:00.000Z', text, kind: 'task', capturedOn: '2026-10-15', plannedFor, status: 'open', ...more,
   })
   const notes = [
-    task('01SHOTSA1', 'Забрать документы из многофункционального центра', '2026-10-16', { estMin: 90 }),
+    task('01SHOTSA1', 'Забрать документы из многофункционального центра', '2026-10-16', { estMin: 90, remindAt: '09:30' }),
     task('01SHOTSA2', 'Купить корм', '2026-10-16'),
     task('01SHOTSA3', 'Собрать отчёт за квартал', '2026-10-19', { estMin: 135 }),
     task('01SHOTSA4', 'Подготовить поездку', '2026-10-19', { plannedTo: '2026-10-21', estMin: 300 }),
     task('01SHOTSA5', 'Продлить страховку', '2026-11-05', { estMin: 30 }),
-    task('01SHOTSA6', 'Почта', null, { estMin: 45, repeat: { from: '2026-10-16', every: 'days', step: 1 } }),
+    task('01SHOTSA6', 'Почта', null, { estMin: 45, remindAt: '20:00', repeat: { from: '2026-10-16', every: 'days', step: 1 } }),
+    task('01SHOTSA7', 'Планёрка', null, { remindAt: '11:15', repeat: { from: '2026-10-16', every: 'week', weekdays: [2] } }),
     task('01SHOTSWEEKLY:2026-10-15', 'Полить цветы', '2026-10-19', { refs: ['repeat:01SHOTSWEEKLY'] }),
   ]
   await run(`new Promise((done, fail) => {
@@ -2334,7 +2391,7 @@ async function aheadScreen({ name, route }) {
   await quiet()
   const block = `document.querySelector('.ahead__day')?.closest('section')`
   const text = await run(`(${block}?.innerText ?? '').replace(/\\u00A0/g, ' ')`)
-  for (const part of ['Каждый день:', '45 мин, без оценки — 1', 'Полить цветы', 'дело на период', 'свободно', '5 ноября 2026']) {
+  for (const part of ['Каждый день:', '45 мин, без оценки — 1', 'Полить цветы', 'дело на период', 'свободно', '5 ноября 2026', 'напомнить в 09:30', 'напомнить в 11:15', 'в 20:00']) {
     if (!text.includes(part)) problem(`нет «${part}»`)
   }
   // Понедельник — четвёртый день: перенесённый пункт повтора и свой, оба.
@@ -2679,8 +2736,8 @@ async function scenario(url) {
   const goal = chosen.some(({ route, goalState, listState, place }) => route === null && !goalState && !listState && !place) ? await findGoal() : null
 
   for (const view of VIEWS) {
-    for (const { name, route, bell, tellAi, fold, work, done, draft, held, heldMain, edited, card, past, stuck, planGoal, previous, timed, steps, goalState, listState, place: placed, batch, shelves, donePeriod, ahead, shifts, yearly, measure } of chosen) {
-      if (bell || tellAi || work || done || draft || held || heldMain || edited || card || past || stuck || planGoal || previous || timed || steps || goalState || listState || placed || batch || shelves || donePeriod || ahead || shifts || yearly ||measure !== undefined || (fold && view === 'all')) continue
+    for (const { name, route, bell, tellAi, fold, work, done, draft, held, heldMain, edited, card, past, stuck, planGoal, previous, remind, timed, steps, goalState, listState, place: placed, batch, shelves, donePeriod, ahead, shifts, yearly, measure } of chosen) {
+      if (bell || tellAi || work || done || draft || held || heldMain || edited || card || past || stuck || planGoal || previous || remind || timed || steps || goalState || listState || placed || batch || shelves || donePeriod || ahead || shifts || yearly ||measure !== undefined || (fold && view === 'all')) continue
       place = `${name}, ${view}`
       await resize(WIDTHS[1])
       await go(route ?? goal)
@@ -2711,6 +2768,7 @@ async function scenario(url) {
   for (const each of chosen) if (each.stuck) await stuckScreen(each)
   for (const each of chosen) if (each.planGoal) await planGoalScreen(each)
   for (const each of chosen) if (each.previous) await previousScreen(each)
+  for (const each of chosen) if (each.remind) await remindScreen(each)
   for (const each of chosen) if (each.timed) await timedScreen(each)
   for (const each of chosen) if (each.steps) await stepsScreen(each)
   for (const each of chosen) if (each.goalState) await goalScreen(each)

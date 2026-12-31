@@ -16,8 +16,10 @@ import {
   dayText,
   durationText,
   firstLine,
+  remindText,
 } from './labels.ts'
 import { planNote } from './plan.ts'
+import { parseRemindAt } from './remind.ts'
 import { patternIdOf, patternLink, weekAhead } from './repeat.ts'
 
 function describe(error: unknown): string {
@@ -77,6 +79,7 @@ function AddToDay({ day, name, today }: { day: DateStr; name: string; today: Dat
  * и переносить нечего — тап ведёт к самому повтору на «Заметках».
  */
 function RepeatRow({ item }: { item: Note }) {
+  const remindAt = parseRemindAt(item.remindAt)
   return (
     <li className="plan-item">
       <div className="plan-item__row">
@@ -88,6 +91,7 @@ function RepeatRow({ item }: { item: Note }) {
         </Link>
         {item.estMin !== undefined && <span className="muted plan-item__est">{durationText(item.estMin)}</span>}
       </div>
+      {remindAt !== null && <span className="muted note__meta">{remindText(remindAt)}</span>}
     </li>
   )
 }
@@ -129,6 +133,7 @@ export function PlanAhead({
           {week.daily.map((pattern, index) => (
             <span key={pattern.id} className="ahead__daily-item">
               <Link to={patternLink(pattern.id)}>{firstLine(pattern.text)}</Link>
+              {parseRemindAt(pattern.remindAt) !== null && <span className="muted"> в {pattern.remindAt}</span>}
               {index < week.daily.length - 1 && ','}
             </span>
           ))}

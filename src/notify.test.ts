@@ -3,7 +3,18 @@ import type { Review, TimeBlock } from './app/model.ts'
 import { NO_MEASURE, type MeasureSettings } from './modules/time/measure.ts'
 import { addDays, type DateStr } from './shared/core/dates.ts'
 import { DAY_KEYS, REMINDER_TAG, settleTopics } from './shared/notify.ts'
-import { DAY_TOPIC, LAST_CALL, REMIND_TIME, REVIEW_KEYS, REVIEW_TOPIC, reminders, topicsOn } from './notify.ts'
+import {
+  DAY_TOPIC,
+  LAST_CALL,
+  REMIND_TIME,
+  REVIEW_KEYS,
+  REVIEW_TOPIC,
+  reminders,
+  settingsReminders,
+  TASK_LABEL,
+  TASK_TOPICS,
+  topicsOn,
+} from './notify.ts'
 
 // Механика напоминаний и её тесты — ядра (`shared/notify.test.ts`, Р-83).
 // Здесь — имена, которые лежат на устройствах «Делу Время», и свои темы.
@@ -17,10 +28,11 @@ describe('имена напоминаний на устройствах — не
     expect(REVIEW_KEYS).toEqual({ loud: 'reminderReviewDay', quiet: 'reminderReviewQuietDay' })
   })
 
-  it('темы на сервере — условные, обе с выключателем — Р-118', () => {
+  it('темы на сервере — условные, все с выключателем — Р-118, Р-154', () => {
     expect([DAY_TOPIC, REVIEW_TOPIC]).toEqual(['t1', 't2'])
     expect(REMIND_TIME).toBe('20:00')
-    expect(reminders.bell?.topicList.map(({ topic }) => topic)).toEqual(['t1', 't2'])
+    expect(reminders.bell?.topicList.map(({ topic }) => topic)).toEqual(['t1', 't2', ...TASK_TOPICS])
+    expect(settingsReminders.bell?.topicList.map(({ label }) => label)).toEqual(['Не учтённый день', 'Обзор недели', TASK_LABEL])
   })
 })
 

@@ -9,7 +9,8 @@ import { days, today } from '../shared/core/dates.ts'
 import { OWN_STORES, SCHEMA_VERSION, SYNCED_STORES } from '../app/model.ts'
 import type { SyncedStore } from '../app/model.ts'
 import { deletedRows } from '../deleted.ts'
-import { reminders } from '../notify.ts'
+import { REMIND_LABEL } from '../modules/notes/labels.ts'
+import { settingsReminders } from '../notify.ts'
 import { SILENT_AFTER } from '../shared/notify.ts'
 import { backupNote, backupSummary } from '../shared/ui/backup.ts'
 import { canShareFiles, deliver, type Via } from '../shared/ui/deliver.ts'
@@ -21,6 +22,7 @@ import { NearbySetting } from '../shared/ui/Nearby.tsx'
 import { ReminderSettings } from '../shared/ui/ReminderSettings.tsx'
 import { ReportBug } from '../shared/ui/Report.tsx'
 import { SyncSettings } from '../shared/ui/SyncSettings.tsx'
+import { useFold } from '../shared/ui/useFold.ts'
 import { useSyncStatus } from '../shared/ui/useSync.ts'
 import { useToday } from '../shared/ui/useToday.ts'
 import { useUnsaved } from '../shared/ui/useUnsaved.ts'
@@ -97,6 +99,18 @@ export function Settings() {
     void load()
   }, [load])
 
+  // `#/settings?open=reminders` — из карточки дела с часом (Р-154).
+  const remindersFold = useFold('settings:reminders', true)
+  useOpened(
+    remindersFold.known,
+    (id) => {
+      if (id !== REMINDERS_OPEN) return null
+      remindersFold.set(false)
+      return REMINDERS_ANCHOR
+    },
+    'start',
+  )
+
   return (
     <>
       <header className="screen-head">
@@ -107,7 +121,9 @@ export function Settings() {
 
       <DataTransfer onChanged={load} />
 
-      <ReminderSettings reminders={reminders} about={REMINDER_ABOUT} />
+      <div id={REMINDERS_ANCHOR} className="fold-anchor">
+        <ReminderSettings reminders={settingsReminders} about={REMINDER_ABOUT} />
+      </div>
 
       {/* Отметка «только в дни замера» (Р-123) заглушает обещанное разделом — сказано рядом: раздел ядра кнопку не вмещает. */}
       <RemindOnlyNote today={day} reminds={dayReminderOn} apart />
@@ -658,10 +674,15 @@ function ReviewSection() {
 
 // ─── Напоминания (Р-14, Р-24, Р-51, Р-118) ─────────────────────────────────
 
+/** Цель перехода из карточки дела и место раздела на экране: сам раздел — ядра, id у него нет. */
+const REMINDERS_OPEN = 'reminders'
+const REMINDERS_ANCHOR = 'settings-reminders'
+
 /** О чём напоминает; сам раздел — ядра. */
 const REMINDER_ABOUT =
   'Приложение, даже закрытое, напомнит, если за день не учтено ни минуты, а в воскресенье и понедельник — ' +
-  `если обзор недели не проведён. Нет учёта ${days(SILENT_AFTER)} подряд — замолчит, пока не появится запись.`
+  `если обзор недели не проведён. Нет учёта ${days(SILENT_AFTER)} подряд — замолчит, пока не появится запись. ` +
+  `И о деле — в час, который выбран в его карточке: «${REMIND_LABEL}».`
 
 /**
  * Где лежит копия данных и стоит ли об этом беспокоиться.

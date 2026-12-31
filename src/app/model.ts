@@ -81,6 +81,8 @@ export type Note = Base & {
   order?: number
   /** оценка длительности, для реализма плана */
   estMin?: number
+  /** `"ЧЧ:ММ"`, в какой час напомнить о деле в его день; у образца повтора — в каждый его день (Р-154) */
+  remindAt?: string
   status: NoteStatus
   /** YYYY-MM-DD, когда выполнено */
   doneOn?: string

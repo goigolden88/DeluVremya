@@ -21,6 +21,7 @@ import type { Done, DoneLine, GoalMove, GoalTime } from './goalPeriod.ts'
 import { ageDays, type GoalProgress } from './inbox.ts'
 import type { PlanFact, Repeat } from './period.ts'
 import { spanEnd, type PlanLoad, type Realism } from './plan.ts'
+import { FAMILY_PER_DAY, REMIND_HOURS, type RungCall } from './remind.ts'
 import { everyText, WEEKDAY_NAMES, weekdayOf, type WeekAhead } from './repeat.ts'
 import { ASK_AGAIN_WEEKS, PAST_WEEKS } from './review.ts'
 
@@ -538,6 +539,41 @@ export function realismText(realism: Realism): string {
         ? 'влезает впритык'
         : `влезает, в запасе ${durationText(spare)}`
   return `Намечено ${durationText(realism.minutes)} ${basis} — ${left}: ${verdict}`
+}
+
+// ─── Час напоминания (Р-154) ───────────────────────────────────────────────
+
+/** Поле в карточке пункта плана и повтора. */
+export const REMIND_LABEL = 'Напомнить в'
+export const NO_REMIND = 'Убрать час'
+
+/** Час в строке дела: «напомнить в 15:00». */
+export function remindText(time: string): string {
+  return `напомнить в ${time}`
+}
+
+/**
+ * Уведомление о деле: заголовок — первая строка, под ним — час. Дел несколько —
+ * одно уведомление, в нём названы все; часы разные — у каждого свой.
+ */
+export function ringingText(calls: readonly RungCall[], today: DateStr): { title: string; body: string } {
+  const when = ({ day, time }: RungCall) => (day === today ? time : `${formatDate(day).slice(0, 5)}, ${time}`)
+  const all = calls.flatMap((call) => call.notes.map((note) => ({ name: firstLine(note.text), when: when(call) })))
+  const [first] = all
+  if (first && all.length === 1) return { title: first.name, body: `Напоминание на ${first.when}` }
+  const same = calls.length === 1
+  return {
+    title: tasksText(all.length) + (same && first ? ` на ${first.when}` : ''),
+    body: all.map(({ name, when: at }) => (same ? name : `${at} — ${name}`)).join('\n'),
+  }
+}
+
+/** Часов на день больше, чем напоминаний: сказано, какой день, сколько придёт и почему. */
+export function crowdedText({ day, hours }: { day: DateStr; hours: number }, today: DateStr): string {
+  return (
+    `На ${dayText(day, today)} — ${counted(hours, ['разный час', 'разных часа', 'разных часов'])}, а напомнит только ` +
+    `о ${REMIND_HOURS}: в сутки приходит не больше ${FAMILY_PER_DAY} уведомлений на все приложения семьи.`
+  )
 }
 
 /** День плана словами: «вчера», «завтра», «20 сентября 2026». Кривой — как лежит. */

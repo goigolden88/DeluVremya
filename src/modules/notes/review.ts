@@ -19,7 +19,7 @@ import {
 import { sortKeys } from '../../shared/core/layout.ts'
 import type { Note } from '../../app/model.ts'
 import { ageDays, compareNotes, dayOf, goalsOf, isList, isWaiting, listIdOf, listIds, tasksOfGoal, thoughtsOfGoal } from './inbox.ts'
-import { withoutMain, withSpan } from './plan.ts'
+import { withoutMain, withRemindAt, withSpan } from './plan.ts'
 
 // ─── Пороги (Р-48) ─────────────────────────────────────────────────────────
 
@@ -59,9 +59,9 @@ export function staleTasks(notes: readonly Note[], today: DateStr, days: number)
     .sort((a, b) => (a.capturedOn ?? '').localeCompare(b.capturedOn ?? '') || a.id.localeCompare(b.id))
 }
 
-/** «Когда-нибудь»: из неразобранного и из плана уходит, отметка главного и период снимаются. */
+/** «Когда-нибудь»: из неразобранного и из плана уходит, отметка главного, период и час напоминания снимаются. */
 export function withSomeday(note: Note): Note {
-  return { ...withSpan(withoutMain(note), null), plannedFor: null, status: 'someday' }
+  return { ...withRemindAt(withSpan(withoutMain(note), null), null), plannedFor: null, status: 'someday' }
 }
 
 /** «Вернуть» — обратно в неразобранное. */
