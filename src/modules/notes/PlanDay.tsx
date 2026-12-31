@@ -6,12 +6,8 @@ import { Fold } from '../../shared/ui/Fold.tsx'
 import { differs } from '../../shared/ui/leave.ts'
 import { useFold } from '../../shared/ui/useFold.ts'
 import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
-import { useCards, useTyped } from '../../ui/card.ts'
-import { goalPick } from './goal.ts'
-import { liveOf, placed, useHeldNote } from './heldNote.ts'
 import { GoalSteps } from './GoalSteps.tsx'
 import { takeToday, tasksFromGoals, tasksFromLists, tasksFromUnsorted } from './goalSteps.ts'
-import { goalsOf } from './inbox.ts'
 import {
   DONE_OFF_PLAN_TITLE,
   MAIN_TITLE,
@@ -36,14 +32,14 @@ import {
   withoutMain,
   withPlan,
 } from './plan.ts'
-import { listPick, tripOf } from './list.ts'
 import { Lists } from './Lists.tsx'
 import { PlanAhead } from './PlanAhead.tsx'
 import { PlanRow } from './PlanItem.tsx'
 import { PlanSources } from './PlanSources.tsx'
 import { PlanTemplates } from './PlanTemplates.tsx'
-import { dueOccurrences, missedOccurrences, patternOf } from './repeat.ts'
+import { dueOccurrences, missedOccurrences } from './repeat.ts'
 import { useNotes } from './useNotes.ts'
+import { usePlanRows } from './usePlanRows.ts'
 
 /** Блок «Сделано вне плана»: свёрнут, пока туда не ушло только что отмеченное. */
 const OFF_PLAN_FOLD = 'today:done-off-plan'
@@ -90,12 +86,7 @@ export function PlanDay({
   const read = useNotes()
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  const [openId, setOpenId] = useState<string | null>(null)
-  /** Набранное в открытой карточке: то, что её закроет или перенесёт, спрашивает до записи (Р-132). */
-  const { cards, typed } = useTyped(useCards(() => setOpenId(null)))
-  /** Открытая карточка: правка из соседнего окна её с места не сдвигает (Р-135). */
-  const held = useHeldNote(read, openId, typed)
+  const { openId, cards, laid, live, ifOpen, row, error, setError } = usePlanRows(read, today, previous)
   useUnsaved(differs('', text))
   /** Последний пункт, у которого поставили или сняли «сделано» (Р-119). */
   const [markedId, setMarkedId] = useState<string | null>(null)
@@ -116,14 +107,12 @@ export function PlanDay({
     if (due.length === 0) return
     for (const note of due) offered.current.add(note.id)
     db.merge('notes', due, 'imported').catch((failure: unknown) => setError(describe(failure)))
-  }, [notes, today])
+  }, [notes, today, setError])
 
   if (read.error) return <p className="error">Записи не прочитались: {read.error}</p>
   if (read.notes === null) return null
 
   const all = read.notes
-  /** По ним строки и встают: открытая — на своём месте (Р-135). Сама строка показывает живую запись. */
-  const laid = placed(all, held)
   const plan = dayPlan(laid, today)
   const tail = overdue(laid, today)
   const offPlan = doneOffPlan(laid, today)
@@ -131,7 +120,6 @@ export function PlanDay({
   const fromLists = tasksFromLists(all)
   const unsorted = tasksFromUnsorted(all)
   const verdict = realism(plan.all, left)
-  const goals = goalsOf(all)
 
   /** Несколько записей одним действием — по тем, что лежат сейчас: главное и его прежнее, весь хвост разом. */
   async function write(change: (fresh: Note[]) => Note[]) {
@@ -189,13 +177,8 @@ export function PlanDay({
   }
 
   const below = (note: Note, apart = false) =>
-    note.id === markedId ? under?.(liveOf(note, held), { apart, onClose: () => setMarkedId(null) }) : undefined
+    note.id === markedId ? under?.(live(note), { apart, onClose: () => setMarkedId(null) }) : undefined
 
-  /** Только у открытого; открытая карточка держит на месте и сделанное, и удалённое в другом окне. */
-  const ifOpen = (note: Note, show: ((note: Note) => ReactNode) | undefined) => {
-    const live = liveOf(note, held)
-    return live.status === 'open' && !live.deleted ? show?.(live) : undefined
-  }
   const starting = (note: Note) => ifOpen(note, start)
 
   // Сняли отметку с того, чего в плане нет, — дело ушло в свёрнутый список
@@ -205,22 +188,7 @@ export function PlanDay({
     (note) => note.id === markedId && !note.deleted && note.status === 'open' && !inSight.has(note.id),
   )
 
-  const common = (note: Note) => ({
-    onMarked: marked,
-    below: below(note),
-    previous: ifOpen(note, previous),
-    note: liveOf(note, held),
-    today,
-    open: openId === note.id,
-    cards,
-    onToggle: () => cards.ask(() => setOpenId(openId === note.id ? null : note.id)),
-    onClose: () => setOpenId(null),
-    onError: setError,
-    pattern: patternOf(note, all),
-    pick: goalPick(liveOf(note, held), goals, all),
-    lists: listPick(liveOf(note, held), all),
-    trip: tripOf(note, all),
-  })
+  const common = (note: Note) => ({ ...row(note), onMarked: marked, below: below(note) })
 
   return (
     <>

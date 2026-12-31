@@ -1,5 +1,5 @@
-import { Link } from 'react-router-dom'
-import { formatDateLong } from '../shared/core/dates.ts'
+import { Link, useSearchParams } from 'react-router-dom'
+import { addDays, formatDateLong, isDateStr, type DateStr } from '../shared/core/dates.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
 import { IosNote } from '../shared/ui/Install.tsx'
 import { Nearby } from '../shared/ui/Nearby.tsx'
@@ -11,13 +11,16 @@ import { Card } from '../ui/card.ts'
 import { useHeldDay } from '../ui/heldDay.ts'
 import { useScreenNames } from '../ui/useScreenNames.ts'
 import { noteIdOf, noteRef } from '../modules/notes/inbox.ts'
-import { shortText } from '../modules/notes/labels.ts'
+import { futureDayText, shortText, TO_TODAY } from '../modules/notes/labels.ts'
+import { futureDay } from '../modules/notes/plan.ts'
 import { PlanDay } from '../modules/notes/PlanDay.tsx'
+import { PlanFuture } from '../modules/notes/PlanFuture.tsx'
 import { QuickNote } from '../modules/notes/QuickNote.tsx'
 import { PastThought } from '../modules/notes/Recall.tsx'
 import { StuckQuestion } from '../modules/notes/Stuck.tsx'
 import { windowLeft } from '../modules/time/day.ts'
 import { DoneToTime } from '../modules/time/DoneToTime.tsx'
+import { DAY_HELD } from '../modules/time/labels.ts'
 import { MeasureCard, MeasureLine } from '../modules/time/Measure.tsx'
 import { PreviousTime } from '../modules/time/PreviousTime.tsx'
 import { dayWindow } from '../modules/time/sleep.ts'
@@ -37,7 +40,7 @@ import { DemoOffer } from '../shared/ui/Demo.tsx'
 import { useWhatsNew } from '../shared/screens/useWhatsNew.ts'
 import { Welcome } from './Welcome.tsx'
 import { WhatsNew } from '../shared/screens/WhatsNew.tsx'
-import { OWN_STORES } from '../app/model.ts'
+import { OWN_STORES, type Note } from '../app/model.ts'
 import { CHANGES } from '../changes.ts'
 
 /** Остаток дня в реализме плана пересчитывается раз в минуту. */
@@ -56,6 +59,10 @@ const MINUTE = 60 * 1000
  * он же ставит под отмеченный пункт запись времени (Р-119), а у открытых —
  * «Начать» и над планом строку идущего дела (Р-149), в карточке у оценки —
  * сколько вышло в прошлый раз (Р-151).
+ *
+ * Стрелками и выбором даты — вперёд (Р-155): `?day=ГГГГ-ММ-ДД` показывает план
+ * того дня целиком и ничего больше. Прошлых дней здесь нет: день в адресе
+ * прошёл или не читается — показывается сегодня.
  */
 export function Today() {
   const first = useFirstRun(OWN_STORES)
@@ -74,27 +81,85 @@ export function Today() {
   const thresholds = useThresholds()
   // Таймер на экране один (Р-149): его делят строка над планом, «Начать» и блок учёта.
   const timed = useTimedThing(useTimedThings())
+  // Листание вперёд (Р-155): день — в адресе. Набрано на нём — полночь ждёт (Р-133).
+  const [params, setParams] = useSearchParams()
+  const aheadHeld = useHeldDay(day)
+  const future = futureDay(params.get('day'), aheadHeld.day)
+  const shown = future ?? day
+  // Сегодняшний — без параметра: тот же адрес, что у вкладки.
+  const show = (next: DateStr) => setParams(next > day ? { day: next } : {})
+  const previous = (note: Note) => <PreviousTime thing={doneThing(note, day)} />
+
+  const head = (
+    <header className="screen-head">
+      <div className="screen-head__row">
+        <h1>{names.today}</h1>
+        <div className="screen-head__tools">
+          {/* «Спросить ИИ» (Р-113, Я-50 «FamilyCore»): вопрос и записи за период одним касанием. */}
+          <AskAiLink />
+          {/* Справка (Р-64): непонятное случается здесь, на главном. */}
+          <Link className="gear" to="/help" aria-label="Справка">
+            <span aria-hidden="true">?</span>
+          </Link>
+          <Link className="gear" to="/settings" aria-label="Настройки">
+            <span aria-hidden="true">⚙</span>
+            {mark && <span className={mark} aria-hidden="true" />}
+          </Link>
+        </div>
+      </div>
+      <div className="day-nav">
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label="Предыдущий день"
+          disabled={shown <= day}
+          onClick={() => show(addDays(shown, -1))}
+        >
+          ‹
+        </button>
+        {/* Поле даты браузера, как на «Учёте» (Р-27): касание открывает календарь. */}
+        <input
+          type="date"
+          name="plan-date"
+          className="day-nav__date"
+          aria-label="Выбрать день"
+          min={day}
+          value={shown}
+          onChange={(event) => {
+            // Пустое и прошлое — остаёмся: `min` обходят ввод с клавиатуры и Safari.
+            const next = event.target.value
+            if (isDateStr(next) && next >= day) show(next)
+          }}
+        />
+        <button type="button" className="icon-btn" aria-label="Следующий день" onClick={() => show(addDays(shown, 1))}>
+          ›
+        </button>
+      </div>
+      <p className="muted">{future === null ? formatDateLong(day) : futureDayText(future, day)}</p>
+      {future !== null && future <= day && <p>{DAY_HELD}</p>}
+      {future !== null && (
+        <button type="button" className="btn day-nav__back" onClick={() => show(day)}>
+          {TO_TODAY}
+        </button>
+      )}
+    </header>
+  )
+
+  // Будущий день — только его план: остальное на экране — про сегодня.
+  if (future !== null) {
+    return (
+      <>
+        {head}
+        <Card cards={aheadHeld.inside}>
+          <PlanFuture key={future} day={future} today={day} previous={previous} />
+        </Card>
+      </>
+    )
+  }
 
   return (
     <>
-      <header className="screen-head">
-        <div className="screen-head__row">
-          <h1>{names.today}</h1>
-          <div className="screen-head__tools">
-            {/* «Спросить ИИ» (Р-113, Я-50 «FamilyCore»): вопрос и записи за период одним касанием. */}
-            <AskAiLink />
-            {/* Справка (Р-64): непонятное случается здесь, на главном. */}
-            <Link className="gear" to="/help" aria-label="Справка">
-              <span aria-hidden="true">?</span>
-            </Link>
-            <Link className="gear" to="/settings" aria-label="Настройки">
-              <span aria-hidden="true">⚙</span>
-              {mark && <span className={mark} aria-hidden="true" />}
-            </Link>
-          </div>
-        </div>
-        <p className="muted">{formatDateLong(day)}</p>
-      </header>
+      {head}
 
       {/* Сегодня особый день — плашкой; отмечают на «Учёте» (Р-91). */}
       <SpecialToday day={day} />
@@ -150,7 +215,7 @@ export function Today() {
           />
         )}
         start={(note) => <StartThing key={`start:${note.id}`}session={timed} thing={doneThing(note, day)} />}
-        previous={(note) => <PreviousTime thing={doneThing(note, day)} />}
+        previous={previous}
       />
 
       {/* Раз в неделю — про одно застрявшее (Р-128). Зовёт обзор — молчит: в нём то же самое. */}

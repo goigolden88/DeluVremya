@@ -3702,6 +3702,145 @@ async function aheadScenario() {
 }
 
 /**
+ * Будущий день на «Сегодня» (Р-155): стрелки вперёд и обратно, день целиком — с ежедневными,
+ * делом на период и тремя кормами, — «Назад», перезагрузка, выбор даты, «Свободно» и поле,
+ * перенос карточкой, повтор — к правилу, вход из «Впереди», чужой адрес. Показ в базу
+ * не пишет. Полночь — в `midnightScenario`. Своё в конце убирает.
+ */
+async function futureDayScenario() {
+  const { type, submit, press, label, stored } = leaving
+  const updatedAt = '2026-01-15T10:00:00.000Z'
+  const task = (id, text, plannedFor, more = {}) => ({
+    id, updatedAt, text, kind: 'task', capturedOn: localDay(), plannedFor, status: 'open', ...more,
+  })
+  const [from, day, until] = [localDay(1), localDay(3), localDay(4)]
+  const daily = { from, until, every: 'days', step: 1 }
+  const records = [
+    task('future-daily', 'Листание: растяжка', null, { estMin: 15, remindAt: '08:05', repeat: daily }),
+    ...[1, 2, 3].map((number) => task(`future-cat${number}`, `Листание: кошка · ${number} из 3`, null, { repeat: daily })),
+    task('future-own', 'Листание: забрать очки', day, { estMin: 30 }),
+    task('future-span', 'Листание: собрать чемодан', from, { plannedTo: day }),
+    task('future-late', 'Листание: просрочено', localDay(-2)),
+  ]
+  await leaving.put({ notes: records })
+  const text = () => screen()
+  const hash = () => run('location.hash')
+  const at = (offset) => `#/?day=${localDay(offset)}`
+  const backOff = () => run(`document.querySelector('[aria-label="Предыдущий день"]').disabled`)
+  /** Сколько записей базы — пункты своих повторов на дни вперёд. */
+  const written = () => run(`new Promise((done, fail) => {
+    const request = indexedDB.open('deluvremya')
+    request.onerror = () => fail(request.error)
+    request.onsuccess = () => {
+      const all = request.result.transaction('notes').objectStore('notes').getAllKeys()
+      all.onsuccess = () => {
+        request.result.close()
+        done(all.result.filter((id) => /^future-(daily|cat\\d):/.test(id)).length)
+      }
+    }
+  })`)
+
+  await go('/')
+  const first = [await backOff(), has(await text(), 'К сегодня')]
+  for (let step = 0; step < 3; step++) await label('Следующий день')
+  await waitFor(hasOnPage('забрать очки'), 5000)
+  const seen = await text()
+  const rows = ['растяжка', 'кошка · 1 из 3', 'кошка · 2 из 3', 'кошка · 3 из 3', 'забрать очки', 'собрать чемодан']
+  check(
+    'листание вперёд: будущий день целиком — ежедневные, три раза в день, дело на период, сумма и час; «Назад» на сегодняшнем не работает — Р-155',
+    first[0] === true && !first[1] && (await hash()) === at(3) && has(seen, 'через 3 дня') && rows.every((row) => has(seen, row)) &&
+      has(seen, '5 дел · 45 мин, без оценки — 3 · 1 дело на период') && has(seen, 'напомнить в 08:05') && !(await backOff()),
+    `${await hash()}; ${rows.filter((row) => !has(seen, row)).join(', ') || 'всё на месте'}; ${line(seen, 'дел ·')}`,
+  )
+  const today = await run(`document.querySelectorAll('[name=plan-text], .fold__btn, .preset, .timed, .stuck, .check-btn').length`)
+  check(
+    'на будущем дне нет того, что про сегодня: учёта, хвоста, «Впереди», галочек; пунктов повторов в базе нет — Р-155',
+    today === 0 && !has(seen, 'С прошлых дней') && !has(seen, 'просрочено') && has(seen, 'К сегодня') && (await written()) === 0,
+    `лишнего ${today}; пунктов повторов ${await written()}`,
+  )
+
+  await run('history.back()')
+  await sleep(700)
+  const back = [await hash(), has(await text(), 'через 2 дня')]
+  await reload(hasOnPage('через 2 дня'))
+  const reloaded = [await hash(), has(await text(), 'кошка · 3 из 3'), has(await text(), 'забрать очки')]
+  await label('Предыдущий день')
+  const near = has(await text(), '· завтра')
+  await label('Предыдущий день')
+  const home = [await hash(), await backOff(), has(await text(), 'С прошлых дней')]
+  check(
+    '«Назад» возвращает на прежний день, перезагрузка его держит, «‹» доводит до сегодня — Р-155',
+    back[0] === at(2) && back[1] && reloaded[0] === at(2) && reloaded[1] && !reloaded[2] && near &&
+      home[0] === '#/' && home[1] === true && home[2],
+    JSON.stringify([back, reloaded, near, home]),
+  )
+
+  // ─ Выбор даты, пустой день, дело на нём и перенос его карточкой.
+  await type('input[name=plan-date]', localDay(40))
+  await waitFor(hasOnPage('Свободно'), 5000)
+  const free = [await hash(), has(await text(), 'Свободно'), await run(`document.activeElement?.name ?? ''`)]
+  await type('input[name=ahead-text]', 'Листание: записаться')
+  await submit('input[name=ahead-text]')
+  const put = [has(await text(), 'записаться'), has(await text(), 'Свободно')]
+  await press('button.plan-item__text', 'Листание: записаться')
+  const card = await run(`document.querySelector('.plan-card textarea[name=plan-note-text]')?.value ?? null`)
+  await type('.plan-card input[name=plan-day]', localDay(41))
+  await sleep(700)
+  const left = has(await text(), 'Свободно')
+  await label('Следующий день')
+  await sleep(300)
+  const moved = has(await text(), 'записаться')
+  check(
+    'выбор даты; пустой день — «Свободно» и поле без клавиатуры; дело встаёт на него и переносится своей карточкой — Р-155',
+    free[0] === at(40) && free[1] && free[2] !== 'ahead-text' && put[0] && !put[1] && card === 'Листание: записаться' && left && moved,
+    JSON.stringify([free, put, card, left, moved]),
+  )
+
+  await press('button', 'К сегодня')
+  const returned = [await hash(), await run(`document.querySelector('[name=plan-text]') !== null`)]
+  const wrong = []
+  for (const each of [localDay(-1), '2027-02-31', 'завтра', localDay()]) {
+    await go(`/?day=${encodeURIComponent(each)}`)
+    wrong.push((await backOff()) === true && !has(await text(), 'К сегодня') && (await run(`document.querySelector('[name=plan-text]') !== null`)))
+  }
+  check(
+    '«К сегодня» возвращает; прошлый, неверный и сегодняшний день в адресе — показано сегодня — Р-155',
+    returned[0] === '#/' && returned[1] === true && wrong.every(Boolean),
+    JSON.stringify([returned, wrong]),
+  )
+
+  // ─ «Впереди»: название дня — на этот день; строка «Каждый день» с этим не спорит. Повтор — к правилу.
+  await go('/')
+  await unfold('Впереди')
+  await run(`window.scrollTo(0, document.documentElement.scrollHeight)`)
+  await act(`document.querySelectorAll('.ahead__day')[2]?.querySelector('h3 a')?.click()`)
+  await waitFor(hasOnPage('забрать очки'), 5000)
+  const byAhead = [await hash(), await run('window.scrollY')]
+  await act(`const link = [...document.querySelectorAll('a.ahead__repeat')].find((el) => el.textContent.includes('растяжка')); link?.click()`)
+  await sleep(1000)
+  const rule = await run(`document.querySelector('textarea[name=repeat-text]')?.value ?? ''`)
+  check(
+    '«Впереди»: название дня ведёт на этот день, с начала экрана; повтор на нём — к своему правилу — Р-155',
+    byAhead[0] === at(3) && byAhead[1] === 0 && rule === 'Листание: растяжка' && (await stored('notes', `future-daily:${day}`)).id === undefined,
+    JSON.stringify([byAhead, rule]),
+  )
+
+  await run(`new Promise((done) => {
+    const request = indexedDB.open('deluvremya')
+    request.onsuccess = () => {
+      const tx = request.result.transaction('notes', 'readwrite')
+      const all = tx.objectStore('notes').getAll()
+      all.onsuccess = () => {
+        for (const each of all.result) if (each.text.startsWith('Листание: ')) tx.objectStore('notes').delete(each.id)
+      }
+      tx.oncomplete = () => { request.result.close(); done(true) }
+    }
+  })`)
+  await go('/')
+  await reload(hasOnPage('План'))
+}
+
+/**
  * Дело на период (Р-101): «По какой день» в карточке дела на «Заметках» —
  * конец раньше начала даёт ошибку и в план не ставит, верный — период
  * в строке плана; в карточке пункта плана срок виден и правится, день
@@ -7858,6 +7997,10 @@ async function leaveScenario() {
       field: 'input[name=ahead-text]', text: 'Уход: на день',
     },
     {
+      name: 'дело на будущем дне', at: `/?day=${localDay(40)}`, open: async () => {},
+      field: 'input[name=ahead-text]', text: 'Уход: на будущем дне',
+    },
+    {
       name: 'название шаблона', at: '/', open: () => unfold('Шаблоны'),
       field: 'input[name=template-new]', text: 'Уход: шаблон',
     },
@@ -8741,6 +8884,37 @@ async function midnightScenario() {
     isFree(nearPlan[0]) && nearPlan[1] === 'Полночь: новый пункт' && isKept(nearSleep, '23:15') &&
       planned.plannedFor === next && isKept(afterPlan, '23:15') && isFree(await main()),
     `${JSON.stringify([...nearPlan, nearSleep, afterPlan])}; пункт на ${planned.plannedFor}`,
+  )
+  await clock(0)
+
+  // ─ Будущий день (Р-155): наступил — показано сегодня; набрано на нём — ждёт, записали — сегодня.
+  const AHEAD = 'input[name=ahead-text]'
+  const ahead = async () => ({
+    head: has(await head(), nextText) ? 'новый' : 'иной',
+    future: has(await head(), 'К сегодня'),
+    held: has(await head(), HELD),
+    plan: await run(`document.querySelector(${JSON.stringify(PLAN)}) !== null`),
+  })
+  await go(`/?day=${next}`)
+  const coming = await ahead()
+  await clock(1)
+  const came = await ahead()
+  await clock(0)
+  await type(AHEAD, 'Полночь: на завтра')
+  await clock(1)
+  const waits = [await ahead(), await value(AHEAD)]
+  await submit(AHEAD)
+  const added = await ahead()
+  const inPlan = has(await screen(), 'Полночь: на завтра')
+  // Две полуночи без набранного: показанный день прошёл — вместо него сегодняшний.
+  await clock(2)
+  const past = await ahead()
+  check(
+    'полночь на открытом будущем дне: он стал сегодняшним; набрано — ждёт записи, дело легло в него; прошлого нет — Р-155',
+    coming.future && !coming.plan && came.head === 'новый' && !came.future && came.plan &&
+      waits[0].future && waits[0].held && waits[1] === 'Полночь: на завтра' &&
+      !added.future && added.plan && inPlan && past.head === 'иной' && !past.future && past.plan,
+    JSON.stringify([coming, came, ...waits, added, inPlan, past]),
   )
   await clock(0)
 
@@ -9708,7 +9882,8 @@ const PARTS = {
   windows: [seedNotes, windowsScenario],
   cards: [seedNotes, cardWindowsScenario],
   // Таймер у дела (Р-149): часы страницы и настройку таймера двигает сам — отдельно от прочих.
-  timed: [seedNotes, timedThingScenario],
+  // Листание дней (Р-155) — здесь же: кладёт своё и убирает, а часть короткая.
+  timed: [seedNotes, futureDayScenario, timedThingScenario],
   // Соседа кладёт «Рядом», «Порядок один» — доведение: демо проверяет, что в нём их нет.
   polish: [seedPolish, polishScenario, nearbyScenario, demoScenario, offlineScenario],
 }

@@ -18,7 +18,7 @@ import {
   firstLine,
   remindText,
 } from './labels.ts'
-import { planNote } from './plan.ts'
+import { futureLink, planNote } from './plan.ts'
 import { parseRemindAt } from './remind.ts'
 import { patternIdOf, patternLink, weekAhead } from './repeat.ts'
 
@@ -26,8 +26,21 @@ function describe(error: unknown): string {
   return error instanceof Error ? error.message : 'Неизвестная ошибка'
 }
 
-/** Поле под днём: дело сразу встаёт на него. Остаётся открытым — дел бывает несколько. */
-function AddToDay({ day, name, today }: { day: DateStr; name: string; today: DateStr }) {
+/**
+ * Поле под днём: дело сразу встаёт на него. Остаётся открытым — дел бывает несколько.
+ * `focus` — поле раскрыли кнопкой; стоит на экране само — клавиатура не выскакивает.
+ */
+export function AddToDay({
+  day,
+  name,
+  today,
+  focus = false,
+}: {
+  day: DateStr
+  name: string
+  today: DateStr
+  focus?: boolean
+}) {
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -61,7 +74,7 @@ function AddToDay({ day, name, today }: { day: DateStr; name: string; today: Dat
           name="ahead-text"
           aria-label={`Дело на день: ${name}`}
           placeholder="Дело на этот день"
-          autoFocus
+          autoFocus={focus}
           value={text}
           onChange={(event) => setText(event.target.value)}
         />
@@ -78,7 +91,7 @@ function AddToDay({ day, name, today }: { day: DateStr; name: string; today: Dat
  * Повтор, который выпадет на день: до своего дня пункта нет, отмечать
  * и переносить нечего — тап ведёт к самому повтору на «Заметках».
  */
-function RepeatRow({ item }: { item: Note }) {
+export function RepeatRow({ item }: { item: Note }) {
   const remindAt = parseRemindAt(item.remindAt)
   return (
     <li className="plan-item">
@@ -101,6 +114,7 @@ function RepeatRow({ item }: { item: Note }) {
  * намечено, — а дальше только дни, на которые что-то поставлено рукой.
  * Ежедневные — одной строкой сверху, со своим временем: в счёте дней их нет (Р-130).
  * Повторы считаются по правилу, в базу отсюда пишется только дело из поля «+».
+ * Название дня ведёт на его план целиком (Р-155).
  *
  * `row` — строка дела: та же, что в плане дня, её состояние держит `PlanDay`.
  */
@@ -147,7 +161,11 @@ export function PlanAhead({
           <div key={day} className="ahead__day">
             <div className="ahead__head">
               <div className="ahead__title">
-                <h3 className="unit__name">{name}</h3>
+                <h3 className="unit__name">
+                  <Link className="ahead__link" to={futureLink(day)}>
+                    {name}
+                  </Link>
+                </h3>
                 <span className="muted">{aheadLoadText(load)}</span>
               </div>
               <button
@@ -162,7 +180,7 @@ export function PlanAhead({
             </div>
             {addTo === day && (
               <Card cards={fields}>
-                <AddToDay day={day} name={name} today={today} />
+                <AddToDay day={day} name={name} today={today} focus />
               </Card>
             )}
             {own.length + repeats.length > 0 && (
@@ -179,7 +197,11 @@ export function PlanAhead({
 
       {week.later.map((group) => (
         <div key={group.day} className="ahead__later">
-          <h3 className="unit__name">{dayText(group.day, today)}</h3>
+          <h3 className="unit__name">
+            <Link className="ahead__link" to={futureLink(group.day)}>
+              {dayText(group.day, today)}
+            </Link>
+          </h3>
           <ul className="plain">{group.notes.map(row)}</ul>
         </div>
       ))}

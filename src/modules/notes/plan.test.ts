@@ -7,6 +7,7 @@ import {
   changesList,
   dayPlan,
   doneOffPlan,
+  futureDay,
   mainOf,
   makeMain,
   movePlanItem,
@@ -184,6 +185,19 @@ describe('впереди (Р-37)', () => {
       [TOMORROW, ['02', '03']],
       ['2026-09-20', ['01']],
     ])
+  })
+})
+
+describe('будущий день из адреса — Р-155', () => {
+  it('день вперёд — он; нет, прошлый, сегодняшний и кривой — сегодня', () => {
+    expect(futureDay(TOMORROW, TODAY)).toBe(TOMORROW)
+    for (const param of [null, '', YESTERDAY, TODAY, '2026-02-30', '2027-13-01', 'завтра', '10000-01-01']) {
+      expect(futureDay(param, TODAY)).toBeNull()
+    }
+  })
+
+  it('наступил — уже не будущий', () => {
+    expect(futureDay(TOMORROW, TOMORROW)).toBeNull()
   })
 })
 
