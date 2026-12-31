@@ -265,6 +265,24 @@
   text-align: right;
 }
 
+/* Раздел, к которому ведёт ссылка (Р-154): обёртка с id не меняет отступ между соседями. */
+.fold--folded + .fold-anchor > .block:not(.fold--folded),
+.fold-anchor:has(> .fold--folded) + .block:not(.fold--folded) {
+  margin-top: 16px;
+}
+
+/* Час напоминания в карточке: ссылка и «Убрать час» — под палец. */
+.remind-off a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+.remind-clear {
+  align-self: flex-start;
+  min-height: 44px;
+}
+
 /* Полки «Заметок» (Р-144): блок и «Новый» — в одной клетке, кнопка в строке заголовка. */
 .shelf {
   display: grid;

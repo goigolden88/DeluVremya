@@ -9,9 +9,11 @@ import { differs } from '../../shared/ui/leave.ts'
 import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
 import { Card, type Cards } from '../../ui/card.ts'
 import { useFollowing } from '../../ui/following.ts'
-import { durationText } from './labels.ts'
+import { durationText, remindText } from './labels.ts'
 import { NoteText, useNoteText, type NoteStore } from './NoteText.tsx'
-import { ESTIMATE_CHOICES, readEstimate, withEstimate } from './plan.ts'
+import { ESTIMATE_CHOICES, readEstimate, withEstimate, withRemindAt } from './plan.ts'
+import { parseRemindAt } from './remind.ts'
+import { RemindField } from './RemindField.tsx'
 import {
   amendPattern,
   chooseEvery,
@@ -300,6 +302,8 @@ type ItemProps = {
 export function RepeatItem({ pattern, today, open, cards, onToggle, onClose, onError, anchor }: ItemProps) {
   const meta = [patternLine(pattern)]
   if (pattern.estMin !== undefined) meta.push(durationText(pattern.estMin))
+  const remindAt = parseRemindAt(pattern.remindAt)
+  if (remindAt !== null) meta.push(remindText(remindAt))
   if (pattern.main) meta.push('главное')
   return (
     <li className="note" id={anchor}>
@@ -347,7 +351,7 @@ function patternStore(today: DateStr): NoteStore {
 }
 
 /**
- * Правка повтора: текст, оценка, «главное», правило, «Остановить повтор».
+ * Правка повтора: текст, оценка, час напоминания, «главное», правило, «Остановить повтор».
  * Правка уходит и в пункты с сегодняшнего дня, ещё не отмеченные; прошлые
  * и сделанные — как были.
  */
@@ -451,6 +455,13 @@ function RepeatCard({
         </button>
       </form>
       {estimateError && <p className="error">{estimateError}</p>}
+
+      <RemindField
+        name="repeat-remind"
+        note={pattern}
+        time={parseRemindAt(pattern.remindAt)}
+        onPick={(time) => void text.touch((fresh) => withRemindAt(fresh, time))}
+      />
 
       <div className="chips" role="group" aria-label="Главное">
         <button

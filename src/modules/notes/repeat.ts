@@ -28,7 +28,7 @@ import {
 import { applyEdit, type Edited, type EditOptions } from '../../shared/core/edited.ts'
 import type { Note, NoteRepeat } from '../../app/model.ts'
 import { compareNotes, inboxLink } from './inbox.ts'
-import { ahead, dayPlan, planLoad, withoutMain, type DayGroup, type PlanLoad } from './plan.ts'
+import { ahead, dayPlan, planLoad, withoutMain, withRemindAt, type DayGroup, type PlanLoad } from './plan.ts'
 
 /** Кнопка формы правила. «Каждый день» — только кнопка: в записи это «каждые N дней» с шагом 1 (Р-146). */
 export type RuleEvery = 'daily' | NoteRepeat['every']
@@ -183,7 +183,7 @@ export function patternOf(note: Note, notes: readonly Note[]): Note | null {
 }
 
 /**
- * Пункт дня из образца: текст, оценка и «главное» — как у повтора; замысел
+ * Пункт дня из образца: текст, оценка, час и «главное» — как у повтора; замысел
  * образца — тоже. Записан в свой день: в раскладке он ляжет в один и тот же
  * месячный файл на любом устройстве.
  */
@@ -198,6 +198,7 @@ export function occurrence(pattern: Note, day: DateStr): Note {
     plannedFor: day,
     status: 'open',
     ...(pattern.estMin !== undefined ? { estMin: pattern.estMin } : {}),
+    ...(pattern.remindAt !== undefined ? { remindAt: pattern.remindAt } : {}),
     ...(pattern.main ? { main: true } : {}),
     refs: [...goals, repeatRef(pattern.id)],
   }
@@ -318,7 +319,7 @@ export function weekAhead(notes: readonly Note[], today: DateStr): WeekAhead {
 
 /**
  * Дело становится образцом: из плана уходит, период, место в дне и день
- * выполнения снимаются. «Главное» остаётся — оно перейдёт пунктам.
+ * выполнения снимаются. «Главное» и час напоминания остаются — перейдут пунктам.
  */
 export function toPattern(note: Note, rule: NoteRepeat): Note {
   const { plannedTo: _plannedTo, order: _order, doneOn: _doneOn, ...rest } = note
@@ -369,8 +370,8 @@ function returnedToday(before: Note, after: Note, notes: readonly Note[], today:
 
 /**
  * Правка повтора: новый образец и его пункты с сегодняшнего дня, ещё
- * не отмеченные. Пунктам переходит то, что поменялось, — текст, оценка,
- * «главное»; своё у пункта остаётся. Пункт, который больше не выпадает
+ * не отмеченные. Пунктам переходит то, что поменялось, — текст, оценка, час
+ * напоминания, «главное»; своё у пункта остаётся. Пункт, который больше не выпадает
  * по новому правилу, убирается — кроме перенесённого рукой: его день выбран
  * человеком. Вернулось правило в тот же день — возвращается и сегодняшний
  * пункт. Прошлые и сделанные — как были. `notes` — вместе с удалёнными.
@@ -398,6 +399,7 @@ export function editPattern(before: Note, after: Note, notes: readonly Note[], t
         next = { ...next, estMin: after.estMin }
       }
     }
+    if (after.remindAt !== before.remindAt) next = withRemindAt(next, after.remindAt ?? null)
     if (Boolean(after.main) !== Boolean(before.main)) next = after.main ? { ...next, main: true } : withoutMain(next)
     if (next !== item) changed.push(next)
   }
