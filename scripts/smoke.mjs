@@ -6793,8 +6793,9 @@ async function workLinksScenario() {
  * запись о работе спрашивает «Та же работа?», «Та же» исправляет минуты
  * блока, «Отменить» возвращает прежние; снятая у дела галочка и «Убрать»
  * отвязывают дело, а блок остаётся. Сначала «Продуктивность»: дело
- * спрашивает о том же, минуты записи не меняются. Идёт следом за
- * `workLinksScenario`; дела и блоки за собой убирает.
+ * спрашивает о том же, минуты записи не меняются. Последним — вчерашний блок
+ * того же вида с другим объёмом: помнится только категория (Р-153). Идёт следом
+ * за `workLinksScenario`; дела и блоки за собой убирает.
  */
 async function sameWorkScenario() {
   const flat = (text) => text.replace(/\s+/g, ' ')
@@ -6986,6 +6987,83 @@ async function sameWorkScenario() {
   }
   const cleaned = await blocks()
   check('ссылка одна — «Отменить» под записью убирает блок целиком — Р-129', cleaned.length === 0, show(cleaned))
+
+  // ─ Вчера — та же «Статья», но другой объём: категория помнится, чужое время — нигде (Р-153).
+  await planWork('55')
+  const memory = JSON.parse(await run(`new Promise((done, fail) => {
+    const request = indexedDB.open('deluvremya')
+    request.onerror = () => fail(request.error)
+    request.onsuccess = () => {
+      const tx = request.result.transaction(['notes', 'categories'])
+      const found = {}
+      tx.objectStore('notes').getAll().onsuccess = ({ target }) => {
+        const deal = target.result.find((each) => !each.deleted && each.text.replace(/\\s/g, ' ') === 'Статья, 55 знаков')
+        found.kind = (deal?.refs ?? []).find((ref) => ref.startsWith('workKind:'))
+      }
+      tx.objectStore('categories').getAll().onsuccess = ({ target }) => {
+        found.category = target.result.find((each) => !each.deleted && each.name === 'Прогулка')?.id
+      }
+      tx.oncomplete = () => { request.result.close(); done(JSON.stringify(found)) }
+      tx.onerror = () => fail(tx.error)
+    }
+  })`))
+  const yesterday = {
+    id: 'same-past', updatedAt: '2026-01-15T10:00:00.000Z', date: localDay(-1), categoryId: memory.category, minutes: 7,
+    note: 'Статья, 900 знаков', refs: ['note:same-past-deal', memory.kind],
+  }
+  await leaving.put({ time: [yesterday] })
+  await go('/')
+  await waitFor(item('55'), 5000)
+  const toggleCard = async () => {
+    await act(`const row = ${item('55')}; row?.querySelector('button.plan-item__text')?.click()`)
+    await sleep(700)
+  }
+  await toggleCard()
+  const card = JSON.parse(await run(`JSON.stringify({
+    open: Boolean(${item('55')}?.querySelector('.plan-card [aria-label="Оценка"]')),
+    hint: ${item('55')}?.querySelector('.previous-time')?.textContent ?? '',
+  })`))
+  await toggleCard()
+  const otherAmount = await tick('55')
+  check(
+    'вчера тот же вид работы, но другой объём: в карточке «в прошлый раз» нет, после галочки категория известна, а кнопки прошлого раза нет — Р-153',
+    memory.kind !== undefined && memory.category !== undefined && card.open && card.hint === '' &&
+      /Записать .+ в «Прогулка»/.test(otherAmount) && !has(otherAmount, 'в прошлый раз') && !has(otherAmount, 'в какую категорию'),
+    `карточка ${JSON.stringify(card)}; ${otherAmount}`,
+  )
+
+  // Оценку стёрли — чужих минут не подставляет: категория стоит, минуты — её кнопками; снятый выбор сам не возвращается.
+  await tick('55')
+  await toggleCard()
+  await act(`byText('.plan-card button', 'Без оценки')?.click()`)
+  await sleep(700)
+  await toggleCard()
+  await tick('55')
+  const choice = async () =>
+    JSON.parse(await run(`(() => {
+      const select = document.querySelector('.done-time select')
+      return JSON.stringify({
+        category: select?.selectedOptions[0]?.textContent.trim() ?? '',
+        presets: [...document.querySelectorAll('.done-time .preset')].map((el) => el.textContent.replace(/\\s/g, ' ').trim()),
+      })
+    })()`))
+  const ready = await choice()
+  await run(`(() => {
+    const select = document.querySelector('.done-time select')
+    if (!select) return
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, '')
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+  })()`)
+  await sleep(400)
+  const cleared = await choice()
+  check(
+    'оценки нет, прошлый раз — другого объёма: категория подставлена, минуты — её кнопками, а не чужие; «не выбрана» остаётся — Р-153',
+    ready.category === 'Прогулка' && ready.presets.includes('+30') && !ready.presets.some((text) => has(text, '7 мин')) &&
+      cleared.category === 'не выбрана' && cleared.presets.length === 0,
+    `${JSON.stringify(ready)} → ${JSON.stringify(cleared)}`,
+  )
+  await removeDeal('55')
+  await leaving.put({ time: [{ ...yesterday, deleted: true }] })
 }
 
 /**

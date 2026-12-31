@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Category, TimeBlock } from '../../app/model.ts'
-import { createPreset } from './categories.ts'
+import { createPreset, MINUTES_PER_DAY } from './categories.ts'
 import {
   alreadyOn,
   blockFromThing,
@@ -13,7 +13,7 @@ import {
   minuteChoices,
   minutesByThing,
   minutesOf,
-  pastForEstimate,
+  pastTime,
   released,
   restored,
   timeOffer,
@@ -21,7 +21,7 @@ import {
   usualCategory,
   type DoneThing,
 } from './fromPlan.ts'
-import { keptManyLine, lastOnlyNote, otherButton, pastTimeLine, sameButton, sameLine } from './labels.ts'
+import { keptManyLine, lastOnlyNote, otherButton, pastTimeLine, pastTooLongLine, sameButton, sameLine } from './labels.ts'
 import { blockFromDraft, DEFAULT_MINUTES } from './retro.ts'
 
 const AT = '2026-12-23T10:00:00.000Z'
@@ -262,7 +262,7 @@ describe('прошлый раз — Р-151', () => {
     block('3', { date: '2026-12-27', minutes: 10, note: 'Пробежка', refs: ['note:N1'] }),
   ]
   const seen = (blocks: readonly TimeBlock[], over: Partial<DoneThing> = {}) => {
-    const found = pastForEstimate(blocks, thing({ day: '2026-12-30', ...over }))
+    const found = pastTime(blocks, thing({ day: '2026-12-30', ...over }))
     return found && [found.minutes, found.date]
   }
 
@@ -327,6 +327,70 @@ describe('прошлый раз — Р-151', () => {
     expect(seen(long)).toEqual([1800, '2026-12-27'])
     expect(timeOffer(thing(), long, all)).toMatchObject({ minutes: 30, previous: null })
     expect(timeOffer(thing({ minutes: null }), long, all)).toMatchObject({ minutes: 600, previous: null })
+  })
+
+  it('больше суток — предложение несёт сумму и день, а без оценки — и что на кнопке кусок; ровно сутки — обычная кнопка (Р-153)', () => {
+    const lasting = (last: number) => [{ ...past[0]!, minutes: 600 }, { ...past[1]!, minutes: 600 }, { ...past[2]!, minutes: last }]
+    const day = lasting(240)
+    expect(seen(day)).toEqual([MINUTES_PER_DAY, '2026-12-27'])
+    expect(timeOffer(thing(), day, all)).toEqual({ kind: 'known', category: sport, minutes: 30, previous: MINUTES_PER_DAY })
+    expect(timeOffer(thing({ minutes: null }), day, all)).toEqual({
+      kind: 'known',
+      category: sport,
+      minutes: MINUTES_PER_DAY,
+      previous: null,
+    })
+
+    const over = lasting(241)
+    const tooLong = { minutes: MINUTES_PER_DAY + 1, date: '2026-12-27' }
+    expect(seen(over)).toEqual([MINUTES_PER_DAY + 1, '2026-12-27'])
+    expect(timeOffer(thing(), over, all)).toEqual({
+      kind: 'known',
+      category: sport,
+      minutes: 30,
+      previous: null,
+      tooLong: { ...tooLong, piece: false },
+    })
+    expect(timeOffer(thing({ minutes: null }), over, all)).toEqual({
+      kind: 'known',
+      category: sport,
+      minutes: 241,
+      previous: null,
+      tooLong: { ...tooLong, piece: true },
+    })
+  })
+
+  it('слова о прошлом разе больше суток: с оценкой и без, день не этого года — с годом (Р-153)', () => {
+    expect(pastTooLongLine(1800, '2026-12-27', '2026-12-30', false)).toBe(
+      'в прошлый раз — 30 ч, 27.12: больше суток одной записью не внести',
+    )
+    expect(pastTooLongLine(1800, '2025-12-27', '2026-01-02', true)).toBe(
+      'в прошлый раз — 30 ч, 27.12.2025: больше суток одной записью не внести, на кнопке — один кусок того раза',
+    )
+  })
+
+  it('число в карточке и на кнопке — одно: обычное дело, повтор и дело из «Продуктивности» (Р-153)', () => {
+    const KIND = 'workKind:K'
+    const [text, kindText] = ['Пробежка', 'Статья, 3 000 знаков']
+    const blocks = [
+      ...past,
+      block('4', { date: '2026-12-28', minutes: 70, note: 'Зарядка', refs: ['note:P:2026-12-28', 'repeat:P'] }),
+      block('5', { date: '2026-12-26', minutes: 95, note: kindText, refs: ['note:N5', KIND] }),
+      block('6', { date: '2026-12-28', minutes: 5, note: 'Статья, 50 знаков', refs: ['note:N6', KIND] }),
+    ]
+    const cases: [Partial<DoneThing>, number | null][] = [
+      [{ text }, 55],
+      [{ text: 'Растяжка', memory: 'repeat:P' }, 70],
+      [{ text: kindText, memory: KIND }, 95],
+      [{ text: 'Статья, 700 знаков', memory: KIND }, null],
+    ]
+    for (const [over, minutes] of cases) {
+      expect(seen(blocks, over)?.[0] ?? null).toBe(minutes)
+      expect(timeOffer(thing(over), blocks, all)).toMatchObject({ kind: 'known', minutes: 30, previous: minutes })
+      expect(timeOffer(thing({ ...over, minutes: null }), blocks, all)).toMatchObject(
+        minutes === null ? { kind: 'choose', category: sport } : { kind: 'known', minutes, previous: null },
+      )
+    }
   })
 
   it('слова: день без года, а не в этом году — с годом', () => {
@@ -423,12 +487,35 @@ describe('одна работа — один блок (Р-129)', () => {
 
   it('«в прошлый раз» — у дела есть, у точных минут записи нет', () => {
     const past = [fromWork({ date: '2026-12-20', minutes: 45 })]
-    expect(timeOffer(deal(), past, all)).toEqual({ kind: 'known', category: sport, minutes: 100, previous: 45 })
+    // Объём другой — прошлого раза нет, а категория известна (Р-153).
+    expect(timeOffer(deal(), past, all)).toEqual({ kind: 'known', category: sport, minutes: 100, previous: null })
+    const same = [fromWork({ date: '2026-12-20', minutes: 45, note: 'статья,  3 000 знаков' })]
+    expect(timeOffer(deal(), same, all)).toEqual({ kind: 'known', category: sport, minutes: 100, previous: 45 })
     expect(timeOffer(work({ ref: 'work:W2' }), past, all)).toEqual({
       kind: 'known',
       category: sport,
       minutes: 90,
       previous: null,
+    })
+  })
+
+  it('ни оценки, ни того же текста — категория по виду подставлена, минуты выбирает человек (Р-153)', () => {
+    const other = [fromWork({ date: '2026-12-20', minutes: 45 })]
+    const choose = { kind: 'choose', categories: [sport, reading], category: sport }
+    expect(timeOffer(deal({ minutes: null }), other, all)).toEqual(choose)
+    // Тот же текст есть — время того раза, хоть другой объём записан и позже; категория — последнего по виду.
+    const same = fromDeal({ id: '0', date: '2026-12-19', minutes: 95, refs: ['note:N0', KIND], categoryId: 'reading' })
+    expect(timeOffer(deal({ minutes: null }), [...other, same], all)).toEqual({
+      kind: 'known',
+      category: sport,
+      minutes: 95,
+      previous: null,
+    })
+    // «Другая» после вопроса — с тем же выбором, а категория в архиве — как в первый раз.
+    expect(timeOffer(deal({ minutes: null }), [fromWork()], all)).toMatchObject({ kind: 'same', other: choose })
+    expect(timeOffer(deal({ minutes: null }), other, [category('sport', { archived: true }), reading])).toEqual({
+      kind: 'choose',
+      categories: [reading],
     })
   })
 
