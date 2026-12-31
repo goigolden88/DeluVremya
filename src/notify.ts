@@ -25,7 +25,7 @@ import { readMeasure } from './modules/time/measureStore.ts'
 import { lastEntry, remindsOn, silenceFrom, unfilledNotice, type Notice } from './modules/time/remind.ts'
 import { zvonok } from './push.ts'
 import { dueWeek, reviewNotice } from './screens/review.ts'
-import { atTime, BELL_KEYS, type Bell, type BellSetup } from './shared/bell.ts'
+import { atTime, BELL_KEYS, type Bell, type BellAlarm, type BellSetup } from './shared/bell.ts'
 import { toDateStr, weekPeriod, type DateStr } from './shared/core/dates.ts'
 import type { KeyValue } from './shared/core/db.ts'
 import { createReminders, DAY_KEYS, stillAsking, type Reminders, type Topic } from './shared/notify.ts'
@@ -130,8 +130,11 @@ export function taskMoments(
       return moments.map(({ topic, day, time }) => ({ topic, at: atTime(day, time) }))
     },
     async notice(topic, now) {
-      const { notes, slots, rung } = await read()
-      const calls = ringingCalls(notes, { topic, slots, rung, now })
+      const [{ notes, slots, rung }, plan] = await Promise.all([
+        read(),
+        settings.get<{ alarms: BellAlarm[] }>(BELL_KEYS.plan),
+      ])
+      const calls = ringingCalls(notes, { topic, slots, rung, alarms: plan?.alarms ?? [], now })
       return calls.length === 0 ? null : { ...ringingText(calls, toDateStr(now)), target: '/' }
     },
   }
