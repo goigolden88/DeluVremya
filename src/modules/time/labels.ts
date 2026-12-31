@@ -181,6 +181,15 @@ export function pastTimeLine(minutes: number, date: DateStr, today: DateStr): st
   return `в прошлый раз — ${formatMinutes(minutes)}, ${day}`
 }
 
+/**
+ * Над кнопками после галочки, когда прошлый раз больше суток (Р-153): целиком его
+ * одной записью не внести. `piece` — и на кнопке не он, а один его блок.
+ */
+export function pastTooLongLine(minutes: number, date: DateStr, today: DateStr, piece: boolean): string {
+  const line = `${pastTimeLine(minutes, date, today)}: больше суток одной записью не внести`
+  return piece ? `${line}, на кнопке — один кусок того раза` : line
+}
+
 /** По этой категории за день записи время уже есть — вдруг записано таймером. */
 export function alreadyLine(minutes: number, day: DateStr, today: DateStr): string {
   return `${day === today ? 'За сегодня' : 'За этот день'} уже ${formatMinutes(minutes)}`
@@ -223,7 +232,7 @@ export function sameButton(minutes: number, recorded: number): string {
   return minutes === recorded ? 'Та же' : `Та же — исправить на ${formatMinutes(minutes)}`
 }
 
-/** «Другая»: второй блок. Категория ещё не известна — минут на кнопке нет, сначала выбор. */
+/** «Другая»: второй блок. Категория или минуты ещё не известны — на кнопке их нет, сначала выбор. */
 export function otherButton(minutes: number | null): string {
   return minutes === null ? 'Другая' : `Другая — записать ${formatMinutes(minutes)}`
 }

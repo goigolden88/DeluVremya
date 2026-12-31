@@ -1,5 +1,5 @@
 import { useToday } from '../../shared/ui/useToday.ts'
-import { pastForEstimate, type DoneThing } from './fromPlan.ts'
+import { pastTime, type DoneThing } from './fromPlan.ts'
 import { pastTimeLine } from './labels.ts'
 import { useBlocks } from './useBlocks.ts'
 
@@ -13,6 +13,6 @@ export function PreviousTime({ thing }: { thing: DoneThing }) {
 
   if (time.status === 'failed') return <p className="error">Блоки времени не прочитались: {time.error}</p>
   if (time.status !== 'ready') return null
-  const past = pastForEstimate(time.blocks, thing)
+  const past = pastTime(time.blocks, thing)
   return past && <span className="muted previous-time">{pastTimeLine(past.minutes, past.date, today)}</span>
 }

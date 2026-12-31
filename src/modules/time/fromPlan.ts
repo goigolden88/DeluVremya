@@ -2,7 +2,8 @@
  * Сделанное дело — в учёт одним касанием (Р-119): что предложить записать.
  *
  * Память — сами блоки: категория и минуты берутся из прошлого блока того же
- * дела; тот же прошлый раз подсказывают и у оценки (Р-151). Блок помнит, из какого дела записан, строками в `refs`, а название —
+ * дела; тот же прошлый раз подсказывают и у оценки (Р-151). Вид работы помнит
+ * только категорию (Р-153). Блок помнит, из какого дела записан, строками в `refs`, а название —
  * в `note`. Про заметки и план модуль не знает: дело приходит общим видом
  * `DoneThing`, его собирает экран.
  *
@@ -64,7 +65,7 @@ export type TimeOffer =
 
 /** Предложение записать новый блок. */
 export type NewBlockOffer =
-  /** Категория известна по прошлому разу. */
+  /** Категория известна, и минуты тоже. */
   | {
       kind: 'known'
       category: Category
@@ -72,11 +73,24 @@ export type NewBlockOffer =
       minutes: number
       /** Сколько вышло в прошлый раз, если это не то же самое и влезает в один блок. У точных минут — всегда null: чужое время им ни к чему. */
       previous: number | null
+      /** Прошлый раз в один блок не влезает — об этом говорит строка (Р-153). Влезает или его нет — поля нет. */
+      tooLong?: TooLong
     }
-  /** Прошлого раза нет: категорию выбирает человек. */
-  | { kind: 'choose'; categories: Category[] }
+  /**
+   * Выбирает человек. `category` — известна по виду работы, а минут взять неоткуда:
+   * она подставлена, минуты — её кнопками (Р-153).
+   */
+  | { kind: 'choose'; categories: Category[]; category?: Category }
   /** Выбирать не из чего. */
   | { kind: 'no-categories' }
+
+/** Прошлый раз больше суток: сколько и когда. */
+export type TooLong = {
+  minutes: number
+  date: DateStr
+  /** Оценки нет, и предложенные минуты — один блок того раза, а не весь он. */
+  piece: boolean
+}
 
 /** Живые блоки, записанные из этого дела: пауза даёт несколько (Р-149). */
 export function blocksOf(blocks: readonly TimeBlock[], ref: string): TimeBlock[] {
@@ -119,8 +133,8 @@ function latest(blocks: readonly TimeBlock[]): TimeBlock | null {
 }
 
 /**
- * Прошлый блок того же дела: того же повтора или с тем же текстом в заметке —
- * регистр, «ё» и лишние пробелы не в счёт.
+ * Прошлый блок с той же памятью — повтором или видом работы — или с тем же
+ * текстом в заметке: регистр, «ё» и лишние пробелы не в счёт.
  */
 function previousOf(blocks: readonly TimeBlock[], thing: DoneThing): TimeBlock | null {
   const text = normalize(thing.text)
@@ -149,22 +163,18 @@ export type PastTime = {
  * Прошлый раз того же дела — целиком, а не последний кусок. Чьи блоки одно дело,
  * говорит ссылка на пункт плана; ссылки нет — блок сам по себе. Блоки самого
  * дела не в счёт: сделанное до паузы — ещё не прошлый раз.
+ *
+ * Тот же вид работы — не то же дело: объём другой, и для него есть прогноз.
+ * Остаётся тот же текст. Правило одно и для подсказки у оценки, и для
+ * предложения после галочки (Р-153).
  */
 export function pastTime(blocks: readonly TimeBlock[], thing: DoneThing): PastTime | null {
   const others = blocks.filter((block) => !(block.refs ?? []).includes(thing.ref))
-  const block = previousOf(others, thing)
+  const block = previousOf(others, thing.memory?.startsWith(KIND_REF) ? { ...thing, memory: null } : thing)
   if (block === null) return null
   const ref = block.refs?.find((each) => each.startsWith(PLAN_REF))
   const whole = ref === undefined ? [block] : blocksOf(others, ref).filter((each) => isMinutes(each.minutes))
   return { minutes: minutesOf(whole), date: (latest(whole) ?? block).date, block }
-}
-
-/**
- * Прошлый раз для подсказки у оценки (Р-151). Тот же вид работы — не то же дело:
- * объём другой, и для него есть прогноз. Остаётся тот же текст.
- */
-export function pastForEstimate(blocks: readonly TimeBlock[], thing: DoneThing): PastTime | null {
-  return pastTime(blocks, thing.memory?.startsWith(KIND_REF) ? { ...thing, memory: null } : thing)
 }
 
 /**
@@ -184,7 +194,7 @@ function writable(categories: readonly Category[], id: string): Category | null 
   return current && !current.archived ? current : null
 }
 
-/** Категория прошлого раза того же дела, если в неё можно писать. */
+/** Категория прошлого раза того же дела или вида работы, если в неё можно писать. */
 export function usualCategory(
   thing: DoneThing,
   blocks: readonly TimeBlock[],
@@ -215,17 +225,25 @@ function newBlockOffer(
   blocks: readonly TimeBlock[],
   categories: readonly Category[],
 ): NewBlockOffer {
-  const past = pastTime(blocks, thing)
   const category = usualCategory(thing, blocks, categories)
-  if (past && category) {
+  if (category) {
+    const estimate = estimateOf(thing)
+    // Точным минутам прошлый раз ни к чему.
+    const past = isExact(thing) ? null : pastTime(blocks, thing)
     // Больше суток в один блок не записать: тогда кнопки прошлого раза нет, а без оценки — минуты его блока.
-    const whole = isMinutes(past.minutes) ? past.minutes : null
-    const minutes = estimateOf(thing) ?? whole ?? past.block.minutes
-    return { kind: 'known', category, minutes, previous: isExact(thing) || whole === minutes ? null : whole }
+    const whole = past !== null && isMinutes(past.minutes) ? past.minutes : null
+    const minutes = estimate ?? whole ?? past?.block.minutes ?? null
+    if (minutes !== null) {
+      const known = { kind: 'known' as const, category, minutes, previous: whole === minutes ? null : whole }
+      return past === null || whole !== null
+        ? known
+        : { ...known, tooLong: { minutes: past.minutes, date: past.date, piece: estimate === null } }
+    }
   }
 
   const active = activeCategories(categories)
-  return active.length === 0 ? { kind: 'no-categories' } : { kind: 'choose', categories: active }
+  if (active.length === 0) return { kind: 'no-categories' }
+  return category ? { kind: 'choose', categories: active, category } : { kind: 'choose', categories: active }
 }
 
 /** Оценка дела, если такой блок бывает. */

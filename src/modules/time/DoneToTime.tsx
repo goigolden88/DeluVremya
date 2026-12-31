@@ -24,6 +24,7 @@ import {
   type Joining,
   type NewBlockOffer,
   type Removal,
+  type TooLong,
 } from './fromPlan.ts'
 import {
   alreadyLine,
@@ -34,6 +35,7 @@ import {
   lastOnlyNote,
   morePresetsLabel,
   otherButton,
+  pastTooLongLine,
   presetFullLabel,
   presetLabel,
   previousLabel,
@@ -90,13 +92,14 @@ export function DoneToTime({
   const catalog = useCatalog()
   const time = useBlocks()
   const today = useToday()
-  const [chosenId, setChosenId] = useState('')
+  /** Выбранная категория; пусто — выбор сняли. Null — не трогали: стоит известная по виду работы, если она есть (Р-153). */
+  const [chosenId, setChosenId] = useState<string | null>(null)
   const [open, setOpen] = useState(false)
   /** Убранный здесь последним блок: рядом с ним «Отменить» (Р-109). Записали новое время — забыт (Р-152). */
   const [removed, setRemoved] = useState<Removal | null>(null)
   /** Каким блок был до «Та же»: прежние минуты помнит только открытый экран. */
   const [joining, setJoining] = useState<Joining | null>(null)
-  /** Ответили «Другая», а категория не известна: вместо вопроса — её выбор. */
+  /** Ответили «Другая», а категория или минуты не известны: вместо вопроса — выбор. */
   const [another, setAnother] = useState(false)
   const [error, setError] = useState('')
   const busy = useRef(false)
@@ -200,6 +203,11 @@ export function DoneToTime({
     return minutes > 0 && <p className="muted">{alreadyLine(minutes, day, today)}</p>
   }
 
+  /** Прошлый раз больше суток (Р-153). */
+  const tooLongNote = ({ minutes, date, piece }: TooLong) => (
+    <p className="muted">{pastTooLongLine(minutes, date, today, piece)}</p>
+  )
+
   const close = (
     <button type="button" className="link-btn" onClick={onClose}>
       Не надо
@@ -288,6 +296,8 @@ export function DoneToTime({
         return (
           <>
             <p>{sameLine(isExact(thing), block.note ?? nameOf(block.categoryId), block.minutes)}</p>
+            {/* Кусок прошлого раза — на кнопке «Другая»; с оценкой о прошлом разе здесь речи нет. */}
+            {known?.tooLong?.piece && tooLongNote(known.tooLong)}
             <div className="done-time__buttons">
               <button type="button" className="preset" onClick={() => void join(block)}>
                 {sameButton(minutes, block.minutes)}
@@ -318,6 +328,7 @@ export function DoneToTime({
         return (
           <>
             {already(offer.category)}
+            {offer.tooLong && tooLongNote(offer.tooLong)}
             <div className="done-time__buttons">
               {recordButton(offer.category, offer.minutes)}
               {offer.previous !== null && (
@@ -335,7 +346,8 @@ export function DoneToTime({
           </>
         )
       case 'choose': {
-        const chosen = offer.categories.find((category) => category.id === chosenId)
+        const picked = chosenId ?? offer.category?.id
+        const chosen = offer.categories.find((category) => category.id === picked)
         return (
           <>
             <label className="field">
