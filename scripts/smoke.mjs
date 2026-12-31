@@ -3199,7 +3199,7 @@ async function timedThingScenario() {
   const short = [await timedLine(), (await stored('notes', 'timed-mail')).status, (await blocks()).length === count]
   check('меньше минуты: «Готово» отмечает дело, блока нет, и это сказано — Р-149', has(short[0], 'в учёт не записано') && short[1] === 'done' && short[2], JSON.stringify(short))
 
-  // ─ Блоков у дела два: под снятой галочкой — сумма, снимается последний; остался один — слова прежние (Р-150).
+  // ─ Блоков у дела два: под снятой галочкой — сумма, снимается последний; остался один — слова прежние (Р-150), убранный — строкой выше (Р-152).
   await leaving.put({ time: [{ id: 'timed-old', updatedAt, date: yesterday, categoryId: 'timed-cat', minutes: 40, note: MAIN, refs: ['note:timed-main'] }] })
   await go('/help')
   await go('/')
@@ -3213,16 +3213,69 @@ async function timedThingScenario() {
     return underMain()
   }
   const [unticked, tickedAgain, untickedAgain] = [await toggled(), await toggled(), await toggled()]
-  await press('.done-time button', 'Убрать')
+  const ofMain = async () => (await blocks()).filter((each) => each.note === MAIN)
+  const inUnder = async (label) => {
+    await sleep(600)
+    await act(`startsWith('.done-time button', ${JSON.stringify(label)})?.click()`)
+    await sleep(700)
+    return underMain()
+  }
+  const whole = await ofMain()
+  // Двойное касание: второе — сразу, как на месте «Убрать» встало «Отменить» (Р-152).
+  await sleep(600)
+  const hit = await run(`new Promise((done) => {
+    const find = (label) => [...document.querySelectorAll('.done-time button')].find((el) => el.textContent.trim() === label)
+    const remove = find('Убрать')
+    remove?.click()
+    remove?.click()
+    const until = performance.now() + 3000
+    const look = () => {
+      const undo = find('Отменить')
+      if (undo) undo.click()
+      if (undo || performance.now() > until) done(Boolean(undo))
+      else setTimeout(look, 10)
+    }
+    look()
+  })`)
   await sleep(700)
   const one = await underMain()
-  const rest = (await blocks()).filter((each) => each.note === MAIN)
+  const rest = await ofMain()
   check(
-    'у дела два блока: без галочки — сумма, «Убрать» и «Отменить» — про последний, и это сказано; остался один — как раньше — Р-150',
+    'у дела два блока: без галочки — сумма, «Убрать» и «Отменить» — про последний, и это сказано; остался один — как раньше, над ним «Убрано · Отменить», двойное касание его не нажимает — Р-150, Р-152',
     unticked === 'В учёте осталось 42 мин, 2 блока. «Убрать» снимет только последний, 2 мин Убрать' && untickedAgain === unticked &&
       has(tickedAgain,'Записано: Прогон-работа, 2 мин — всего 2 блока, «Отменить» снимет только последний') &&
-      one === 'В учёте осталось 40 мин Убрать' && rest.length === 1 && rest[0].id === 'timed-old',
-    `«${unticked}»; «${tickedAgain}»; «${one}»; блоков ${rest.length}`,
+      hit === true && one === 'Убрано: Прогон-работа · 2 мин Отменить В учёте осталось 40 мин Убрать' && rest.length === 1 && rest[0].id === 'timed-old',
+    `«${unticked}»; «${tickedAgain}»; «${one}»; второе касание ${hit}; блоков ${rest.length}`,
+  )
+
+  // ─ Галочку поставили и сняли — «Отменить» ещё есть, и возвращает ту самую запись.
+  await toggled()
+  const stillThere = await toggled()
+  const restoredLine = await inUnder('Отменить')
+  const restored = await ofMain()
+  const bare = (list) => JSON.stringify(list.map(({ updatedAt: _, ...each }) => Object.entries(each).sort()).sort())
+  check(
+    '«Убрать», потом «Отменить»: снова два блока, запись та же — день, минуты, категория, заметка, связь — Р-152',
+    stillThere === one && restoredLine === unticked && restored.length === 2 && bare(restored) === bare(whole),
+    `«${stillThere}» → «${restoredLine}»; ${bare(whole)} → ${bare(restored)}`,
+  )
+
+  // ─ Убрали оба: «Отменить» — про последнее. Записали новое время — прежнее убранное не всплывает.
+  await inUnder('Убрать')
+  const both = await inUnder('Убрать')
+  const lastBack = await inUnder('Отменить')
+  const backIds = (await ofMain()).map((each) => each.id).join()
+  await inUnder('Убрать')
+  await toggled()
+  const rewritten = await inUnder('Записать')
+  const afterNew = await toggled()
+  const fresh = await ofMain()
+  check(
+    'убрали оба блока — «Отменить» возвращает последний убранный; записали новое время — старое «Убрано» больше не всплывает — Р-152',
+    both === 'Убрано: Прогон-работа · 40 мин Отменить' && lastBack === 'В учёте осталось 40 мин Убрать' && backIds === 'timed-old' &&
+      has(rewritten, 'Записано: Прогон-работа') && fresh.length === 1 && fresh[0].id !== 'timed-old' &&
+      afterNew === `В учёте осталось ${fresh[0].minutes} мин Убрать`,
+    `«${both}» → «${lastBack}» (${backIds}); «${rewritten}» → «${afterNew}»; блоков ${fresh.length}`,
   )
 }
 

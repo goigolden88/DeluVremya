@@ -15,6 +15,7 @@ import {
   minutesOf,
   pastForEstimate,
   released,
+  restored,
   timeOffer,
   undone,
   usualCategory,
@@ -200,6 +201,50 @@ describe('несколько блоков одного дела — Р-150', () 
       'В учёте осталось 1 ч 15 мин, 2 блока. «Убрать» отвяжет только последний, 30 мин: это время и записи о работе',
     )
     expect(lastOnlyNote(5)).toBe('всего 5 блоков, «Отменить» снимет только последний')
+  })
+
+  /** «Убрать» последнего блока дела, как на экране: что стало с блоками и что помнится. */
+  const removeLast = (blocks: readonly TimeBlock[], ref = 'note:N2') => {
+    const block = blockOf(blocks, ref)!
+    const next = released(block, ref)
+    const left = blocks.map((each) => (each.id === block.id ? (next ?? { ...each, deleted: true }) : each))
+    return { left, removal: { block, unlinked: next !== null } }
+  }
+
+  it('«Отменить» после «Убрать» — та самая запись, и когда остались другие; снова «Убрать» — уже про следующую (Р-152)', () => {
+    const three = [...paused, block('7', { date: TODAY, minutes: 15, note: 'Пробежка', refs: ['note:N2', 'repeat:P'] })]
+    const first = removeLast(three)
+    expect(blocksOf(first.left, 'note:N2').map((each) => each.id)).toEqual(['1', '2'])
+    expect(restored(first.removal, thing(), first.left)).toBe(three.at(-1))
+
+    const second = removeLast(first.left)
+    expect(blocksOf(second.left, 'note:N2').map((each) => each.id)).toEqual(['1'])
+    expect(restored(second.removal, thing(), second.left)).toBe(paused[1])
+
+    // Последняя из всех — как раньше; блока нет и в базе — тоже есть что вернуть.
+    const last = removeLast(second.left)
+    expect(blockOf(last.left, 'note:N2')).toBeNull()
+    expect(restored(last.removal, thing(), last.left)).toBe(paused[0])
+    expect(restored(last.removal, thing(), [])).toBe(paused[0])
+  })
+
+  it('убранная вернулась другим путём — отменять нечего (Р-152)', () => {
+    const { removal } = removeLast(paused)
+    expect(restored(removal, thing(), paused)).toBeNull()
+  })
+
+  it('последняя общая с записью о работе: «Отменить» возвращает связь, пока у блока нет другого дела (Р-152)', () => {
+    const shared = block('8', { date: TODAY, minutes: 90, refs: ['work:W', 'note:N2'] })
+    const { left, removal } = removeLast([...paused, shared])
+    expect(removal.unlinked).toBe(true)
+    expect(minutesOf(blocksOf(left, 'note:N2'))).toBe(75)
+    expect(restored(removal, thing(), left)).toEqual(shared)
+    // Минуты с тех пор поправили — возвращается связь, а не прежний блок.
+    const now = (over: Partial<TimeBlock>) => left.map((each) => (each.id === '8' ? { ...each, ...over } : each))
+    expect(restored(removal, thing(), now({ minutes: 70 }))).toEqual({ ...shared, minutes: 70 })
+    expect(restored(removal, thing(), now({ refs: ['work:W', 'note:N9'] }))).toBeNull()
+    expect(restored(removal, thing(), now({ refs: ['work:W', 'note:N2'] }))).toBeNull()
+    expect(restored(removal, thing(), now({ deleted: true }))).toBeNull()
   })
 
   it('минуты — по делам плана, за всё время или по дню блока, вместе с краями', () => {

@@ -16,7 +16,7 @@ import { inPeriod, type DateStr, type Period } from '../../shared/core/dates.ts'
 import { normalize } from '../../shared/core/feed.ts'
 import type { Category, Preset, TimeBlock } from '../../app/model.ts'
 import { activeCategories, isMinutes, presetsOf, type PresetLine } from './categories.ts'
-import { blocksOn } from './day.ts'
+import { blocksOn, canUndo } from './day.ts'
 import { blockFromDraft, medianMinutes } from './retro.ts'
 
 /** Сделанное, время которого можно записать. */
@@ -317,6 +317,21 @@ export function isShared(block: TimeBlock, ref: string): boolean {
 /** Снять с блока ссылку этой записи: время остаётся у второй. Null — второй нет, блок убирается целиком. */
 export function released(block: TimeBlock, ref: string): TimeBlock | null {
   return isShared(block, ref) ? { ...block, refs: (block.refs ?? []).filter((each) => each !== ref) } : null
+}
+
+/** Что помнит экран после «Убрать»: блок до неё. `unlinked` — он остался, снята только ссылка. */
+export type Removal = { block: TimeBlock; unlinked: boolean }
+
+/**
+ * «Отменить» после «Убрать» (Р-152): блок, каким его записать обратно. Убранный —
+ * прежний, пока не вернулся другим путём; отвязанный — нынешний со своей ссылкой,
+ * пока он живой и без другого дела. Null — отменять уже нечего.
+ */
+export function restored(removal: Removal, thing: DoneThing, blocks: readonly TimeBlock[]): TimeBlock | null {
+  const { block, unlinked } = removal
+  if (!unlinked) return canUndo({ kind: 'removed', block, name: '' }, blocks) ? block : null
+  const current = blocks.find((each) => each.id === block.id)
+  return current && canLink(current, thing) ? linked(current, thing) : null
 }
 
 /** Что помнит экран после «Та же»: блок до неё и после. */
