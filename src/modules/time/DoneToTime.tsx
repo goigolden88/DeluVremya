@@ -4,26 +4,26 @@ import { db } from '../../app/core.ts'
 import type { Category, TimeBlock } from '../../app/model.ts'
 import { useToday } from '../../shared/ui/useToday.ts'
 import { hiddenPresets, shownPresets } from './categories.ts'
-import { canUndo, categoryName } from './day.ts'
+import { categoryName } from './day.ts'
 import {
   alreadyOn,
   blockFromThing,
   blockOf,
   blocksOf,
-  canLink,
   isExact,
   isShared,
   joined,
-  linked,
   maybeSame,
   minuteChoices,
   minutesOf,
   released,
+  restored,
   timeOffer,
   undone,
   type DoneThing,
   type Joining,
   type NewBlockOffer,
+  type Removal,
 } from './fromPlan.ts'
 import {
   alreadyLine,
@@ -56,7 +56,8 @@ function describe(error: unknown): string {
 
 /**
  * Сколько после записи не слушать касаний, мс: на месте «Записать» встаёт
- * другая строка, и второе касание двойного попало бы уже в «Отменить».
+ * другая строка, и второе касание двойного попало бы уже в «Отменить». Так же
+ * и после «Убрать»: «Убрано» встаёт сверху, на его место.
  */
 const SETTLE_MS = 500
 
@@ -66,7 +67,8 @@ const SETTLE_MS = 500
  * дело, компонент не знает.
  *
  * `done` ложно — отметку сняли: записанный блок остаётся, и строка говорит
- * об этом. Блоков у дела несколько — пауза, — названы все, а снимается последний.
+ * об этом. Блоков у дела несколько — пауза, — названы все, а снимается последний;
+ * убранный — строкой выше, с «Отменить» (Р-152).
  * `title` — название, когда строка стоит не под самим делом.
  *
  * В этот день уже есть блок той же работы с другой стороны — из плана или
@@ -90,8 +92,8 @@ export function DoneToTime({
   const today = useToday()
   const [chosenId, setChosenId] = useState('')
   const [open, setOpen] = useState(false)
-  /** Убранный здесь блок: рядом с ним «Отменить» (Р-109). `unlinked` — блок остался, снята только ссылка. */
-  const [removed, setRemoved] = useState<{ block: TimeBlock; unlinked: boolean } | null>(null)
+  /** Убранный здесь последним блок: рядом с ним «Отменить» (Р-109). Записали новое время — забыт (Р-152). */
+  const [removed, setRemoved] = useState<Removal | null>(null)
   /** Каким блок был до «Та же»: прежние минуты помнит только открытый экран. */
   const [joining, setJoining] = useState<Joining | null>(null)
   /** Ответили «Другая», а категория не известна: вместо вопроса — её выбор. */
@@ -130,6 +132,7 @@ export function DoneToTime({
     act(async () => {
       if (blockOf(await db.getAll('time'), thing.ref)) return
       await db.put('time', blockFromThing({ ...thing, day }, category.id, minutes))
+      setRemoved(null)
     })
 
   // Дальше — тоже из базы: связать, отвязать и убрать можно только то, что в блоке сейчас.
@@ -139,6 +142,7 @@ export function DoneToTime({
       if (!before || !maybeSame(before, thing)) throw new Error(SAME_GONE)
       const after = await db.put('time', joined(before, thing))
       setJoining({ before, after })
+      setRemoved(null)
     })
 
   /** Блок, каким он лежит сейчас, — если он ещё живой и ещё записан из этого сделанного. */
@@ -168,14 +172,11 @@ export function DoneToTime({
       setRemoved({ block, unlinked: next !== null })
     })
 
-  const restore = ({ block, unlinked }: { block: TimeBlock; unlinked: boolean }) =>
+  const restore = (removal: Removal) =>
     act(async () => {
-      if (unlinked) {
-        const current = await db.get('time', block.id)
-        if (current && canLink(current, thing)) await db.put('time', linked(current, thing))
-      } else {
-        await db.put('time', block)
-      }
+      const current = await db.get('time', removal.block.id)
+      const block = restored(removal, thing, current ? [current] : [])
+      if (block) await db.put('time', block)
       setRemoved(null)
     })
 
@@ -236,32 +237,40 @@ export function DoneToTime({
     )
   }
 
+  /** Убранное последним — с «Отменить», пока возвращать есть что. */
+  function removedRow() {
+    const block = removed && restored(removed, thing, time.blocks)
+    if (!block) return null
+    const line = removed.unlinked ? unlinkedLine : removedLine
+    return row(line(nameOf(block.categoryId), block.minutes), 'Отменить', () => void restore(removed))
+  }
+
+  /** Сколько времени дела осталось в учёте, хоть галочку и сняли. */
+  function keptRow(block: TimeBlock) {
+    const own = blocksOf(time.blocks, thing.ref)
+    const shared = isShared(block, thing.ref)
+    const line =
+      own.length > 1
+        ? keptManyLine(minutesOf(own), own.length, block.minutes, shared)
+        : shared
+          ? keptSharedLine(block.minutes)
+          : keptLine(block.minutes)
+    return row(line, 'Убрать', () => void remove(block))
+  }
+
   function content() {
     if (offer === null || day === null) return null
     if (!done) {
-      if (offer.kind === 'recorded') {
-        const { block } = offer
-        const own = blocksOf(time.blocks, thing.ref)
-        const shared = isShared(block, thing.ref)
-        const line =
-          own.length > 1
-            ? keptManyLine(minutesOf(own), own.length, block.minutes, shared)
-            : shared
-              ? keptSharedLine(block.minutes)
-              : keptLine(block.minutes)
-        return row(line, 'Убрать', () => void remove(block))
-      }
-      if (removed?.unlinked) {
-        const block = time.blocks.find((each) => each.id === removed.block.id)
-        if (!block || !canLink(block, thing)) return null
-        return row(unlinkedLine(nameOf(block.categoryId), block.minutes), 'Отменить', () => void restore(removed))
-      }
-      // Вернувшийся другим путём блок уже показан строкой выше.
-      if (removed && canUndo({ kind: 'removed', block: removed.block, name: '' }, time.blocks)) {
-        const { block } = removed
-        return row(removedLine(nameOf(block.categoryId), block.minutes), 'Отменить', () => void restore(removed))
-      }
-      return null
+      const above = removedRow()
+      if (offer.kind !== 'recorded') return above
+      const kept = keptRow(offer.block)
+      if (above === null) return kept
+      return (
+        <>
+          {above}
+          {kept}
+        </>
+      )
     }
 
     switch (offer.kind) {

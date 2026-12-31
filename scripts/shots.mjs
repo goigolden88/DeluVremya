@@ -649,12 +649,13 @@ async function addRepeats() {
 /** Под палец — не ниже стольких пикселей. */
 const TOUCH = 44
 
+const LONG_CATEGORY = 'Переписка, документы и прочие административные обязанности'
+
 /** Вчерашний блок того же дела — в категории с длинным названием, с минутами не по оценке. */
 async function addPreviousTime() {
   const updatedAt = '2026-10-14T08:00:00.000Z'
   const category = {
-    id: '01SHOTSLONG', updatedAt, order: 99, kind: 'neutral',
-    name: 'Переписка, документы и прочие административные обязанности',
+    id: '01SHOTSLONG', updatedAt, order: 99, kind: 'neutral', name: LONG_CATEGORY,
   }
   const block = {
     id: '01SHOTSBLOCK', updatedAt, date: '2026-10-14', categoryId: category.id, minutes: 45, note: 'Разобрать почту',
@@ -744,7 +745,7 @@ async function putPaused(text, drop = false) {
  * «Сегодня» сразу после галочки (Р-119): под делом — запись времени. С прошлым
  * разом — обе кнопки, `pick` — первый раз и выбранная категория, `same` —
  * вопрос «Та же работа?» (Р-129), `kept` — два блока у дела и снятая галочка
- * (Р-150). Сверх общего замера — высота под палец у всего, что в строке нажимается.
+ * (Р-150), потом «Убрать» — две строки (Р-152). Сверх общего замера — высота под палец у всего, что в строке нажимается.
  */
 async function doneScreen({ name, done, pick, same, kept }) {
   place = name
@@ -769,6 +770,12 @@ async function doneScreen({ name, done, pick, same, kept }) {
     if (!shown(await said(), 'В учёте осталось 2 ч 25 мин, 2 блока. «Убрать» снимет только последний, 45 мин')) problem(`без галочки — «${await said()}»`)
     await pass(name, 'open', [320])
     await touchable(name, '.done-time button')
+    // Последний убрали (Р-152): «Убрано · Отменить» — над строкой об оставшихся.
+    await press('.done-time button', 'Убрать')
+    const lines = (await said()).replace(/\s+/g, ' ')
+    if (!shown(lines, `Убрано: ${LONG_CATEGORY} · 45 мин Отменить В учёте осталось 1 ч 40 мин Убрать`)) problem(`после «Убрать» — «${lines}»`)
+    await pass(`${name}-removed`, 'open', [320])
+    await touchable(`${name}-removed`, '.done-time button')
     await putPaused(done, true)
     return
   }
