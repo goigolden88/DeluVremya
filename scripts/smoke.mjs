@@ -268,6 +268,13 @@ async function go(hash) {
   await sleep(700)
 }
 
+/** Пункт меню «⋯» в шапке «Сегодня» (Р-156). */
+async function menu(name) {
+  await act(`document.querySelector('.topbar__more')?.click()`)
+  await waitFor(`document.querySelector('.topbar__item')`, 5000)
+  await act(`;[...document.querySelectorAll('.topbar__item')].find((el) => el.textContent.trim().startsWith(${JSON.stringify(name)}))?.click()`)
+}
+
 /** Разворачивает блок по заголовку, если он свёрнут. */
 async function unfold(title) {
   await act(`
@@ -1215,13 +1222,13 @@ async function scenario() {
   )
 
   // ─ Настройки: разделы свёрнуты оглавлением, у свёрнутой копии — итог.
-  // Шестерёнка живёт в шапке «Сегодня».
+  // Вход — меню «⋯» в шапке «Сегодня».
   await go('/')
-  await act(`document.querySelector('[aria-label="Настройки"]')?.click()`)
+  await menu('Настройки')
   await sleep(700)
   const settings = await screen()
   check(
-    'настройки открываются шестерёнкой, разделы свёрнуты',
+    'настройки открываются из меню «⋯», разделы свёрнуты',
     has(settings, 'О приложении') && has(settings, 'Экспорт и импорт') && !has(settings, 'Версия схемы'),
     settings.replace(/\s+/g, ' ').slice(0, 160),
   )
@@ -1589,9 +1596,9 @@ async function stageSixScenario() {
     line(report, 'проверка журнала') || report.slice(0, 120),
   )
 
-  // ─ Справка: «?» на «Сегодня», вопросы свёрнуты, числа — из констант.
+  // ─ Справка: из меню «⋯» на «Сегодня», вопросы свёрнуты, числа — из констант.
   await go('/')
-  await act(`document.querySelector('[aria-label="Справка"]')?.click()`)
+  await menu('Справка')
   await sleep(700)
   const helpHash = await run('location.hash')
   const folded = await screen()
@@ -1599,7 +1606,7 @@ async function stageSixScenario() {
   await unfold('Обзор недели')
   const help = await screen()
   check(
-    'справка — «?» на «Сегодня», вопросы свёрнуты, окно дня и разбор обзора — числами из констант — Р-64',
+    'справка — из меню «⋯» на «Сегодня», вопросы свёрнуты, окно дня и разбор обзора — числами из констант — Р-64',
     helpHash === '#/help' &&
       has(folded, 'Что где') &&
       !has(folded, 'Галочка — сделано') &&
@@ -6078,14 +6085,14 @@ async function syncScenario() {
   const day = await screen()
   check('блок другого устройства — в своём дне', has(day, 'Учтено 1 ч 30 мин · 3 блока'), line(day, 'Учтено'))
 
-  // ─ Токен не принят: причина словами, точка на шестерёнке красная.
+  // ─ Токен не принят: причина словами, точка на меню красная.
   github.reject = true
   await go('/settings')
   const rejected = await syncNow()
   await go('/')
   const red = await run(`document.querySelector('.gear .dot--error') !== null`)
   check(
-    'токен не принят — причина словами и красная точка на шестерёнке',
+    'токен не принят — причина словами и красная точка на меню',
     has(rejected, 'Токен не принят') && red === true,
     `${line(rejected, 'Токен не принят')}; точка ${red ? 'есть' : 'нет'}`,
   )
@@ -6609,6 +6616,8 @@ async function demoScenario() {
   // Сосед в общей базе лежит — его положил `nearbyScenario`.
   check('в демо «Рядом» нет, хоть сосед и зовёт — Р-127', !(await run(`document.querySelector('.nearby') !== null`)))
 
+  await headlineScenario()
+
   // «Спросить ИИ» — на выдуманных данных: и в сеть не ходит, это ловит проверка ниже.
   await askScenario()
 
@@ -6657,13 +6666,59 @@ async function demoScenario() {
   check('запись, сделанная в демо, в свои не попала', !has(await screen(), 'Запись в демо'))
 }
 
+/**
+ * «Заголовок» (Р-156): главное дело — крупной фразой, «Готово» пишет то же, что
+ * галочка в плане, и под делом встаёт запись времени; «Отменить» возвращает, двойной тап
+ * не отменяет, перезагрузка фразу не меняет, галочка в плане — меняет. Идёт в демо: там
+ * есть главное дело; после сценария оно снова открыто.
+ */
+async function headlineScenario() {
+  const MAIN = 'Дописать отчёт по проекту'
+  const lead = () => run(`document.querySelector('.headline__lead')?.textContent ?? ''`)
+  const first = () => run(`document.querySelector('.headline [data-fact]')?.innerText.replace(/\\s+/g, ' ') ?? ''`)
+  const ticked = () => run(`document.querySelector('.plan__main .check-btn')?.getAttribute('aria-pressed') ?? ''`)
+  const press = (name) => `;[...document.querySelectorAll('.headline button')].find((el) => el.textContent.trim() === '${name}')?.click()`
+
+  await go('/')
+  await waitFor(`document.querySelector('.headline__lead')`, 5000)
+  const seen = await lead()
+  await reload()
+  await waitFor(`document.querySelector('.headline__lead')`, 5000)
+  const again = await lead()
+  check('«Заголовок»: главное дело — крупной фразой, перезагрузка её не меняет — Р-156', seen === `Главное: ${MAIN}` && again === seen, `«${seen}», «${again}»`)
+
+  // Двойной тап: второй приходится на «Отменить», вставшее на место кнопки.
+  await act(press('Готово'))
+  await sleep(150)
+  await act(press('Отменить'))
+  await sleep(700)
+  const [done, mark] = [await first(), await ticked()]
+  const time = await run(`document.querySelector('.plan__main')?.innerText.replace(/\\s+/g, ' ') ?? ''`)
+  check(
+    '«Готово» в «Заголовке» — галочка в плане стоит, под делом запись времени; двойной тап не отменяет — Р-156, Р-119',
+    has(done, 'Готово') && has(done, 'Отменить') && mark === 'true' && /учёт|время/i.test(time),
+    `«${done}»; галочка ${mark}; «${time}»`,
+  )
+  await act(press('Отменить'))
+  await sleep(700)
+  const [back, unmark] = [await first(), await ticked()]
+  check('«Отменить» возвращает и дело, и кнопку', has(back, MAIN) && has(back, 'Готово') && unmark === 'false', `«${back}»; галочка ${unmark}`)
+
+  await act(`document.querySelector('.plan__main .check-btn')?.click()`)
+  await sleep(700)
+  const other = await lead()
+  await act(`document.querySelector('.plan__main .check-btn')?.click()`)
+  await sleep(700)
+  const returned = await lead()
+  check('сделано галочкой в плане — фраза уже о другом; сняли — на месте', other !== seen && returned !== '', `«${other}», потом «${returned}»`)
+}
+
 /** Узкий телефон: на нём шапка главного должна уместиться в строку (Р-113). */
 const NARROW_WIDTH = 320
 
 /**
- * «Спросить ИИ» (Р-113, Я-50 «FamilyCore»): значок в шапке главного —
- * первым, перед «?» и ⚙; на узком телефоне значки и заголовок в одну
- * строку, вбок не прокручивается. Тап — `#/ai`: оба вопроса, чипы периода
+ * «Спросить ИИ» (Р-113, Я-50 «FamilyCore»): первым в меню «⋯» главного (Р-156);
+ * на узком телефоне меню и название в одну строку, вбок не прокручивается. Тап — `#/ai`: оба вопроса, чипы периода
  * и пять чипов разделов; «Собираю записи…» сменяется размером текста,
  * «Скопировать» активна. Второй вопрос ставит свой период и разделы (Р-127).
  * Идёт в демо: данные выдуманные, но есть.
@@ -6675,34 +6730,31 @@ async function askScenario() {
   await go('/')
   const head = JSON.parse(
     (await run(`JSON.stringify((() => {
-      const title = document.querySelector('.screen-head__row h1')
-      const icons = [...document.querySelectorAll('.screen-head__tools .gear')]
       const box = (el) => el.getBoundingClientRect()
-      const top = title ? box(title) : null
-      // Строк у заголовка — по разным верхам прямоугольников его текста.
-      const range = document.createRange()
-      if (title) range.selectNodeContents(title)
-      const lines = new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size
+      const title = document.querySelector('.topbar h1')
+      const more = document.querySelector('.topbar__more')
+      if (!title || !more) return {}
       return {
-        lines,
-        labels: icons.map((el) => el.getAttribute('aria-label')),
-        // Одна строка: каждый значок по высоте пересекается с заголовком, а заголовок не длиннее своей строки.
-        row: Boolean(top) && icons.every((el) => box(el).top < top.bottom && box(el).bottom > top.top),
-        titleFits: Boolean(title) && title.scrollWidth <= title.clientWidth && lines === 1,
-        inside: icons.every((el) => box(el).left >= 0 && box(el).right <= innerWidth),
-        tall: icons.every((el) => box(el).height >= 44),
+        // Название и меню — в одну строку, меню — целиком на экране и под палец.
+        row: box(more).top < box(title).bottom && box(more).bottom > box(title).top,
+        inside: box(title).left >= 0 && box(more).right <= innerWidth,
+        tall: box(more).height >= 44 && box(more).width >= 44,
         wide: document.documentElement.scrollWidth - document.documentElement.clientWidth,
       }
     })())`)) ?? '{}',
   )
+  await act(`document.querySelector('.topbar__more')?.click()`)
+  const items = await run(`[...document.querySelectorAll('.topbar__item')].map((el) => el.textContent.trim()).join(', ')`)
+  await run(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+  await sleep(200)
+  const shut = await run(`document.querySelector('.topbar__list') === null`)
   check(
-    `«Спросить ИИ» в шапке главного — перед «?» и ⚙, на ${NARROW_WIDTH} px в одну строку с заголовком — Р-113`,
-    JSON.stringify(head.labels) === JSON.stringify(['Спросить ИИ', 'Справка', 'Настройки']) &&
-      head.row && head.titleFits && head.inside && head.tall && head.wide === 0,
-    JSON.stringify(head),
+    `меню «⋯» в шапке главного — «Спросить ИИ», справка и настройки; Escape закрывает; на ${NARROW_WIDTH} px в одну строку с названием — Р-113, Р-156`,
+    items === 'Спросить ИИ, Справка, Настройки' && shut && head.row && head.inside && head.tall && head.wide === 0,
+    `${items}; закрылось ${shut}; ${JSON.stringify(head)}`,
   )
 
-  await act(`document.querySelector('.screen-head__tools a[aria-label="Спросить ИИ"]')?.click()`)
+  await menu('Спросить ИИ')
   await waitFor(`!(document.querySelector('#root')?.innerText ?? '').includes('Собираю записи')`)
   await sleep(300)
   const ask = await screen()
@@ -8687,7 +8739,7 @@ async function midnightScenario() {
   }
   const NOTE = 'textarea[name=block-note]'
   const DAY = 'input[name=day]'
-  const head = () => run(`document.querySelector('.screen-head').innerText`)
+  const head = () => run(`document.querySelector('.day-head, .screen-head').innerText`)
   /** Какой день на «Учёте» и как он подписан. */
   const shown = async () => {
     const text = await head()

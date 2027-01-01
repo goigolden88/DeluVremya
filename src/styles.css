@@ -1624,6 +1624,19 @@ span.plan-item__text {
   margin-top: 8px;
 }
 
+/* Верх «Сегодня» (Р-156): узкая шапка ядра, под ней — листание дней. */
+.day-head {
+  margin-bottom: 20px;
+}
+
+.day-head .topbar {
+  margin-bottom: 12px;
+}
+
+.day-head p {
+  margin: 8px 0 0;
+}
+
 /* Поле даты между стрелками (Р-27): тап открывает календарь телефона. */
 .day-nav__date {
   flex: 1;

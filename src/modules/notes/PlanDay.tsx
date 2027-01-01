@@ -57,8 +57,8 @@ function describe(error: unknown): string {
  * а модули друг о друге не знают: число передаёт экран (Р-35).
  *
  * `under` — что показать под последним отмеченным пунктом (Р-119): туда экран
- * ставит запись времени. План помнит только, какой это пункт; ушли с экрана —
- * забыл. `apart` — самого пункта на виду нет, строку надо подписать.
+ * ставит запись времени. Какой это пункт, помнит экран (`markedId`): отметить можно
+ * и в «Заголовке» (Р-156); ушли с экрана — забыл. `apart` — самого пункта на виду нет, строку надо подписать.
  *
  * `running` — строка идущего дела вверху плана, `start` — «Начать» у открытого
  * пункта этого дня (Р-149): у главного под строкой, у прочих в карточке. Таймер —
@@ -70,6 +70,8 @@ function describe(error: unknown): string {
 export function PlanDay({
   today,
   left,
+  markedId,
+  onMark,
   under,
   running,
   start,
@@ -77,6 +79,9 @@ export function PlanDay({
 }: {
   today: DateStr
   left: number
+  /** Последний пункт, у которого поставили или сняли «сделано» (Р-119). */
+  markedId: string | null
+  onMark: (id: string | null) => void
   under?: (note: Note, place: { apart: boolean; onClose: () => void }) => ReactNode
   /** `touching` — сделать, спросив, если в карточке одного из этих пунктов набрано (Р-132). */
   running?: (touching: (ids: readonly string[], go: () => void) => void) => ReactNode
@@ -88,8 +93,6 @@ export function PlanDay({
   const [busy, setBusy] = useState(false)
   const { openId, cards, laid, live, ifOpen, row, error, setError } = usePlanRows(read, today, previous)
   useUnsaved(differs('', text))
-  /** Последний пункт, у которого поставили или сняли «сделано» (Р-119). */
-  const [markedId, setMarkedId] = useState<string | null>(null)
   const offPlanFold = useFold(OFF_PLAN_FOLD, true)
   /** Пункты повторов, уже предложенные базе: надгробие слияние не пропустит, и просить снова незачем. */
   const offered = useRef(new Set<string>())
@@ -172,12 +175,12 @@ export function PlanDay({
   // Дело из хвоста или заранее уходит в «Сделано вне плана»: блок раскрывается
   // один раз, чтобы строка под делом была видна; дальше его сворачивает человек.
   function marked(note: Note) {
-    setMarkedId(note.id)
+    onMark(note.id)
     if (under && spanEnd(note) === null && doneOffPlan([note], today).length > 0) offPlanFold.set(false)
   }
 
   const below = (note: Note, apart = false) =>
-    note.id === markedId ? under?.(live(note), { apart, onClose: () => setMarkedId(null) }) : undefined
+    note.id === markedId ? under?.(live(note), { apart, onClose: () => onMark(null) }) : undefined
 
   const starting = (note: Note) => ifOpen(note, start)
 

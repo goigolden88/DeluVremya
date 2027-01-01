@@ -1096,7 +1096,7 @@ async function heldMainScreen({ name, route }) {
   })()`)
   await clock(Date.parse(NOW) + 24 * 60 * 60 * 1000)
   await quiet()
-  const head = await run(`document.querySelector('.screen-head').innerText`)
+  const head = await run(`document.querySelector('.day-head, .screen-head').innerText`)
   if (!shown(head, '16 октября')) problem(`в шапке не новый день: «${head}»`)
   const text = await run(`${line}.closest('section').innerText`)
   for (const part of ['Наступил новый день', 'Кнопки записывают на 15 октября']) if (!shown(text, part)) problem(`в блоке учёта нет «${part}»`)
@@ -1130,7 +1130,7 @@ async function heldScreen({ name, route }) {
   await type('Дописать про вечернюю прогулку')
   await clock(Date.parse(NOW) + 24 * 60 * 60 * 1000)
   await quiet()
-  const text = await run(`document.querySelector('.screen-head').innerText`)
+  const text = await run(`document.querySelector('.day-head, .screen-head').innerText`)
   for (const part of ['15 октября', 'Наступил новый день']) if (!shown(text, part)) problem(`в шапке нет «${part}»: «${text}»`)
   if (shown(text, '· сегодня')) problem('удержанный день назван сегодняшним')
   await pass(name, 'open', [320])
@@ -1985,7 +1985,7 @@ async function listScreen({ name, listState }) {
 async function placeScreen({ name, route, place: state }) {
   place = name
   await resize(WIDTHS[1])
-  const ID = '01SHOTSPLACE'
+  const ID = '01SHOTS'
   const note = (id, text, more = {}) => ({
     id: `${ID}${id}`, updatedAt: '2026-10-15T08:00:00.000Z', text, kind: 'task', capturedOn: '2026-10-10', plannedFor: null, status: 'open', ...more,
   })
