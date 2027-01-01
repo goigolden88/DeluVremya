@@ -72,7 +72,7 @@ function describe(error: unknown): string {
  * копии видно и у свёрнутого.
  *
  * Синхронизация — первой: беда с ней видна в итоге у заголовка, и сюда
- * приходят по точке на шестерёнке «Сегодня».
+ * приходят по точке на меню «⋯» экрана «Сегодня».
  */
 export function Settings() {
   const [state, setState] = useState<State>({ status: 'loading' })

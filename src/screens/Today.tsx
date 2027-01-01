@@ -1,11 +1,11 @@
+import { useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { addDays, formatDateLong, isDateStr, type DateStr } from '../shared/core/dates.ts'
+import { addDays, isDateStr, type DateStr } from '../shared/core/dates.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
 import { IosNote } from '../shared/ui/Install.tsx'
 import { Nearby } from '../shared/ui/Nearby.tsx'
-import { syncDot } from '../shared/ui/syncDot.ts'
+import { TopBar, type TopBarItem } from '../shared/ui/TopBar.tsx'
 import { useNow } from '../shared/ui/useNow.ts'
-import { useSyncStatus } from '../shared/ui/useSync.ts'
 import { useToday } from '../shared/ui/useToday.ts'
 import { Card } from '../ui/card.ts'
 import { useHeldDay } from '../ui/heldDay.ts'
@@ -16,6 +16,7 @@ import { futureDay } from '../modules/notes/plan.ts'
 import { PlanDay } from '../modules/notes/PlanDay.tsx'
 import { PlanFuture } from '../modules/notes/PlanFuture.tsx'
 import { QuickNote } from '../modules/notes/QuickNote.tsx'
+import { useNotes } from '../modules/notes/useNotes.ts'
 import { PastThought } from '../modules/notes/Recall.tsx'
 import { StuckQuestion } from '../modules/notes/Stuck.tsx'
 import { windowLeft } from '../modules/time/day.ts'
@@ -25,16 +26,18 @@ import { MeasureCard, MeasureLine } from '../modules/time/Measure.tsx'
 import { PreviousTime } from '../modules/time/PreviousTime.tsx'
 import { dayWindow } from '../modules/time/sleep.ts'
 import { useSleep } from '../modules/time/useSleep.ts'
+import { useSpecials } from '../modules/time/useSpecials.ts'
 import { SpecialToday } from '../modules/time/Special.tsx'
 import { StartThing, TimedLine } from '../modules/time/TimedThing.tsx'
 import { TimeDay } from '../modules/time/TimeDay.tsx'
 import { useTimedThing } from '../modules/time/useTimedThing.ts'
 import { dayReminderOn } from './dayReminder.ts'
+import { lastEntryDay, todayFacts, type TodayFact } from './facts.ts'
 import { ReviewCall } from './Review.tsx'
 import { observedIds, reviewCall } from './review.ts'
 import { doneThing, useTimedThings } from './timedThings.ts'
 import { useReviews, useThresholds } from './useReview.ts'
-import { AskAiLink } from '../shared/screens/AskAi.tsx'
+import { Headline } from '../shared/screens/Headline.tsx'
 import { useFirstRun } from '../shared/screens/useFirstRun.ts'
 import { DemoOffer } from '../shared/ui/Demo.tsx'
 import { useWhatsNew } from '../shared/screens/useWhatsNew.ts'
@@ -46,8 +49,19 @@ import { CHANGES } from '../changes.ts'
 /** Остаток дня в реализме плана пересчитывается раз в минуту. */
 const MINUTE = 60 * 1000
 
+/** Меню «⋯» (Р-156). Точка о синхронизации — на кнопке и у «Настроек», рисует её ядро. */
+const MENU: readonly TopBarItem[] = [
+  { to: '/ai', name: 'Спросить ИИ' },
+  { to: '/help', name: 'Справка' },
+  { to: '/settings', name: 'Настройки', sync: true },
+]
+
+/** «Отменить» не вернуло бы прежнее: дело поменяли в плане или на другом устройстве. */
+const CHANGED = 'дело с тех пор поменяли — отметку снимет галочка в плане'
+
 /**
- * Главный экран «Сегодня»: что я делаю сегодня (Р-33) — план дня с главным
+ * Главный экран «Сегодня»: «Заголовок» — главное одной фразой (Р-156) — и что
+ * я делаю сегодня (Р-33): план дня с главным
  * делом и реализмом, под ним — что дальше по замыслам (Р-140), вопрос недели
  * о застрявшем (Р-128) и своя мысль из прошлого (Р-126), если есть, и учёт времени
  * кнопками и итогом. Время целиком — таймер, «задним числом», блоки, прошлые
@@ -74,13 +88,43 @@ export function Today() {
   // Окно дня — из распорядка и отметки сна (Р-94).
   const sleep = useSleep()
   const names = useScreenNames()
-  const mark = syncDot(useSyncStatus())
   // Наблюдения недели в неразобранном не лежат (Р-106); null — обзоры не прочитаны.
   const { reviews } = useReviews()
   const observed = reviews === null ? null : observedIds(reviews)
   const thresholds = useThresholds()
   // Таймер на экране один (Р-149): его делят строка над планом, «Начать» и блок учёта.
-  const timed = useTimedThing(useTimedThings())
+  const things = useTimedThings()
+  const timed = useTimedThing(things)
+  // «Заголовок» (Р-156): вместе с удалёнными — удалённый пункт повтора в свой час не звонит.
+  const { notes } = useNotes({ includeDeleted: true })
+  const specials = useSpecials()
+  // Половины фактов нет: фраза выбралась бы из неё и простояла до завтра.
+  const facts =
+    notes !== null && timed.ready && specials.status === 'ready'
+      ? todayFacts({ notes, blocks: timed.blocks, categories: timed.categories, specials: specials.specials }, day, now)
+      : null
+  /** Последнее отмеченное — в плане или в «Заголовке»: под ним запись времени (Р-119). */
+  const [markedId, setMarkedId] = useState<string | null>(null)
+  /** Чем вернуть отмеченное в «Заголовке». */
+  const undos = useRef(new Map<string, () => Promise<void>>())
+
+  /** «Готово» пишет то же, что галочка в плане. */
+  async function finish({ id, note }: TodayFact) {
+    if (!note) return
+    const { undo } = await things.finish(noteRef(note.id))
+    if (undo) undos.current.set(id, undo)
+    else undos.current.delete(id)
+    setMarkedId(note.id)
+  }
+
+  async function reopen({ id, note }: TodayFact) {
+    if (!note) return
+    await undos.current.get(id)?.()
+    // Тронутое с тех пор не возвращается — и молчать об этом нельзя.
+    if (!(await things.read(noteRef(note.id)))?.open) throw new Error(CHANGED)
+    setMarkedId(note.id)
+  }
+
   // Листание вперёд (Р-155): день — в адресе. Набрано на нём — полночь ждёт (Р-133).
   const [params, setParams] = useSearchParams()
   const aheadHeld = useHeldDay(day)
@@ -91,22 +135,9 @@ export function Today() {
   const previous = (note: Note) => <PreviousTime thing={doneThing(note, day)} />
 
   const head = (
-    <header className="screen-head">
-      <div className="screen-head__row">
-        <h1>{names.today}</h1>
-        <div className="screen-head__tools">
-          {/* «Спросить ИИ» (Р-113, Я-50 «FamilyCore»): вопрос и записи за период одним касанием. */}
-          <AskAiLink />
-          {/* Справка (Р-64): непонятное случается здесь, на главном. */}
-          <Link className="gear" to="/help" aria-label="Справка">
-            <span aria-hidden="true">?</span>
-          </Link>
-          <Link className="gear" to="/settings" aria-label="Настройки">
-            <span aria-hidden="true">⚙</span>
-            {mark && <span className={mark} aria-hidden="true" />}
-          </Link>
-        </div>
-      </div>
+    <div className="day-head">
+      {/* «Спросить ИИ» (Р-113), справка (Р-64) и настройки — в меню «⋯» (Р-156). */}
+      <TopBar title={names.today} day={shown} items={MENU} />
       <div className="day-nav">
         <button
           type="button"
@@ -135,14 +166,14 @@ export function Today() {
           ›
         </button>
       </div>
-      <p className="muted">{future === null ? formatDateLong(day) : futureDayText(future, day)}</p>
+      {future !== null && <p className="muted">{futureDayText(future, day)}</p>}
       {future !== null && future <= day && <p>{DAY_HELD}</p>}
       {future !== null && (
         <button type="button" className="btn day-nav__back" onClick={() => show(day)}>
           {TO_TODAY}
         </button>
       )}
-    </header>
+    </div>
   )
 
   // Будущий день — только его план: остальное на экране — про сегодня.
@@ -161,13 +192,22 @@ export function Today() {
     <>
       {head}
 
-      {/* Сегодня особый день — плашкой; отмечают на «Учёте» (Р-91). */}
-      <SpecialToday day={day} />
-
       {/* Первый запуск: демо — один раз и только устройству без токена «семья»
           (Я-45 «FamilyCore»), затем приветствие, пока база пуста и его не закрыли. */}
       <DemoOffer own={OWN_STORES} />
       {first.welcome && <Welcome onDone={first.dismissWelcome} />}
+
+      {/* Главное на сегодня одной фразой, под ней — строки (Р-156). */}
+      <Headline
+        facts={facts}
+        day={day}
+        lastEntry={facts && notes && lastEntryDay(notes, timed.blocks)}
+        onAct={finish}
+        onUndo={reopen}
+      />
+
+      {/* Сегодня особый день — плашкой; отмечают на «Учёте» (Р-91). */}
+      <SpecialToday day={day} />
 
       {/* После обновления — что поменялось (Р-65). Свежей установке — ничего. */}
       {news.show.length > 0 && <WhatsNew changes={news.show} onDone={news.dismiss} />}
@@ -192,6 +232,8 @@ export function Today() {
       <PlanDay
         today={day}
         left={windowLeft(day, now, dayWindow(sleep.records, day))}
+        markedId={markedId}
+        onMark={setMarkedId}
         // Время этого дела — у таймера: предложение под ним записало бы его дважды (Р-149).
         under={(note, { apart, onClose }) =>
           timed.owns(noteRef(note.id)) ? null : (
